@@ -289,7 +289,7 @@ export const CommandCenterSchedulePanel: React.FC<CommandCenterSchedulePanelProp
                   })}
 
                   {layout.freeWindows.map((window, index) => (
-                    <div key={`free-${index}`} className="pointer-events-none absolute inset-x-2 border-y border-dashed border-[var(--border-subtle)]/70" style={{ top: window.topPx, height: Math.max(20, window.heightPx) }}>
+                    <div key={`free-${index}`} className="pointer-events-none absolute inset-x-2 border-y border-dashed border-[var(--border-subtle)]" style={{ top: window.topPx, height: Math.max(20, window.heightPx) }}>
                       <span className="absolute right-1 top-1 text-[8px] uppercase tracking-[0.12em] text-[var(--text-faint)]">Open · {Math.round(window.durationMin / 60 * 10) / 10}h</span>
                     </div>
                   ))}
@@ -301,7 +301,7 @@ export const CommandCenterSchedulePanel: React.FC<CommandCenterSchedulePanelProp
                   {layout.timedItems.map((position) => {
                     const { item } = position;
                     return (
-                      <div key={item.id} draggable onDragStart={(event) => { setDraggedItemId(item.id); event.dataTransfer.setData('text/plain', item.id); }} onDragEnd={() => setDraggedItemId(null)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => handleDrop(event, day.iso, position.startMinutes)} className={`absolute z-10 overflow-hidden border border-[var(--border-subtle)] border-l-2 bg-[var(--bg-elevated)]/95 px-2 py-1.5 transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] ${itemTone(item)} ${item.completed ? 'opacity-50' : ''} ${draggedItemId === item.id ? 'opacity-40' : ''}`} style={{ top: position.topPx + 2, height: Math.max(28, position.heightPx - 4), left: `calc(${position.leftPct}% + 3px)`, width: `calc(${position.widthPct}% - 6px)` }}>
+                      <div key={item.id} draggable onDragStart={(event) => { setDraggedItemId(item.id); event.dataTransfer.setData('text/plain', item.id); }} onDragEnd={() => setDraggedItemId(null)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => handleDrop(event, day.iso, position.startMinutes)} className={`absolute z-10 overflow-hidden border border-[var(--border-subtle)] border-l-2 bg-[var(--bg-surface)] px-2 py-1.5 transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] ${itemTone(item)} ${item.completed ? 'opacity-50' : ''} ${draggedItemId === item.id ? 'opacity-40' : ''}`} style={{ top: position.topPx + 2, height: Math.max(28, position.heightPx - 4), left: `calc(${position.leftPct}% + 3px)`, width: `calc(${position.widthPct}% - 6px)` }}>
                         <div className="flex items-center justify-between gap-1">
                           <span className="truncate text-[8px] font-semibold tracking-[0.12em] text-[var(--text-faint)]">{itemKindLabel(item)}</span>
                           {item.canToggle && item.kind !== 'task' && item.kind !== 'exam' && <button type="button" aria-label={item.completed ? 'Mark incomplete' : 'Mark complete'} onClick={(event) => { event.stopPropagation(); handleToggle(item); }} className="grid h-4 w-4 shrink-0 place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)]">{item.completed ? <Check size={10} /> : <span className="h-2 w-2 rounded-full border border-current" />}</button>}
