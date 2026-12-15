@@ -130,9 +130,10 @@ export const CommandCenterSchedulePanel: React.FC<CommandCenterSchedulePanelProp
     setComposerDate(null);
   };
 
-  const rescheduleItem = (item: PlannerItem, date: string, startMinutes: number) => {
-    const snapped = snapMinutesToGrid(startMinutes);
-    const period = periodFromStartMinutes(snapped);
+  const rescheduleItem = (item: PlannerItem, date: string, startMinutes?: number) => {
+    const isAllDay = typeof startMinutes !== 'number';
+    const snapped = isAllDay ? undefined : snapMinutesToGrid(startMinutes);
+    const period = isAllDay ? 'all-day' : periodFromStartMinutes(snapped as number);
     if ((item.kind === 'task' || item.kind === 'exam') && item.sourceId && item.date !== date) {
       onRescheduleTask(item.sourceId, date);
     }
@@ -141,7 +142,13 @@ export const CommandCenterSchedulePanel: React.FC<CommandCenterSchedulePanelProp
       commitOverrides((previous) => ({
         ...previous,
         focusBlocks: previous.focusBlocks.map((block) => block.id === item.sourceId
-          ? { ...block, date, period, startMinutes: snapped, isAllDay: false }
+          ? {
+              ...block,
+              date,
+              period: isAllDay ? 'morning' : period as Exclude<PlannerPeriod, 'all-day'>,
+              startMinutes: snapped,
+              isAllDay,
+            }
           : block),
       }));
       return;
@@ -155,13 +162,13 @@ export const CommandCenterSchedulePanel: React.FC<CommandCenterSchedulePanelProp
           ...previous.slots[item.id],
           period,
           startMinutes: snapped,
-          durationMin: Math.max(15, item.durationMin || 30),
+          durationMin: isAllDay ? 0 : Math.max(15, item.durationMin || 30),
         },
       },
     }));
   };
 
-  const handleDrop = (event: React.DragEvent<HTMLDivElement>, date: string, startMinutes: number) => {
+  const handleDrop = (event: React.DragEvent<HTMLDivElement>, date: string, startMinutes?: number) => {
     event.preventDefault();
     const id = event.dataTransfer.getData('text/plain') || draggedItemId;
     const item = id ? itemById.get(id) : undefined;
@@ -250,7 +257,11 @@ export const CommandCenterSchedulePanel: React.FC<CommandCenterSchedulePanelProp
                   </div>
                 </div>
 
-                <div className="border-b border-[var(--border-subtle)] px-3 py-3">
+                <div
+                  className="border-b border-[var(--border-subtle)] px-3 py-3"
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={(event) => handleDrop(event, day.iso)}
+                >
                   <p className="mb-2 text-[9px] font-semibold uppercase tracking-[0.16em] text-[var(--text-faint)]">All-day priorities</p>
                   {layout.allDayItems.length > 0 ? (
                     <div className="space-y-1.5">
