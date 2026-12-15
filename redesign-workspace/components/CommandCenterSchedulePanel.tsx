@@ -110,7 +110,7 @@ export const CommandCenterSchedulePanel: React.FC<CommandCenterSchedulePanelProp
   const totalDone = items.filter((item) => item.completed).length;
   const totalOpen = items.length - totalDone;
   const committedMinutes = items.reduce((sum, item) => sum + Math.max(0, item.durationMin), 0);
-  const itemById = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
+  const itemById = useMemo(() => new Map(items.map((item) => [item.id, item] as const)), [items]);
 
   const addTaskForDay = (date: string) => {
     const title = draftTitle.trim();
