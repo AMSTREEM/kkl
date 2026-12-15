@@ -81,7 +81,7 @@ import {
   StatusGlyph,
 } from './DesignSystem';
 import { QuickCaptureTab } from './QuickCaptureModal';
-import { WeeklyPlanner } from './WeeklyPlanner';
+import { CommandCenterSchedulePanel } from './CommandCenterSchedulePanel';
 
 interface CommandCenterViewProps {
   data: WorkspaceData;
@@ -2046,18 +2046,15 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
           id="cc-view-panel-schedule"
           aria-labelledby="cc-view-tab-schedule"
         >
-          <WeeklyPlanner
+          <CommandCenterSchedulePanel
             data={data}
             enabledModules={enabledModules}
             storageScope={storageScope}
             timeFormat={preferences.timeFormat}
+            weekStartsOn={preferences.weekStartsOn}
             onToggleTask={onToggleTask}
-            onUpdateTask={onUpdateTask}
             onRescheduleTask={onRescheduleTask}
             onAddTask={onAddTask}
-            onDeleteTask={onDeleteTask}
-            onNavigate={onNavigate}
-            onOpenFocusTimer={() => setCanvasMode('focus')}
           />
         </div>
       )}
