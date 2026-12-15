@@ -9,7 +9,6 @@ import {
 import { makeSafeId, toLocalIsoDate, getWeekDaysIso } from '../utils/osLogic';
 import {
   buildWeeklyPlannerItems,
-  createFocusBlock,
   formatWeekRangeLabel,
   PlannerItem,
   PlannerOverrides,
