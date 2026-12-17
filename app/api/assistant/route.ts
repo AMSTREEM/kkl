@@ -1,278 +1,189 @@
+import { GoogleGenAI, Type } from '@google/genai'
 import { NextRequest, NextResponse } from 'next/server'
-import fallbackConfig from '@/lib/oryn/firebase-config.json'
+import { firebaseApiKey } from '@/lib/oryn/firebase'
 
-export const runtime = 'nodejs'
-export const dynamic = 'force-dynamic'
-
-type ChatMessage = { role: 'user' | 'assistant'; content: string }
-type AssistantAction = { type: string; payload: Record<string, unknown> }
-type AssistantResult = { response: string; actions?: AssistantAction[]; provider?: string }
-
-const MAX_BODY_BYTES = 120_000
-const MAX_MESSAGE_CHARS = 4_000
-const MAX_HISTORY_ITEMS = 8
-const MAX_CONTEXT_CHARS = 36_000
-
-const ALLOWED_ACTIONS = [
-  'create_task', 'update_task', 'complete_task', 'delete_task',
-  'create_habit', 'update_habit', 'log_habit', 'delete_habit',
-  'create_project', 'update_project', 'delete_project',
-  'create_course', 'update_course', 'delete_course',
-  'create_client', 'update_client', 'delete_client',
-  'create_finance', 'update_finance', 'delete_finance',
-  'create_vault', 'update_vault', 'delete_vault',
-  'promote_inbox_to_task', 'promote_inbox_to_project', 'file_inbox_to_vault',
-  'set_gpa_scale', 'increment_study_streak', 'toggle_reset_step', 'clear_reset_steps',
-  'navigate', 'set_display_name', 'set_currency', 'set_theme', 'toggle_module',
-  'update_preferences',
-] as const
-
-function jsonError(message: string, status: number) {
-  return NextResponse.json({ error: message }, { status })
+interface ChatHistoryItem {
+  role: string
+  content: string
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+interface AssistantRequestBody {
+  message?: string
+  history?: ChatHistoryItem[]
+  today?: string
+  includeWorkspaceContext?: boolean
+  responseStyle?: string
+  runtimeContext?: Record<string, unknown>
+  workspaceContext?: Record<string, unknown>
 }
 
-function safeText(value: unknown, max: number): string {
-  return typeof value === 'string' ? value.slice(0, max) : ''
+interface VerifiedFirebaseUser {
+  localId?: string
+  email?: string
 }
 
-async function verifyFirebaseToken(token: string) {
-  const apiKey = process.env.FIREBASE_API_KEY || fallbackConfig.apiKey
-  if (!apiKey) throw new Error('Firebase token verification is not configured.')
+async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFirebaseUser | null> {
+  const apiKey =
+    process.env.FIREBASE_API_KEY ||
+    process.env.NEXT_PUBLIC_FIREBASE_API_KEY ||
+    firebaseApiKey
+  if (!apiKey) return null
 
-  const response = await fetch(
+  const res = await fetch(
     `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken: token }),
+      body: JSON.stringify({ idToken }),
       cache: 'no-store',
-      signal: AbortSignal.timeout(10_000),
     },
   )
-  if (!response.ok) return null
-  const data = await response.json() as { users?: Array<{ localId?: string; email?: string; emailVerified?: boolean }> }
-  const user = data.users?.[0]
-  if (!user?.localId) return null
-  return { uid: user.localId, email: user.email ?? '', emailVerified: user.emailVerified === true }
+  if (!res.ok) return null
+  const data = (await res.json()) as { users?: VerifiedFirebaseUser[] }
+  return data.users?.[0] ?? null
 }
 
-function buildSystemPrompt(input: {
-  todayIso: string
-  currentTimeIso: string
-  activeView: string
-  enabledModules: unknown
-  currencyCode: string
-  lifeAreas: unknown
-  responseStyle: string
-  workspaceContext?: unknown
-}) {
-  const context = input.workspaceContext === undefined
-    ? 'No workspace records were shared. Do not claim to know the user’s records or invent facts.'
-    : JSON.stringify(input.workspaceContext).slice(0, MAX_CONTEXT_CHARS)
-
-  return `You are ORYN, the user's personal operating-system assistant. Be precise, calm, useful, and concise.
-You can answer questions and propose actions that the client can execute in the user's workspace.
-Return ONLY one valid JSON object with this shape:
-{"response":"plain text response","actions":[{"type":"create_task","payload":{"title":"Example","dueDate":"YYYY-MM-DD","priority":"normal","domain":"life"}}]}
-If no action is needed, return {"response":"...","actions":[]}.
-Allowed action types: ${ALLOWED_ACTIONS.join(', ')}.
-Never invent workspace facts, records, dates, financial figures, progress, or completed actions. Distinguish recorded facts from estimates and unknowns.
-Only return actions when the user clearly requests an operation. Do not claim an action was completed; the client will execute it and report the result. Use existing record IDs from context for updates/deletes. For creates, provide only fields relevant to the action. Do not make destructive changes unless clearly requested.
-Use ISO dates (YYYY-MM-DD). The user's currency is ${input.currencyCode || 'USD'}.
-Current date: ${input.todayIso || 'unknown'}; current time: ${input.currentTimeIso || 'unknown'}.
-Active workspace view: ${input.activeView || 'unknown'}.
-Enabled modules: ${JSON.stringify(input.enabledModules ?? [])}.
-Life areas: ${JSON.stringify(input.lifeAreas ?? [])}.
-Preferred response style: ${input.responseStyle || 'balanced'}.
-Workspace data (may be absent or truncated): ${context}`
-}
-
-function extractJsonResult(raw: string): AssistantResult {
-  const cleaned = raw.trim().replace(/^\`\`\`(?:json)?\s*/i, '').replace(/\s*\`\`\`$/, '')
+function summarizeWorkspaceContext(context: Record<string, unknown> | undefined): string {
+  if (!context) return 'No workspace context shared.'
   try {
-    const parsed: unknown = JSON.parse(cleaned)
-    if (isRecord(parsed) && typeof parsed.response === 'string') {
-      const actions = Array.isArray(parsed.actions)
-        ? parsed.actions.slice(0, 12).filter((item): item is AssistantAction =>
-            isRecord(item) &&
-            typeof item.type === 'string' &&
-            (ALLOWED_ACTIONS as readonly string[]).includes(item.type) &&
-            isRecord(item.payload),
-          )
-        : []
-      return { response: parsed.response.slice(0, 12_000), actions }
-    }
+    const raw = JSON.stringify(context)
+    return raw.length > 24000 ? `${raw.slice(0, 24000)}... [truncated]` : raw
   } catch {
-    // Fall back to a plain-text response if the model did not follow the JSON instruction.
+    return 'Workspace context unavailable.'
   }
-  return { response: raw.slice(0, 12_000), actions: [] }
 }
 
-async function callGemini(apiKey: string, model: string, system: string, messages: ChatMessage[]) {
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: messages.map((message) => ({
-          role: message.role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: message.content }],
-        })),
-        generationConfig: { temperature: 0.35, responseMimeType: 'application/json', maxOutputTokens: 1800 },
-      }),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(45_000),
-    },
-  )
-  if (!response.ok) throw new Error(`Gemini returned HTTP ${response.status}`)
-  const data = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }
-  const text = data.candidates?.[0]?.content?.parts?.map((part) => part.text ?? '').join('').trim()
-  if (!text) throw new Error('Gemini returned an empty response.')
-  return text
-}
-
-async function callOpenAICompatible(options: {
-  endpoint: string
-  apiKey: string
-  model: string
-  system: string
-  messages: ChatMessage[]
-  openRouter?: boolean
-}) {
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${options.apiKey}`,
-    'Content-Type': 'application/json',
-  }
-  if (options.openRouter) {
-    headers['HTTP-Referer'] = process.env.APP_URL || 'http://localhost:3000'
-    headers['X-Title'] = 'ORYN'
-  }
-  const response = await fetch(options.endpoint, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      model: options.model,
-      messages: [
-        { role: 'system', content: options.system },
-        ...options.messages.map((message) => ({ role: message.role, content: message.content })),
-      ],
-      temperature: 0.35,
-      max_tokens: 1800,
-    }),
-    cache: 'no-store',
-    signal: AbortSignal.timeout(45_000),
-  })
-  if (!response.ok) throw new Error(`Provider returned HTTP ${response.status}`)
-  const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> }
-  const text = data.choices?.[0]?.message?.content?.trim()
-  if (!text) throw new Error('Provider returned an empty response.')
-  return text
-}
-
-export async function POST(request: NextRequest) {
+export async function POST(req: NextRequest) {
   try {
-    const contentLength = Number(request.headers.get('content-length') || 0)
-    if (contentLength > MAX_BODY_BYTES) return jsonError('Request is too large.', 413)
+    const authHeader = req.headers.get('authorization') || ''
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : ''
+    if (!token) {
+      return NextResponse.json({ error: 'Authentication required.' }, { status: 401 })
+    }
 
-    const authorization = request.headers.get('authorization') || ''
-    const token = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : ''
-    if (!token || token.length > 10_000) return jsonError('Sign in to use ORYN intelligence.', 401)
+    const verifiedUser = await verifyFirebaseIdToken(token)
+    if (!verifiedUser) {
+      return NextResponse.json({ error: 'Invalid or expired session token.' }, { status: 401 })
+    }
 
-    const user = await verifyFirebaseToken(token)
-    if (!user) return jsonError('Your session could not be verified. Sign in again.', 401)
+    const apiKey = process.env.GEMINI_API_KEY
+    if (!apiKey) {
+      return NextResponse.json(
+        { error: 'GEMINI_API_KEY is not configured in Settings > Secrets.' },
+        { status: 503 },
+      )
+    }
 
-    const rawBody = await request.text()
-    if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES) return jsonError('Request is too large.', 413)
-    const body: unknown = JSON.parse(rawBody)
-    if (!isRecord(body)) return jsonError('Invalid request body.', 400)
-    const message = safeText(body.message, MAX_MESSAGE_CHARS).trim()
-    if (!message) return jsonError('Enter a message first.', 400)
+    const body = (await req.json().catch(() => null)) as AssistantRequestBody | null
+    const message = typeof body?.message === 'string' ? body.message.trim() : ''
+    if (!message) {
+      return NextResponse.json({ error: 'Message is required.' }, { status: 400 })
+    }
 
-    const history = Array.isArray(body.history)
-      ? body.history.slice(-MAX_HISTORY_ITEMS).flatMap((item): ChatMessage[] => {
-          if (!isRecord(item) || (item.role !== 'user' && item.role !== 'assistant')) return []
-          const content = safeText(item.content, MAX_MESSAGE_CHARS).trim()
-          return content ? [{ role: item.role, content }] : []
-        })
-      : []
-    const runtime = isRecord(body.runtimeContext) ? body.runtimeContext : {}
-    const includeContext = body.includeWorkspaceContext === true
-    const workspaceContext = includeContext && isRecord(body.workspaceContext)
-      ? body.workspaceContext
-      : undefined
+    const history = Array.isArray(body?.history)
+      ? body.history
+          .filter((item) => item && typeof item.content === 'string')
+          .slice(-10)
+          .map((item) => `${item.role === 'assistant' ? 'Assistant' : 'User'}: ${item.content.slice(0, 1200)}`)
+          .join('\n')
+      : ''
 
-    const system = buildSystemPrompt({
-      todayIso: safeText(runtime.todayIso, 32),
-      currentTimeIso: safeText(runtime.currentTimeIso, 48),
-      activeView: safeText(runtime.activeView, 48),
-      enabledModules: runtime.enabledModules,
-      currencyCode: safeText(runtime.currencyCode, 8),
-      lifeAreas: runtime.lifeAreas,
-      responseStyle: safeText(body.responseStyle, 32),
-      workspaceContext,
+    const todayIso =
+      typeof body?.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.today)
+        ? body.today
+        : typeof body?.runtimeContext?.todayIso === 'string'
+          ? String(body.runtimeContext.todayIso)
+          : new Date().toISOString().slice(0, 10)
+
+    const shouldIncludeWorkspace =
+      body?.includeWorkspaceContext !== false && Boolean(body?.workspaceContext)
+
+    const systemInstruction = [
+      'You are ORYN, a calm, precise personal operating system assistant.',
+      `Today's date is ${todayIso}.`,
+      body?.responseStyle
+        ? `Preferred response style: ${String(body.responseStyle)}.`
+        : 'Respond concisely in plain, grounded language.',
+      'Only reference records actually present in the provided workspace context; never fabricate tasks, habits, balances, or completions.',
+      'Supported action types in actions array inside payloadJson: create_task, update_task, complete_task, delete_task, create_habit, update_habit, log_habit, toggle_habit, delete_habit, create_project, update_project, delete_project, create_course, update_course, delete_course, create_client, update_client, delete_client, create_finance, update_finance, delete_finance, create_vault, update_vault, delete_vault, navigate.',
+      'Each action must be { "type": string, "payload": object }.',
+      'Return valid JSON matching the schema with a helpful reply string and payloadJson set to a JSON object string like {"actions":[]}.',
+    ].join(' ')
+
+    const promptParts = [
+      body?.runtimeContext ? `Runtime context:\n${JSON.stringify(body.runtimeContext)}` : '',
+      shouldIncludeWorkspace
+        ? `Workspace context:\n${summarizeWorkspaceContext(body?.workspaceContext)}`
+        : 'Workspace context sharing is disabled for this request.',
+      history ? `Recent conversation:\n${history}` : '',
+      `User message:\n${message}`,
+    ].filter(Boolean)
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
     })
-    const messages: ChatMessage[] = [...history, { role: 'user', content: message }]
 
-    const providers: Array<{ name: string; run: () => Promise<string> }> = []
-    if (process.env.GEMINI_API_KEY) {
-      providers.push({
-        name: 'Gemini',
-        run: () => callGemini(process.env.GEMINI_API_KEY!, process.env.GEMINI_MODEL || 'gemini-2.5-flash', system, messages),
-      })
-    }
-    if (process.env.GROQ_API_KEY) {
-      providers.push({
-        name: 'Groq',
-        run: () => callOpenAICompatible({
-          endpoint: 'https://api.groq.com/openai/v1/chat/completions',
-          apiKey: process.env.GROQ_API_KEY!,
-          model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
-          system,
-          messages,
-        }),
-      })
-    }
-    if (process.env.OPENROUTER_API_KEY) {
-      providers.push({
-        name: 'OpenRouter',
-        run: () => callOpenAICompatible({
-          endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-          apiKey: process.env.OPENROUTER_API_KEY!,
-          model: process.env.OPENROUTER_MODEL || 'meta-llama/llama-3.3-70b-instruct:free',
-          system,
-          messages,
-          openRouter: true,
-        }),
-      })
+    const result = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: promptParts.join('\n\n'),
+      config: {
+        systemInstruction,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            reply: {
+              type: Type.STRING,
+              description: 'Concise assistant response grounded in user records.',
+            },
+            payloadJson: {
+              type: Type.STRING,
+              description: 'JSON string containing {"actions": [...]} array of workspace actions.',
+            },
+          },
+          required: ['reply', 'payloadJson'],
+        },
+      },
+    })
+
+    const rawText = (result.text ?? '').trim()
+    let parsed: { reply?: string; payloadJson?: string; actions?: unknown[] } = {}
+    try {
+      parsed = JSON.parse(rawText) as typeof parsed
+    } catch {
+      parsed = { reply: rawText || 'Done.', payloadJson: '{"actions":[]}' }
     }
 
-    if (providers.length === 0) {
-      return jsonError('ORYN intelligence is not configured. Add a server-side Gemini, Groq, or OpenRouter API key.', 503)
-    }
-
-    const failures: string[] = []
-    for (const provider of providers) {
+    let actions: unknown[] = Array.isArray(parsed.actions) ? parsed.actions : []
+    if (typeof parsed.payloadJson === 'string' && parsed.payloadJson.trim()) {
       try {
-        const raw = await provider.run()
-        const result = extractJsonResult(raw)
-        if (!result.response.trim()) throw new Error('Provider returned no usable response.')
-        return NextResponse.json({ ...result, provider: provider.name })
-      } catch (error) {
-        failures.push(`${provider.name}: ${error instanceof Error ? error.message : 'request failed'}`)
+        const inner = JSON.parse(parsed.payloadJson) as { actions?: unknown[] }
+        if (Array.isArray(inner?.actions)) {
+          actions = inner.actions
+        }
+      } catch {
+        // ignore malformed optional payloadJson string
       }
     }
 
-    console.error('ORYN providers unavailable:', failures.join('; '))
-    return jsonError('ORYN intelligence is temporarily unavailable across configured providers. Check the server connection and provider keys, then try again.', 503)
-  } catch (error) {
-    if (error instanceof SyntaxError) return jsonError('The request body is not valid JSON.', 400)
-    console.error('ORYN assistant request failed:', error instanceof Error ? error.message : 'unknown error')
-    return jsonError('ORYN could not process that request. Please try again.', 500)
+    const reply =
+      typeof parsed.reply === 'string' && parsed.reply.trim()
+        ? parsed.reply.trim()
+        : 'I reviewed your workspace.'
+
+    return NextResponse.json({
+      reply,
+      response: reply,
+      actions,
+      provider: 'Gemini',
+    })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Assistant request failed.'
+    return NextResponse.json({ error: message }, { status: 500 })
   }
 }

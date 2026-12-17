@@ -16,7 +16,9 @@ import {
   CLIP_REVEAL_LINE_TRANSITION,
   CLIP_REVEAL_OPEN,
   CLIP_REVEAL_TRANSITION,
+  DIAGRAM_REVEAL_TRANSITION,
   isReducedMotionActive,
+  PATH_DRAW_TRANSITION,
   shouldDismissSwipe,
   SPRINGS,
   SWIPE_DISMISS_THRESHOLDS,
@@ -30,9 +32,9 @@ export interface SegmentedOption<T extends string> {
 }
 
 interface SegmentedControlProps<T extends string> {
-  options: SegmentedOption<T>[];
+  options: ReadonlyArray<SegmentedOption<NoInfer<T>>>;
   value: T;
-  onChange: (next: T) => void;
+  onChange: (next: NoInfer<T>) => void;
   layoutId: string;
   ariaLabel?: string;
   className?: string;
@@ -77,7 +79,7 @@ export function SegmentedControl<T extends string>({
       role={isTablist ? 'tablist' : 'radiogroup'}
       aria-label={ariaLabel}
       onKeyDown={handleKeyDown}
-      className={`inline-flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto p-1 -m-1 ${
+      className={`inline-flex max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)] p-0.5 ${
         fullWidth ? 'w-full' : ''
       } ${className}`}
     >
@@ -99,12 +101,12 @@ export function SegmentedControl<T extends string>({
             whileTap={{ scale: 0.985 }}
             transition={SPRINGS.press}
             onClick={() => onChange(opt.id)}
-            className={`relative inline-flex h-7 shrink-0 items-center justify-center rounded-full px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            className={`relative inline-flex h-7 shrink-0 items-center justify-center rounded-[4px] px-2.5 text-[12.5px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
               fullWidth ? 'flex-1' : ''
             } ${
               active
                 ? 'text-[var(--text-primary)]'
-                : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             }`}
           >
             {active && (
@@ -112,7 +114,7 @@ export function SegmentedControl<T extends string>({
                 layoutId={layoutId}
                 transition={SPRINGS.toggle}
                 aria-hidden="true"
-                className="absolute inset-0 rounded-full bg-[var(--bg-active)] border border-[var(--border-default)]"
+                className="absolute inset-0 rounded-[4px] bg-[var(--bg-elevated)] border border-[var(--border-default)] shadow-[var(--shadow-sm)]"
               />
             )}
             <span className="relative z-10 inline-flex items-center gap-1.5">
@@ -151,10 +153,10 @@ export const TactileCheckbox: React.FC<TactileCheckboxProps> = ({
       onClick={onToggle}
       whileTap={{ scale: 0.94 }}
       transition={SPRINGS.press}
-      className="relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md cursor-pointer"
+      className="oryn-check-pop relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] cursor-pointer"
     >
       <span
-        className={`flex h-4 w-4 items-center justify-center rounded border transition-colors ${
+        className={`flex h-4 w-4 items-center justify-center rounded-[3px] border transition-colors ${
           checked
             ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-[var(--text-on-accent)]'
             : 'border-[var(--border-strong)] bg-transparent hover:border-[var(--text-muted)]'
@@ -251,11 +253,13 @@ const PROGRESS_FILL_CLASS: Record<NonNullable<MotionProgressBarProps['accent']>,
 export const MotionProgressBar: React.FC<MotionProgressBarProps> = ({
   percent,
   accent = 'accent',
-  heightClass = 'h-0.5',
+  heightClass = 'h-[2px]',
   title,
   ariaLabel = 'Progress',
 }) => {
   const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+  const prefersReducedMotion = useReducedMotion();
+  const reduced = Boolean(prefersReducedMotion) || isReducedMotionActive();
   const fillColor = PROGRESS_FILL_CLASS[accent];
 
   return (
@@ -269,7 +273,7 @@ export const MotionProgressBar: React.FC<MotionProgressBarProps> = ({
       className={`${heightClass} w-full rounded-full bg-[var(--border-subtle)] overflow-hidden`}
     >
       <motion.div
-        initial={false}
+        initial={reduced ? false : { scaleX: 0 }}
         animate={{ scaleX: clamped / 100 }}
         transition={BAR_TRANSITION}
         style={{ transformOrigin: 'left center' }}
@@ -291,13 +295,13 @@ export const RollingNumber: React.FC<RollingNumberProps> = ({
   className = '',
 }) => {
   const prefersReducedMotion = useReducedMotion();
-  const [display, setDisplay] = useState(value);
-  const currentRef = useRef(value);
+  const [display, setDisplay] = useState(0);
+  const currentRef = useRef(0);
+  const reduced = Boolean(prefersReducedMotion) || isReducedMotionActive();
 
   useEffect(() => {
-    if (prefersReducedMotion || isReducedMotionActive()) {
+    if (reduced) {
       currentRef.current = value;
-      setDisplay(value);
       return;
     }
     const controls = animate(currentRef.current, value, {
@@ -316,11 +320,11 @@ export const RollingNumber: React.FC<RollingNumberProps> = ({
       },
     });
     return () => controls.stop();
-  }, [prefersReducedMotion, value]);
+  }, [reduced, value]);
 
   return (
     <span data-num="" className={`font-mono tabular-nums ${className}`}>
-      {display}
+      {reduced ? value : display}
       {suffix}
     </span>
   );
@@ -370,19 +374,19 @@ export const ClipPathStageReveal: React.FC<ClipPathStageRevealProps> = ({
       isReducedMotionActive() ||
       (playOnce && hasRevealedStage(stageKey)),
   );
-  const [settled, setSettled] = useState<boolean>(skipReveal);
+  const [settledState, setSettledState] = useState<boolean>(skipReveal);
+  const settled = settledState || skipReveal || Boolean(prefersReducedMotion) || isReducedMotionActive();
 
   useEffect(() => {
     if (playOnce) {
       markStageRevealed(stageKey);
     }
-    if (skipReveal || prefersReducedMotion || isReducedMotionActive()) {
-      setSettled(true);
+    if (settled) {
       return;
     }
-    const fallbackTimer = window.setTimeout(() => setSettled(true), 560);
+    const fallbackTimer = window.setTimeout(() => setSettledState(true), 560);
     return () => window.clearTimeout(fallbackTimer);
-  }, [playOnce, prefersReducedMotion, skipReveal, stageKey]);
+  }, [playOnce, settled, stageKey]);
 
   return (
     <motion.div
@@ -390,7 +394,7 @@ export const ClipPathStageReveal: React.FC<ClipPathStageRevealProps> = ({
       initial={skipReveal ? false : { clipPath: CLIP_REVEAL_INITIAL }}
       animate={{ clipPath: settled ? 'none' : CLIP_REVEAL_OPEN }}
       transition={skipReveal ? { duration: 0 } : CLIP_REVEAL_TRANSITION}
-      onAnimationComplete={() => setSettled(true)}
+      onAnimationComplete={() => setSettledState(true)}
       style={{ willChange: settled ? 'auto' : 'clip-path' }}
       className={`relative ${className}`}
     >
@@ -483,7 +487,9 @@ export const SwipeToDismissSheet: React.FC<SwipeToDismissSheetProps> = ({
   );
 
   const onDismissRef = useRef(onDismiss);
-  onDismissRef.current = onDismiss;
+  useEffect(() => {
+    onDismissRef.current = onDismiss;
+  });
 
   const dragY = useMotionValue(0);
   const dragX = useMotionValue(0);
@@ -771,8 +777,8 @@ export const SwipeToDismissSheet: React.FC<SwipeToDismissSheetProps> = ({
           }}
           className={
             isSheet
-              ? `pointer-events-auto w-full rounded-t-xl rounded-b-none sm:rounded-xl squircle-panel border border-[var(--border-default)] bg-[var(--bg-floating)] overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[84dvh] safe-area-bottom safe-area-x ${className}`
-              : `pointer-events-auto flex h-full w-full flex-col rounded-none sm:rounded-l-xl border-l border-[var(--border-default)] bg-[var(--bg-floating)] safe-area-top safe-area-bottom safe-area-right ${className}`
+              ? `pointer-events-auto w-full rounded-t-[8px] rounded-b-none sm:rounded-[8px] squircle-panel border border-[var(--border-default)] bg-[var(--bg-floating)] overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[84dvh] safe-area-bottom safe-area-x ${className}`
+              : `pointer-events-auto flex h-full w-full flex-col rounded-none sm:rounded-l-[8px] border-l border-[var(--border-default)] bg-[var(--bg-floating)] safe-area-top safe-area-bottom safe-area-right ${className}`
           }
         >
           {isSheet && (
@@ -787,6 +793,140 @@ export const SwipeToDismissSheet: React.FC<SwipeToDismissSheetProps> = ({
           {renderedChildren}
         </motion.div>
       </motion.div>
+    </motion.div>
+  );
+};
+
+interface LivePulseDotProps {
+  color?: string;
+  size?: 'xs' | 'sm';
+  label?: string;
+  className?: string;
+}
+
+export const LivePulseDot: React.FC<LivePulseDotProps> = ({
+  color = 'var(--accent-primary)',
+  size = 'sm',
+  label,
+  className = '',
+}) => {
+  const prefersReducedMotion = useReducedMotion();
+  const reduced = Boolean(prefersReducedMotion) || isReducedMotionActive();
+  const boxCls = size === 'xs' ? 'h-2 w-2' : 'h-2.5 w-2.5';
+  const dotCls = size === 'xs' ? 'h-1.5 w-1.5' : 'h-1.5 w-1.5';
+
+  return (
+    <span
+      title={label}
+      aria-hidden={label ? undefined : 'true'}
+      aria-label={label}
+      className={`relative inline-flex shrink-0 items-center justify-center ${boxCls} ${className}`}
+    >
+      {!reduced && (
+        <span
+          aria-hidden="true"
+          style={{ backgroundColor: color }}
+          className="oryn-pulse absolute inset-0 rounded-full opacity-60"
+        />
+      )}
+      <span
+        aria-hidden="true"
+        style={{ backgroundColor: color }}
+        className={`relative rounded-full ${dotCls}`}
+      />
+    </span>
+  );
+};
+
+interface SingleRowDiagramHeaderProps {
+  title: React.ReactNode;
+  leftSlot?: React.ReactNode;
+  rightSlot?: React.ReactNode;
+  className?: string;
+}
+
+export const SingleRowDiagramHeader: React.FC<SingleRowDiagramHeaderProps> = ({
+  title,
+  leftSlot,
+  rightSlot,
+  className = '',
+}) => {
+  return (
+    <div
+      className={`flex h-9 min-h-[36px] items-center justify-between gap-x-3 overflow-hidden ${className}`}
+    >
+      <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-2 text-[12px] font-medium tracking-[0.01em] text-[var(--text-secondary)]">
+          {title}
+        </div>
+        {leftSlot}
+      </div>
+      {rightSlot && (
+        <div className="flex shrink-0 items-center gap-2.5 text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
+          {rightSlot}
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface AnimatedSvgPathProps
+  extends Omit<React.ComponentProps<typeof motion.path>, 'initial' | 'animate' | 'transition'> {
+  revealKey?: string | number;
+  delay?: number;
+}
+
+export const AnimatedSvgPath: React.FC<AnimatedSvgPathProps> = ({
+  revealKey,
+  delay = 0,
+  ...pathProps
+}) => {
+  const prefersReducedMotion = useReducedMotion();
+  const reduced = Boolean(prefersReducedMotion) || isReducedMotionActive();
+
+  return (
+    <motion.path
+      pathLength={1}
+      key={revealKey !== undefined ? String(revealKey) : undefined}
+      initial={reduced ? false : { pathLength: 0, opacity: 0.45 }}
+      animate={{ pathLength: 1, opacity: 1 }}
+      transition={
+        reduced
+          ? { duration: 0 }
+          : {
+              pathLength: { ...PATH_DRAW_TRANSITION, duration: 0.28, ease: 'easeOut', delay },
+              opacity: { duration: 0.28, ease: 'easeOut', delay },
+            }
+      }
+      {...pathProps}
+      className={`oryn-svg-draw ${pathProps.className ?? ""}`}
+    />
+  );
+};
+
+interface DiagramPanelRevealProps {
+  revealKey?: string | number;
+  children: React.ReactNode;
+  className?: string;
+}
+
+export const DiagramPanelReveal: React.FC<DiagramPanelRevealProps> = ({
+  revealKey,
+  children,
+  className = '',
+}) => {
+  const prefersReducedMotion = useReducedMotion();
+  const reduced = Boolean(prefersReducedMotion) || isReducedMotionActive();
+
+  return (
+    <motion.div
+      key={revealKey !== undefined ? String(revealKey) : undefined}
+      initial={reduced ? false : { opacity: 0, y: 4 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={reduced ? { duration: 0 } : DIAGRAM_REVEAL_TRANSITION}
+      className={className}
+    >
+      {children}
     </motion.div>
   );
 };

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Briefcase,
   Users,
@@ -14,9 +14,9 @@ import {
   Sparkles,
   Wallet,
 } from 'lucide-react';
-import { motion, MotionConfig } from 'motion/react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { auth, googleProvider } from './firebase';
+import { auth, googleProvider, testFirestoreConnection } from './firebase';
 import { createSeedWorkspaceData } from './data/seedData';
 import { LandingPage } from './components/LandingPage';
 import { AuthScreen } from './components/AuthScreen';
@@ -37,6 +37,7 @@ import {
   upsertFinanceRemote,
   upsertHabitRemote,
   upsertProjectRemote,
+  upsertReviewRemote,
   upsertTaskRemote,
   upsertVaultRemote,
   writeCachedWorkspace,
@@ -51,6 +52,7 @@ import {
   OptionalModuleId,
   ProjectOrGoal,
   ProjectStatus,
+  ReviewRecord,
   StudentCourse,
   TaskItem,
   TaskPriority,
@@ -65,7 +67,6 @@ import {
   convertCurrencyAmount,
   createBlankWorkspaceData,
   DEFAULT_ENABLED_MODULES,
-  getCurrencyMeta,
   isModuleEnabled,
   makeSafeId,
   normalizeEnabledModules,
@@ -125,6 +126,7 @@ const CalendarView = lazy(() => import('./components/CalendarView').then((m) => 
 import { WeeklyResetView } from './components/WeeklyResetView';
 import { SettingsView } from './components/SettingsView';
 import { AssistantPanel } from './components/AssistantPanel';
+import { AmbientConstellationCanvas } from './components/AmbientConstellationCanvas';
 
 const StudentOsView = lazy(() =>
   import('./components/StudentOsView').then((m) => ({ default: m.StudentOsView })),
@@ -150,7 +152,7 @@ const VIEW_TITLES: Record<WorkspaceView, { title: string; subtitle: string }> = 
   agency: { title: 'Agency CRM', subtitle: 'Client retainers, active pipeline, and scheduled deliverables' },
   finance: { title: 'Finance', subtitle: 'Operating balances, monthly cashflow, and ledger entries' },
   vault: { title: 'Knowledge Vault', subtitle: 'Indexed reference notes, reading logs, and daily records' },
-  reset: { title: 'Review Studio', subtitle: 'Weekly operational audit and execution telemetry' },
+  reset: { title: 'Review Studio', subtitle: 'Multi-horizon operational audit, diagnostics, and execution telemetry' },
   settings: { title: 'Settings', subtitle: 'Palette, typography, active modules, and backup controls' },
 };
 
@@ -197,36 +199,20 @@ function ModuleLoadingFallback() {
   return <ModuleWorkspaceSkeleton />;
 }
 
-function WorkspaceShell() {
+export interface RedesignWorkspaceProps {
+  initialView?: WorkspaceView;
+  initialAssistantOpen?: boolean;
+}
+
+function WorkspaceShell({
+  initialView = 'command',
+  initialAssistantOpen = false,
+}: RedesignWorkspaceProps) {
   const [data, setData] = useState<WorkspaceData>(() => loadInitialLocalWorkspace());
   const [themeVariant, setThemeVariant] = useState<ThemeVariant>(() =>
     loadInitialThemeVariant(loadInitialLocalWorkspace().theme),
   );
-  const [activeView, setActiveView] = useState<WorkspaceView>('command');
-
-  // Navigation should always open a page at its own beginning. The workspace can
-  // be hosted in either the document scroller or an inset scroll container,
-  // so reset both the document and any scrollable ancestors of the page content.
-  useEffect(() => {
-    const frame = window.requestAnimationFrame(() => {
-      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
-      if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
-
-      let element = document.querySelector<HTMLElement>('.oryn-main');
-      while (element && element !== document.body) {
-        const overflowY = window.getComputedStyle(element).overflowY;
-        if (
-          element.scrollHeight > element.clientHeight &&
-          (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay')
-        ) {
-          element.scrollTop = 0;
-        }
-        element = element.parentElement;
-      }
-    });
-
-    return () => window.cancelAnimationFrame(frame);
-  }, [activeView]);
+  const [activeView, setActiveView] = useState<WorkspaceView>(initialView);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -253,7 +239,7 @@ function WorkspaceShell() {
   const [quickCaptureUseViewTab, setQuickCaptureUseViewTab] = useState(true);
   const [commandOpen, setCommandOpen] = useState(false);
   const [dataModalOpen, setDataModalOpen] = useState(false);
-  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(initialAssistantOpen);
   const [assistantSeed, setAssistantSeed] = useState<{ prompt: string; nonce: number }>({ prompt: '', nonce: 0 });
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const authLoadGeneration = useRef(0);
@@ -266,7 +252,9 @@ function WorkspaceShell() {
   const [hasHydratedRemoteCache, setHasHydratedRemoteCache] = useState(true);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const dataRef = useRef<WorkspaceData>(data);
-  dataRef.current = data;
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
 
   const todayIso = toLocalIsoDate();
   const monthPrefix = todayIso.slice(0, 7);
@@ -278,6 +266,19 @@ function WorkspaceShell() {
   const academicsEnabled = isModuleEnabled(enabledModules, 'academics');
   const agencyEnabled = isModuleEnabled(enabledModules, 'agency');
   const financeEnabled = isModuleEnabled(enabledModules, 'finance');
+
+  const resolvedActiveView: WorkspaceView =
+    (activeView === 'student' && !academicsEnabled) ||
+    (activeView === 'agency' && !agencyEnabled) ||
+    (activeView === 'finance' && !financeEnabled)
+      ? 'command'
+      : activeView;
+
+  const handleOpenQuickCapture = useCallback((tab?: QuickCaptureTab) => {
+    setQuickCaptureUseViewTab(tab === undefined);
+    setQuickCaptureTab(tab ?? 'task');
+    setQuickCaptureOpen(true);
+  }, []);
 
   useEffect(() => {
     const syncDocPrefs = () => applyPreferencesToDocument(readPreferences(user?.uid ?? null));
@@ -319,10 +320,6 @@ function WorkspaceShell() {
       // Ignore storage quota errors
     }
   }, [themeVariant]);
-
-  useEffect(() => {
-    setThemeVariant((prev) => normalizeThemeVariant(prev, data.theme));
-  }, [data.theme]);
 
   useEffect(() => {
     try {
@@ -403,13 +400,14 @@ function WorkspaceShell() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [commandOpen, quickCaptureOpen, dataModalOpen, assistantOpen, enabledModules, favoriteViews]);
+  }, [commandOpen, quickCaptureOpen, dataModalOpen, assistantOpen, enabledModules, favoriteViews, handleOpenQuickCapture]);
 
   useEffect(() => {
     writeCachedWorkspace(user?.uid ?? null, data);
   }, [data, user?.uid]);
 
   useEffect(() => {
+    testFirestoreConnection();
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       const generation = ++authLoadGeneration.current;
       clearSyncIdempotencyCache();
@@ -436,6 +434,7 @@ function WorkspaceShell() {
           if (localMutationEpochRef.current === epochAtStart) {
             dataRef.current = remoteData;
             setData(remoteData);
+            setThemeVariant((prev) => normalizeThemeVariant(prev, remoteData.theme));
           }
           setHasHydratedRemoteCache(true);
           setSyncNotice(null);
@@ -451,6 +450,7 @@ function WorkspaceShell() {
         const localWorkspace = loadInitialLocalWorkspace();
         dataRef.current = localWorkspace;
         setData(localWorkspace);
+        setThemeVariant((prev) => normalizeThemeVariant(prev, localWorkspace.theme));
         setHasHydratedRemoteCache(true);
         setIsSyncing(false);
         setSyncNotice(null);
@@ -458,13 +458,6 @@ function WorkspaceShell() {
     });
     return unsub;
   }, []);
-
-  // Ensure activeView stays valid if an optional module is turned off
-  useEffect(() => {
-    if (activeView === 'student' && !academicsEnabled) setActiveView('command');
-    else if (activeView === 'agency' && !agencyEnabled) setActiveView('command');
-    else if (activeView === 'finance' && !financeEnabled) setActiveView('command');
-  }, [activeView, academicsEnabled, agencyEnabled, financeEnabled]);
 
   const uid = user?.uid ?? null;
 
@@ -638,12 +631,6 @@ function WorkspaceShell() {
       errorMessage: 'Could not update display currency.',
     });
     showToast(`Display currency switched to ${nextCode}; original values are retained`);
-  };
-
-  const handleOpenQuickCapture = (tab?: QuickCaptureTab) => {
-    setQuickCaptureUseViewTab(tab === undefined);
-    setQuickCaptureTab(tab ?? 'task');
-    setQuickCaptureOpen(true);
   };
 
   // Tasks handlers
@@ -1542,6 +1529,41 @@ function WorkspaceShell() {
     });
   };
 
+  // Review Studio handlers (persisted to users/{uid}/reviews + SWR cache)
+  const handleSaveReview = (review: ReviewRecord, toastMessage?: string) => {
+    const existingList = dataRef.current.reviews ?? [];
+    const existing = existingList.find((item) => item.id === review.id);
+    const isCreate = !existing;
+    runOptimisticMutation({
+      resourceKey: `review:${review.id}`,
+      updater: (prev) => {
+        const list = prev.reviews ?? [];
+        const exists = list.some((item) => item.id === review.id);
+        return {
+          ...prev,
+          reviews: exists
+            ? list.map((item) => (item.id === review.id ? review : item))
+            : [review, ...list],
+        };
+      },
+      rollback: (current) => {
+        const list = current.reviews ?? [];
+        return {
+          ...current,
+          reviews: existing
+            ? list.map((item) => (item.id === review.id ? existing : item))
+            : list.filter((item) => item.id !== review.id),
+        };
+      },
+      remote: (userId, key) => upsertReviewRemote(userId, review, isCreate, key),
+      keySeed: [isCreate ? 'create' : 'update', review],
+      errorMessage: `Could not save ${review.horizon} review.`,
+    });
+    if (toastMessage) {
+      showToast(toastMessage);
+    }
+  };
+
   // Workspace Backup, Import, and Clean-Slate Reset handlers
   const handleExportBackup = () => {
     try {
@@ -1635,7 +1657,7 @@ function WorkspaceShell() {
         : []),
   ];
 
-  const currentMeta = VIEW_TITLES[activeView];
+  const currentMeta = VIEW_TITLES[resolvedActiveView];
 
   const syncDiffToFirestore = async (
     targetUid: string,
@@ -1674,6 +1696,7 @@ function WorkspaceShell() {
     syncCollection('clients', prev.clients, next.clients, upsertClientRemote);
     syncCollection('finance', prev.finance, next.finance, upsertFinanceRemote);
     syncCollection('vault', prev.vault, next.vault, upsertVaultRemote);
+    syncCollection('reviews', prev.reviews ?? [], next.reviews ?? [], upsertReviewRemote);
 
     if (
       prev.displayName !== next.displayName ||
@@ -1784,7 +1807,7 @@ function WorkspaceShell() {
   };
 
   const isCurrentFavorite =
-    activeView === 'command' || activeView === 'inbox' || favoriteViews.includes(activeView);
+    resolvedActiveView === 'command' || resolvedActiveView === 'inbox' || favoriteViews.includes(resolvedActiveView);
 
   const enterWorkspace = () => {
     try { window.localStorage.setItem(ENTRY_STORAGE_KEY, '1'); } catch { /* storage unavailable */ }
@@ -1814,9 +1837,29 @@ function WorkspaceShell() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="oryn-shell min-h-screen flex bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      <style>{`
+        @keyframes oryn-widget-enter {
+          from { opacity: 0; transform: translate3d(0, 10px, 0); filter: blur(2px); }
+          to { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
+        }
+        .oryn-module > :nth-child(1) { animation: oryn-widget-enter 460ms cubic-bezier(.16,1,.3,1) 20ms backwards; }
+        .oryn-module > :nth-child(2) { animation: oryn-widget-enter 460ms cubic-bezier(.16,1,.3,1) 75ms backwards; }
+        .oryn-module > :nth-child(3) { animation: oryn-widget-enter 460ms cubic-bezier(.16,1,.3,1) 130ms backwards; }
+        .oryn-module > :nth-child(4) { animation: oryn-widget-enter 460ms cubic-bezier(.16,1,.3,1) 185ms backwards; }
+        .oryn-module > :nth-child(5) { animation: oryn-widget-enter 460ms cubic-bezier(.16,1,.3,1) 240ms backwards; }
+        .oryn-module > :nth-child(6) { animation: oryn-widget-enter 460ms cubic-bezier(.16,1,.3,1) 295ms backwards; }
+        .oryn-module > :nth-child(n+7) { animation: oryn-widget-enter 460ms cubic-bezier(.16,1,.3,1) 350ms backwards; }
+        .oryn-module button:not(:disabled), .oryn-module [role="button"] { transition: transform 160ms cubic-bezier(.16,1,.3,1), border-color 160ms ease, background-color 160ms ease; }
+        .oryn-module button:not(:disabled):active, .oryn-module [role="button"]:active { transform: scale(.985); }
+        [data-motion="reduced"] .oryn-module > * { animation: none !important; }
+        @media (prefers-reduced-motion: reduce) {
+          .oryn-module > * { animation: none !important; }
+          .oryn-module button:not(:disabled):active, .oryn-module [role="button"]:active { transform: none; }
+        }
+      `}</style>
+      <div className="oryn-shell min-h-dvh w-full flex bg-[var(--bg-shell)] text-[var(--text-primary)] lg:py-2 lg:pr-2">
         <Sidebar
-          activeView={activeView}
+          activeView={resolvedActiveView}
           onSelectView={navigateWithTransition}
           displayName={data.displayName}
           onUpdateDisplayName={handleUpdateDisplayName}
@@ -1839,7 +1882,8 @@ function WorkspaceShell() {
           favoriteViews={favoriteViews}
         />
 
-        <div className="oryn-inset flex-1 flex flex-col min-w-0">
+        <div className="oryn-inset relative flex-1 flex flex-col min-w-0">
+          <AmbientConstellationCanvas className="z-0" />
           <PageHeader
             rootLabel="Workspace"
             onRootClick={() => navigateWithTransition('command')}
@@ -1856,9 +1900,9 @@ function WorkspaceShell() {
             }
             isFavorite={isCurrentFavorite}
             onToggleFavorite={
-              activeView === 'command' || activeView === 'inbox' || activeView === 'settings'
+              resolvedActiveView === 'command' || resolvedActiveView === 'inbox' || resolvedActiveView === 'settings'
                 ? undefined
-                : () => handleToggleFavoriteView(activeView)
+                : () => handleToggleFavoriteView(resolvedActiveView)
             }
             onOverflowClick={() => setDataModalOpen(true)}
             rightSlot={
@@ -1868,7 +1912,7 @@ function WorkspaceShell() {
                   onClick={() => setCommandOpen(true)}
                   aria-label="Open command palette"
                   title="Search or run a command"
-                  className="inline-flex h-7 items-center gap-2 rounded-full border border-[var(--border-default)] bg-transparent px-2.5 text-[12px] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex h-7 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
                   <span className="hidden md:inline">Search or run a command</span>
@@ -1876,7 +1920,6 @@ function WorkspaceShell() {
                 </button>
                 <IconButton
                   size="sm"
-                  pill
                   onClick={() => setAssistantOpen(true)}
                   aria-label="Open ORYN Assistant"
                   title="Assistant (A)"
@@ -1886,13 +1929,12 @@ function WorkspaceShell() {
                 <ActionButton
                   variant="primary"
                   size="sm"
-                  pill
                   onClick={() => handleOpenQuickCapture()}
                   aria-label="New entry"
                   title="New entry (C)"
                   icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.8} />}
                   shortcut="C"
-                  className="h-8 w-8 p-0 sm:h-7 sm:w-auto sm:px-2.5"
+                  className="h-9 w-9 p-0 sm:h-7 sm:w-auto sm:px-3 whitespace-nowrap shrink-0"
                 >
                   <span className="hidden sm:inline">New</span>
                 </ActionButton>
@@ -1901,7 +1943,7 @@ function WorkspaceShell() {
           />
 
           {syncNotice && (
-            <div className="mx-3 sm:mx-6 mt-3 px-3 py-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-floating)] text-[12px] text-[var(--text-primary)] flex items-center justify-between gap-2">
+            <div className="mx-5 sm:mx-6 lg:mx-8 mt-3 px-3 py-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-floating)] text-[12px] text-[var(--text-primary)] flex items-center justify-between gap-2">
               <span className="truncate">{syncNotice}</span>
               <button
                 type="button"
@@ -1913,9 +1955,18 @@ function WorkspaceShell() {
             </div>
           )}
 
-          <main className="oryn-main flex-1 px-4 sm:px-8 pt-4 pb-16 lg:py-6 w-full mx-auto">
-            <div className="oryn-page-frame oryn-view-frame" key={activeView}>
-                {activeView === 'command' && (
+          <main className="oryn-main relative z-[1] flex-1 px-5 sm:px-7 lg:px-9 pt-6 pb-24 lg:py-8 w-full">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                className="oryn-page-frame oryn-view-frame w-full"
+                key={resolvedActiveView}
+                initial={isReducedMotionActive() ? false : { opacity: 0, y: 10, scale: 0.992, filter: "blur(2px)" }}
+                animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
+                exit={isReducedMotionActive() ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.996 }}
+                transition={isReducedMotionActive() ? { duration: 0 } : { duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+                style={{ willChange: isReducedMotionActive() ? "auto" : "transform, opacity" }}
+              >
+                {resolvedActiveView === 'command' && (
                   <CommandCenterView
                     data={data}
                     currencyCode={currencyCode}
@@ -1944,7 +1995,7 @@ function WorkspaceShell() {
                   />
                 )}
 
-                {activeView === 'inbox' && (
+                {resolvedActiveView === 'inbox' && (
                   <InboxView
                     entries={data.vault}
                     onAddVault={handleAddVault}
@@ -1955,7 +2006,7 @@ function WorkspaceShell() {
                   />
                 )}
 
-                {activeView === 'projects' && (
+                {resolvedActiveView === 'projects' && (
                   <ProjectsAndGoalsView
                     projects={data.projects}
                     tasks={data.tasks}
@@ -1966,7 +2017,7 @@ function WorkspaceShell() {
                   />
                 )}
 
-                {activeView === 'habits' && (
+                {resolvedActiveView === 'habits' && (
                   <HabitMatrixView
                     habits={data.habits}
                     onToggleHabitDate={handleToggleHabitDate}
@@ -1976,7 +2027,7 @@ function WorkspaceShell() {
                   />
                 )}
 
-                {activeView === 'contacts' && (
+                {resolvedActiveView === 'contacts' && (
                   <PersonalCRMView
                     contacts={data.vault.filter((entry) => entry.kind === 'contact')}
                     onAddContact={handleAddVault}
@@ -1986,7 +2037,7 @@ function WorkspaceShell() {
                   />
                 )}
 
-                {activeView === 'calendar' && (
+                {resolvedActiveView === 'calendar' && (
                   <Suspense fallback={<CalendarWorkspaceSkeleton />}>
                     <CalendarView
                       tasks={data.tasks}
@@ -2000,7 +2051,7 @@ function WorkspaceShell() {
                   </Suspense>
                 )}
 
-                {activeView === 'health' && (
+                {resolvedActiveView === 'health' && (
                   <Suspense fallback={<ModuleLoadingFallback />}>
                     <HealthFitnessView
                       tasks={data.tasks}
@@ -2017,7 +2068,7 @@ function WorkspaceShell() {
                   </Suspense>
                 )}
 
-                {activeView === 'student' && academicsEnabled && (
+                {resolvedActiveView === 'student' && academicsEnabled && (
                   <Suspense fallback={<ModuleLoadingFallback />}>
                     <StudentOsView
                       courses={data.courses}
@@ -2037,7 +2088,7 @@ function WorkspaceShell() {
                   </Suspense>
                 )}
 
-                {activeView === 'agency' && agencyEnabled && (
+                {resolvedActiveView === 'agency' && agencyEnabled && (
                   <Suspense fallback={<ModuleLoadingFallback />}>
                     <AgencyOsView
                       clients={data.clients}
@@ -2054,7 +2105,7 @@ function WorkspaceShell() {
                   </Suspense>
                 )}
 
-                {activeView === 'finance' && financeEnabled && (
+                {resolvedActiveView === 'finance' && financeEnabled && (
                   <Suspense fallback={<ModuleLoadingFallback />}>
                     <FinanceView
                       entries={data.finance}
@@ -2067,9 +2118,10 @@ function WorkspaceShell() {
                   </Suspense>
                 )}
 
-                {activeView === 'vault' && (
+                {resolvedActiveView === 'vault' && (
                   <VaultView
                     entries={data.vault}
+                    projects={data.projects}
                     onAddVault={handleAddVault}
                     onUpdateVault={handleUpdateVault}
                     onToggleFavorite={handleToggleFavoriteVault}
@@ -2077,7 +2129,7 @@ function WorkspaceShell() {
                   />
                 )}
 
-                {activeView === 'settings' && (
+                {resolvedActiveView === 'settings' && (
                   <SettingsView
                     data={data}
                     themeVariant={themeVariant}
@@ -2096,17 +2148,31 @@ function WorkspaceShell() {
                   />
                 )}
 
-                {activeView === 'reset' && (
+                {resolvedActiveView === 'reset' && (
                   <WeeklyResetView
                     data={data}
                     currencyCode={currencyCode}
                     enabledModules={enabledModules}
+                    storageScope={uid}
+                    isSignedIn={Boolean(user)}
                     onToggleResetStep={handleToggleResetStep}
                     onClearResetSteps={handleClearResetSteps}
+                    onSaveReview={handleSaveReview}
                     onNavigate={setActiveView}
+                    onToggleTask={handleToggleTask}
+                    onRescheduleTask={handleRescheduleTask}
+                    onUpdateTask={handleUpdateTask}
+                    onAddTask={handleAddTask}
+                    onDeleteTask={handleDeleteTask}
+                    onUpdateProjectStatus={handleUpdateProjectStatus}
+                    onUpdateProject={handleUpdateProject}
+                    onAddProject={handleAddProject}
+                    onAddVault={handleAddVault}
+                    onOpenAssistant={() => setAssistantOpen(true)}
                   />
                 )}
-            </div>
+              </motion.div>
+            </AnimatePresence>
           </main>
         </div>
 
@@ -2116,11 +2182,11 @@ function WorkspaceShell() {
           style={{
             gridTemplateColumns: `repeat(${mobileNavTabs.length + 1}, minmax(0, 1fr))`,
           }}
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-13 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] grid overflow-hidden"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-14 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md grid overflow-hidden safe-area-bottom"
         >
           {mobileNavTabs.map((item) => {
             const Icon = item.icon;
-            const active = activeView === item.id;
+            const active = resolvedActiveView === item.id;
             return (
               <motion.button
                 key={item.id}
@@ -2161,10 +2227,11 @@ function WorkspaceShell() {
         </nav>
 
         <AssistantPanel
+          key={uid ?? 'local'}
           open={assistantOpen}
           onClose={() => setAssistantOpen(false)}
           workspaceData={data}
-          activeView={activeView}
+          activeView={resolvedActiveView}
           enabledModules={enabledModules}
           currencyCode={currencyCode}
           isSignedIn={Boolean(user)}
@@ -2183,7 +2250,7 @@ function WorkspaceShell() {
           open={quickCaptureOpen}
           initialTab={quickCaptureTab}
           useViewTab={quickCaptureUseViewTab}
-          activeView={activeView}
+          activeView={resolvedActiveView}
           tasks={data.tasks}
           defaultPriority={readPreferences(uid).defaultTaskPriority}
           currencyCode={currencyCode}
@@ -2235,12 +2302,16 @@ function WorkspaceShell() {
   );
 }
 
-export default function App() {
-
-
+export default function App({
+  initialView = 'command',
+  initialAssistantOpen = false,
+}: RedesignWorkspaceProps = {}) {
   return (
     <ErrorBoundary>
-      <WorkspaceShell />
+      <WorkspaceShell
+        initialView={initialView}
+        initialAssistantOpen={initialAssistantOpen}
+      />
     </ErrorBoundary>
   );
 }
