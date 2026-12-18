@@ -13,6 +13,7 @@ import { calculateGPA, makeSafeId, toLocalIsoDate } from '../utils/osLogic';
 import { DEFAULT_PREFERENCES, WorkspacePreferences } from '../utils/preferences';
 import { HeroMetricsRow, SlideOverDrawer, ViewHeader } from './DesignSystem';
 import { FocusPomodoroWidget } from './FocusPomodoroWidget';
+import { AnimatedSvgPath } from './MotionPrimitives';
 
 interface StudentOsViewProps {
   courses: StudentCourse[];
@@ -431,10 +432,23 @@ export const StudentOsView: React.FC<StudentOsViewProps> = ({
               })}
 
               {projPath && (
-                <path d={projPath} fill="none" stroke="var(--text-muted)" strokeWidth={1.25} />
+                <AnimatedSvgPath
+                  revealKey={`proj-${gpaScale}-${projectedGpa.toFixed(2)}`}
+                  d={projPath}
+                  fill="none"
+                  stroke="var(--text-muted)"
+                  strokeWidth={1.25}
+                />
               )}
               {actualPath && (
-                <path d={actualPath} fill="none" stroke="var(--accent-primary)" strokeWidth={1.75} />
+                <AnimatedSvgPath
+                  revealKey={`actual-${gpaScale}-${courses.length}-${projectedGpa.toFixed(2)}`}
+                  delay={0.08}
+                  d={actualPath}
+                  fill="none"
+                  stroke="var(--accent-primary)"
+                  strokeWidth={1.75}
+                />
               )}
 
               {splinePoints.map((pt, idx) => (
@@ -560,22 +574,25 @@ export const StudentOsView: React.FC<StudentOsViewProps> = ({
             No deliverables match this filter.
           </div>
         ) : (
-          <div className="divide-y divide-[var(--border-subtle)]">
-            {visibleTasks.map((task) => {
+          <div className="oryn-stagger-rows divide-y divide-[var(--border-subtle)]">
+            {visibleTasks.map((task, idx) => {
               const done = task.status === 'done';
               const overdue = !done && task.dueDate < todayIso;
               const course = courses.find((c) => c.id === task.courseId);
               return (
                 <div
                   key={task.id}
+                  style={{ '--index': idx } as React.CSSProperties}
                   className="flex items-center justify-between gap-3 px-5 py-2.5 hover:bg-[var(--bg-hover)] transition-colors"
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-3">
                     <button
                       type="button"
+                      role="checkbox"
+                      aria-checked={done}
                       onClick={() => onToggleTask(task.id)}
                       aria-label={`Toggle ${task.title}`}
-                      className={`grid h-4 w-4 shrink-0 place-items-center rounded-[3px] border cursor-pointer ${
+                      className={`oryn-check-pop grid h-4 w-4 shrink-0 place-items-center rounded-[3px] border cursor-pointer ${
                         done
                           ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
                           : 'border-[var(--border-strong)] text-transparent hover:border-[var(--text-primary)]'
@@ -586,11 +603,16 @@ export const StudentOsView: React.FC<StudentOsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => openTaskInspector(task)}
-                      className={`min-w-0 flex-1 truncate text-left text-[13px] font-medium cursor-pointer ${
-                        done ? 'line-through text-[var(--text-muted)]' : 'text-[var(--text-primary)]'
-                      }`}
+                      className="min-w-0 flex-1 text-left text-[13px] font-medium cursor-pointer"
                     >
-                      {task.title}
+                      <span
+                        data-struck={done ? 'true' : 'false'}
+                        className={`oryn-strike-line inline-block max-w-full truncate ${
+                          done ? 'text-[var(--text-muted)]' : 'text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {task.title}
+                      </span>
                     </button>
                   </div>
 

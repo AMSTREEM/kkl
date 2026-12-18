@@ -304,7 +304,7 @@ export const FocusPomodoroWidget: React.FC<FocusPomodoroWidgetProps> = ({
                 stroke="var(--border-subtle)"
                 strokeWidth="3.5"
               />
-              <circle
+              <motion.circle
                 cx="30"
                 cy="30"
                 r={ringRadius}
@@ -313,11 +313,26 @@ export const FocusPomodoroWidget: React.FC<FocusPomodoroWidgetProps> = ({
                 strokeWidth="3.5"
                 strokeLinecap="round"
                 strokeDasharray={ringCircumference}
-                strokeDashoffset={ringOffset}
-                style={{
-                  transition: `stroke-dashoffset 400ms cubic-bezier(${EASE_SETTLE.join(',')})`,
-                }}
+                initial={false}
+                animate={{ strokeDashoffset: ringOffset }}
+                transition={{ duration: 0.45, ease: EASE_SETTLE }}
               />
+              {running && (
+                <motion.circle
+                  cx="30"
+                  cy="30"
+                  r={ringRadius}
+                  fill="none"
+                  stroke="var(--accent-primary)"
+                  strokeWidth="3.5"
+                  strokeLinecap="round"
+                  strokeOpacity={0.4}
+                  strokeDasharray={`12 ${ringCircumference - 12}`}
+                  style={{ transformOrigin: '30px 30px' }}
+                  animate={{ rotate: 360 }}
+                  transition={{ duration: 2.8, repeat: Infinity, ease: 'linear' }}
+                />
+              )}
             </svg>
             <span className="relative z-10 font-mono text-[11px] font-medium tabular-nums text-[var(--text-secondary)]">
               {Math.round(progressRatio * 100)}%

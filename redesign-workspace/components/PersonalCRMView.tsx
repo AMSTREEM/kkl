@@ -3,6 +3,7 @@ import { CalendarPlus, Check, Mail, Phone, Plus, Search, Trash2, Users } from 'l
 import { TaskItem, VaultEntry } from '../types/os';
 import { makeSafeId, toLocalIsoDate } from '../utils/osLogic';
 import { HeroMetricsRow, SlideOverDrawer, ViewHeader } from './DesignSystem';
+import { PersonalCrmOrbitalRadar } from './PrecisionInstruments';
 
 interface PersonalCRMViewProps {
   contacts: VaultEntry[];
@@ -24,6 +25,7 @@ export const PersonalCRMView: React.FC<PersonalCRMViewProps> = ({
   const today = useMemo(() => toLocalIsoDate(), []);
   const [search, setSearch] = useState('');
   const [cadenceFilter, setCadenceFilter] = useState<CadenceFilter>('all');
+  const [viewMode, setViewMode] = useState<'directory' | 'radar'>('directory');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -200,47 +202,80 @@ export const PersonalCRMView: React.FC<PersonalCRMViewProps> = ({
         ]}
       />
 
-      {/* Cadence Filter Tabs & Table */}
-      <section
-        aria-label="Relationship cadence directory"
-        className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-5 py-3">
+      {/* Cadence Filter Strip & View Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3">
+        <div className="inline-flex rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)] p-0.5">
+          {(
+            [
+              { id: 'all', label: 'All' },
+              { id: 'overdue', label: 'Due / Overdue' },
+              { id: 'upcoming', label: 'Upcoming' },
+              { id: 'inner', label: 'Steady' },
+            ] as Array<{ id: CadenceFilter; label: string }>
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setCadenceFilter(tab.id)}
+              className={`h-6 rounded-[3px] px-2.5 font-mono text-[10px] uppercase tracking-[0.06em] cursor-pointer ${
+                cadenceFilter === tab.id
+                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-3">
+          <span className="font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
+            {visible.length} shown
+          </span>
           <div className="inline-flex rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)] p-0.5">
             {(
               [
-                { id: 'all', label: 'All' },
-                { id: 'overdue', label: 'Due / Overdue' },
-                { id: 'upcoming', label: 'Upcoming' },
-                { id: 'inner', label: 'Steady' },
-              ] as Array<{ id: CadenceFilter; label: string }>
-            ).map((tab) => (
+                { id: 'directory', label: 'Directory' },
+                { id: 'radar', label: 'Orbital' },
+              ] as const
+            ).map((mode) => (
               <button
-                key={tab.id}
+                key={mode.id}
                 type="button"
-                onClick={() => setCadenceFilter(tab.id)}
+                onClick={() => setViewMode(mode.id)}
                 className={`h-6 rounded-[3px] px-2.5 font-mono text-[10px] uppercase tracking-[0.06em] cursor-pointer ${
-                  cadenceFilter === tab.id
+                  viewMode === mode.id
                     ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                {tab.label}
+                {mode.label}
               </button>
             ))}
           </div>
-
-          <span className="font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
-            {visible.length} shown
-          </span>
         </div>
+      </div>
 
-        {visible.length === 0 ? (
-          <div className="p-10 text-center text-[13px] text-[var(--text-muted)]">
-            No contacts match this filter.
-          </div>
+      <div key={viewMode} className="oryn-view-enter">
+        {viewMode === 'radar' ? (
+          <PersonalCrmOrbitalRadar
+            contacts={visible}
+            todayIso={today}
+            onMarkContactedToday={markContactedToday}
+            onScheduleFollowUp={(c) => setSelectedId(c.id)}
+            onSelectContact={setSelectedId}
+          />
         ) : (
-          <div className="overflow-x-auto">
+          <section
+            aria-label="Relationship cadence directory"
+            className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden"
+          >
+            {visible.length === 0 ? (
+              <div className="p-10 text-center text-[13px] text-[var(--text-muted)]">
+                No contacts match this filter.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
             <table className="w-full border-collapse">
               <thead>
                 <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-sunken)]">
@@ -261,13 +296,14 @@ export const PersonalCRMView: React.FC<PersonalCRMViewProps> = ({
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)]">
-                {visible.map((contact) => {
+              <tbody className="oryn-stagger-rows divide-y divide-[var(--border-subtle)]">
+                {visible.map((contact, idx) => {
                   const st = statusOf(contact);
                   return (
                     <tr
                       key={contact.id}
                       onClick={() => setSelectedId(contact.id)}
+                      style={{ '--index': idx } as React.CSSProperties}
                       className="group hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                     >
                       <td className="py-2.5 pl-5 pr-3">
@@ -335,6 +371,8 @@ export const PersonalCRMView: React.FC<PersonalCRMViewProps> = ({
           </div>
         )}
       </section>
+        )}
+      </div>
 
       {/* Contact Context & Editor Drawer */}
       <SlideOverDrawer

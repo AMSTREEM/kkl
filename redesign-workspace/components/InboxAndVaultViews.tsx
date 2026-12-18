@@ -16,6 +16,7 @@ import { LIFE_AREAS } from '../data/seedData';
 import { ProjectOrGoal, TaskItem, VaultEntry, VaultKind } from '../types/os';
 import { makeSafeId, toLocalIsoDate } from '../utils/osLogic';
 import { HeroMetricsRow, SlideOverDrawer, ViewHeader } from './DesignSystem';
+import { KnowledgeConstellationMap } from './VisualCharts';
 
 interface InboxViewProps {
   entries: VaultEntry[];
@@ -233,14 +234,15 @@ export const InboxView: React.FC<InboxViewProps> = ({
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-[var(--border-subtle)] overflow-y-auto max-h-[540px]">
-              {inboxItems.map((entry) => {
+            <div className="oryn-stagger-rows divide-y divide-[var(--border-subtle)] overflow-y-auto max-h-[540px]">
+              {inboxItems.map((entry, idx) => {
                 const isSelected = selectedEntry?.id === entry.id;
                 return (
                   <button
                     key={entry.id}
                     type="button"
                     onClick={() => setSelectedId(entry.id)}
+                    style={{ '--index': idx } as React.CSSProperties}
                     className={`flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors cursor-pointer ${
                       isSelected
                         ? 'bg-[var(--bg-active)] border-l-2 border-l-[var(--accent-primary)]'
@@ -276,7 +278,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
               </p>
             </div>
           ) : (
-            <div className="space-y-6">
+            <div key={selectedEntry.id} className="oryn-view-enter space-y-6">
               <div className="space-y-2 border-b border-[var(--border-subtle)] pb-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
@@ -390,6 +392,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [activeCluster, setActiveCluster] = useState<'all' | 'favorites' | VaultKind>('all');
+  const [viewMode, setViewMode] = useState<'list' | 'constellation'>('list');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -543,23 +546,57 @@ export const VaultView: React.FC<VaultViewProps> = ({
           ))}
         </div>
 
-        <div className="relative flex items-center">
-          <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
-          <input
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search notes, topics..."
-            className="ui-input h-8 w-56 pl-8 pr-3 text-[12px]"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
+            {(['list', 'constellation'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setViewMode(mode)}
+                className={`h-7 rounded-[3px] px-2.5 font-mono text-[10px] uppercase tracking-[0.06em] transition-colors cursor-pointer ${
+                  viewMode === mode
+                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {mode}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search notes, topics..."
+              className="ui-input h-8 w-56 pl-8 pr-3 text-[12px]"
+            />
+          </div>
         </div>
       </div>
 
-      {/* Split-Pane Editorial Reader */}
-      <section
-        aria-label="Knowledge vault editorial reader"
-        className="grid grid-cols-1 lg:grid-cols-12 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden min-h-[540px]"
-      >
+      <div key={viewMode} className="oryn-view-enter">
+        {viewMode === 'constellation' ? (
+          <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+            <KnowledgeConstellationMap
+              entries={vaultNotes}
+              projects={projects}
+              onToggleFavorite={onToggleFavorite}
+              onUpdateVault={onUpdateVault}
+              onStartEdit={(entry) => {
+                setSelectedId(entry.id);
+                setViewMode('list');
+              }}
+            />
+          </div>
+        ) : (
+          /* Split-Pane Editorial Reader */
+          <section
+            aria-label="Knowledge vault editorial reader"
+            className="grid grid-cols-1 lg:grid-cols-12 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden min-h-[540px]"
+          >
         {/* Left Navigation Index */}
         <div className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-[var(--border-subtle)] flex flex-col">
           <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sunken)] px-4 py-2.5">
@@ -576,14 +613,15 @@ export const VaultView: React.FC<VaultViewProps> = ({
               No vault entries match this filter.
             </div>
           ) : (
-            <div className="divide-y divide-[var(--border-subtle)] overflow-y-auto max-h-[600px]">
-              {vaultNotes.map((note) => {
+            <div className="oryn-stagger-rows divide-y divide-[var(--border-subtle)] overflow-y-auto max-h-[600px]">
+              {vaultNotes.map((note, idx) => {
                 const isSelected = selectedNote?.id === note.id;
                 return (
                   <button
                     key={note.id}
                     type="button"
                     onClick={() => setSelectedId(note.id)}
+                    style={{ '--index': idx } as React.CSSProperties}
                     className={`flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors cursor-pointer ${
                       isSelected
                         ? 'bg-[var(--bg-active)] border-l-2 border-l-[var(--accent-primary)]'
@@ -620,7 +658,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
               </p>
             </div>
           ) : (
-            <>
+            <div key={selectedNote.id} className="oryn-view-enter divide-y divide-[var(--border-subtle)]">
               <div className="p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
@@ -763,10 +801,12 @@ export const VaultView: React.FC<VaultViewProps> = ({
                   </div>
                 )}
               </div>
-            </>
+            </div>
           )}
         </div>
       </section>
+        )}
+      </div>
 
       {/* New Knowledge Entry Drawer */}
       <SlideOverDrawer

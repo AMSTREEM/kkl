@@ -9,6 +9,7 @@ import {
   toLocalIsoDate,
 } from '../utils/osLogic';
 import { HeroMetricsRow, SlideOverDrawer, ViewHeader } from './DesignSystem';
+import { AgencyOrbitalRadar } from './PrecisionInstruments';
 
 interface AgencyOsViewProps {
   clients: AgencyClient[];
@@ -47,7 +48,7 @@ export const AgencyOsView: React.FC<AgencyOsViewProps> = ({
 
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
+  const [viewMode, setViewMode] = useState<'board' | 'radar' | 'table'>('board');
   const [search, setSearch] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [dragOverStage, setDragOverStage] = useState<ClientStage | null>(null);
@@ -136,18 +137,24 @@ export const AgencyOsView: React.FC<AgencyOsViewProps> = ({
             </div>
 
             <div className="inline-flex rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
-              {(['board', 'table'] as const).map((m) => (
+              {(
+                [
+                  { id: 'board', label: 'Board' },
+                  { id: 'radar', label: 'Orbital' },
+                  { id: 'table', label: 'Table' },
+                ] as const
+              ).map((m) => (
                 <button
-                  key={m}
+                  key={m.id}
                   type="button"
-                  onClick={() => setViewMode(m)}
+                  onClick={() => setViewMode(m.id)}
                   className={`h-6 rounded-[3px] px-2.5 font-mono text-[10px] uppercase tracking-[0.06em] cursor-pointer ${
-                    viewMode === m
+                    viewMode === m.id
                       ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
                       : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  {m}
+                  {m.label}
                 </button>
               ))}
             </div>
@@ -199,13 +206,14 @@ export const AgencyOsView: React.FC<AgencyOsViewProps> = ({
         </div>
         <div className="h-[3px] w-full bg-[var(--bg-sunken)]">
           <div
-            className="h-full bg-[var(--accent-primary)] transition-[width] duration-300"
+            className="oryn-progress-fill h-full bg-[var(--accent-primary)]"
             style={{ width: `${progressPct}%` }}
           />
         </div>
       </div>
 
       {/* 4-Column Kanban Pipeline OR Ledger Table */}
+      <div key={viewMode} className="oryn-view-enter">
       {viewMode === 'board' ? (
         <section
           aria-label="Agency 4-stage Kanban pipeline"
@@ -259,8 +267,8 @@ export const AgencyOsView: React.FC<AgencyOsViewProps> = ({
                     Drop deal here
                   </div>
                 ) : (
-                  <div className="space-y-2">
-                    {items.map((client) => {
+                  <div className="oryn-stagger-rows space-y-2">
+                    {items.map((client, idx) => {
                       const isDue = Boolean(
                         client.nextActionDate && client.nextActionDate <= todayIso,
                       );
@@ -272,7 +280,8 @@ export const AgencyOsView: React.FC<AgencyOsViewProps> = ({
                             e.dataTransfer.setData('text/plain', client.id);
                           }}
                           onClick={() => setSelectedClientId(client.id)}
-                          className="rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)] p-3 hover:border-[var(--border-default)] hover:bg-[var(--bg-hover)] transition-colors cursor-grab active:cursor-grabbing"
+                          style={{ '--index': idx } as React.CSSProperties}
+                          className="oryn-magnetic-lift rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)] p-3 hover:border-[var(--border-default)] hover:bg-[var(--bg-hover)] cursor-grab active:cursor-grabbing"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <p className="truncate text-[13px] font-medium text-[var(--text-primary)]">
@@ -308,6 +317,13 @@ export const AgencyOsView: React.FC<AgencyOsViewProps> = ({
             );
           })}
         </section>
+      ) : viewMode === 'radar' ? (
+        <AgencyOrbitalRadar
+          clients={filteredClients}
+          currencyCode={currencyCode}
+          onMoveStage={onUpdateClientStage}
+          onSelectClient={setSelectedClientId}
+        />
       ) : (
         <section className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
           <div className="overflow-x-auto">
@@ -328,13 +344,14 @@ export const AgencyOsView: React.FC<AgencyOsViewProps> = ({
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)]">
+              <tbody className="oryn-stagger-rows divide-y divide-[var(--border-subtle)]">
                 {filteredClients
                   .filter((c) => showArchived || c.stage !== 'completed')
-                  .map((client) => (
+                  .map((client, idx) => (
                     <tr
                       key={client.id}
                       onClick={() => setSelectedClientId(client.id)}
+                      style={{ '--index': idx } as React.CSSProperties}
                       className="hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                     >
                       <td className="py-2.5 pl-5 pr-3">
@@ -361,6 +378,7 @@ export const AgencyOsView: React.FC<AgencyOsViewProps> = ({
           </div>
         </section>
       )}
+      </div>
 
       {/* Archived / Completed Deals Section */}
       {completedClients.length > 0 && (

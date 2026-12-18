@@ -9,6 +9,8 @@ import {
   toLocalIsoDate,
 } from '../utils/osLogic';
 import { HeroMetricsRow, SlideOverDrawer, ViewHeader } from './DesignSystem';
+import { AnimatedSvgPath } from './MotionPrimitives';
+import { HabitStreakNodeChain } from './PrecisionInstruments';
 
 type Range = 7 | 14 | 30;
 type PolarityFilter = 'all' | HabitPolarity;
@@ -266,8 +268,8 @@ export const HabitMatrixView: React.FC<HabitMatrixViewProps> = ({
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)]">
-                {visibleHabits.map((habit) => {
+              <tbody className="oryn-stagger-rows divide-y divide-[var(--border-subtle)]">
+                {visibleHabits.map((habit, idx) => {
                   const streak = computeHabitStreak(habit.completedDates, todayIso);
                   const isBad = habit.polarity === 'bad';
                   const todayDone = habit.completedDates.includes(todayIso);
@@ -278,15 +280,17 @@ export const HabitMatrixView: React.FC<HabitMatrixViewProps> = ({
                   return (
                     <tr
                       key={habit.id}
+                      style={{ '--index': idx } as React.CSSProperties}
                       className="group transition-colors hover:bg-[var(--bg-hover)]"
                     >
                       <td className="py-3 pl-5 pr-3">
                         <div className="flex items-center gap-3 min-w-0">
                           <button
                             type="button"
+                            data-checked={todayDone ? 'true' : 'false'}
                             onClick={() => onToggleHabitDate(habit.id, todayIso)}
                             aria-label={`Toggle today for ${habit.title}`}
-                            className={`grid h-5 w-5 shrink-0 place-items-center rounded-[4px] border transition-colors cursor-pointer ${
+                            className={`oryn-check-pop grid h-5 w-5 shrink-0 place-items-center rounded-[4px] border cursor-pointer ${
                               todayDone
                                 ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
                                 : 'border-[var(--border-strong)] text-transparent hover:border-[var(--text-primary)]'
@@ -336,10 +340,11 @@ export const HabitMatrixView: React.FC<HabitMatrixViewProps> = ({
                               <button
                                 key={iso}
                                 type="button"
+                                data-checked={done ? 'true' : 'false'}
                                 onClick={() => onToggleHabitDate(habit.id, iso)}
                                 title={`${habit.title} · ${iso}: ${done ? 'Logged' : 'Open'}`}
                                 aria-label={`${habit.title} on ${iso}${done ? ' logged' : ''}`}
-                                className={`h-4 flex-1 min-w-[12px] max-w-[24px] rounded-[2px] border transition-colors duration-150 cursor-pointer ${
+                                className={`oryn-check-pop h-4 flex-1 min-w-[12px] max-w-[24px] rounded-[2px] border cursor-pointer ${
                                   done
                                     ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)]'
                                     : isTodayCell
@@ -363,6 +368,14 @@ export const HabitMatrixView: React.FC<HabitMatrixViewProps> = ({
           </div>
         )}
       </section>
+
+      {/* Node-Chain 14-Day Streak Pulses */}
+      <HabitStreakNodeChain
+        habits={visibleHabits}
+        daysWindow={daysWindow}
+        todayIso={todayIso}
+        onToggleDate={onToggleHabitDate}
+      />
 
       {/* Solid-Stroke 30-Day Consistency Spline Chart */}
       <section
@@ -430,7 +443,8 @@ export const HabitMatrixView: React.FC<HabitMatrixViewProps> = ({
 
             {splineArea && <path d={splineArea} fill="url(#oryn-habit-area)" />}
             {splineLine && (
-              <path
+              <AnimatedSvgPath
+                revealKey={`${range}-${polarityFilter}-${visibleHabits.length}-${Math.round(splineCoords.reduce((s, p) => s + p.pct, 0))}`}
                 d={splineLine}
                 fill="none"
                 stroke="var(--accent-primary)"

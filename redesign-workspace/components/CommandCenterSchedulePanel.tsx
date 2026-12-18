@@ -8,6 +8,7 @@ import {
   WorkspaceView,
 } from '../types/os';
 import { getWeekDaysIso, isModuleEnabled, makeSafeId, toLocalIsoDate } from '../utils/osLogic';
+import { LivePulseDot } from './MotionPrimitives';
 import {
   buildWeeklyPlannerItems,
   formatWeekRangeLabel,
@@ -411,10 +412,18 @@ export const CommandCenterSchedulePanel: React.FC<CommandCenterSchedulePanelProp
                   <div
                     aria-hidden="true"
                     style={{ top: `${Math.round(nowPercent)}%` }}
-                    className="pointer-events-none absolute inset-x-0 z-0 flex items-center opacity-50"
+                    className="pointer-events-none absolute inset-x-0 z-0 flex items-center opacity-85 transition-[top] duration-500 ease-out"
                   >
-                    <span className="h-1.5 w-1.5 -ml-[3px] rounded-full bg-[var(--accent-primary)]" />
-                    <span className="h-px flex-1 bg-[var(--accent-primary)]/40" />
+                    <span className="-ml-[4px] flex items-center justify-center">
+                      <LivePulseDot size="xs" />
+                    </span>
+                    <span
+                      className="h-px flex-1"
+                      style={{
+                        background:
+                          'linear-gradient(90deg, var(--accent-primary) 0%, color-mix(in srgb, var(--accent-primary) 35%, transparent) 100%)',
+                      }}
+                    />
                   </div>
                 )}
 
@@ -447,9 +456,9 @@ export const CommandCenterSchedulePanel: React.FC<CommandCenterSchedulePanelProp
                 </button>
 
                 {/* Structured Lane Items */}
-                <div className="relative z-10 flex-1 space-y-1.5 p-2">
+                <div className="oryn-stagger-rows relative z-10 flex-1 space-y-1.5 p-2">
                   {dayItems.length > 0 ? (
-                    dayItems.map((item) => {
+                    dayItems.map((item, idx) => {
                       const stripe = itemStripeTone(item);
                       const timeText = formatItemTime(item, timeFormat);
                       const catLabel = itemCategoryLabel(item);
@@ -469,10 +478,10 @@ export const CommandCenterSchedulePanel: React.FC<CommandCenterSchedulePanelProp
                             setDraggedItemId(null);
                             setDragOverDateIso(null);
                           }}
-                          style={{ borderLeft: `2px solid ${stripe}` }}
-                          className={`group/item relative rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-2 transition-colors hover:border-[var(--border-default)] hover:bg-[var(--bg-hover)] ${
+                          style={{ borderLeft: `2px solid ${stripe}`, '--index': idx } as React.CSSProperties}
+                          className={`oryn-magnetic-lift group/item relative rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-2 hover:border-[var(--border-default)] hover:bg-[var(--bg-hover)] ${
                             item.canReschedule ? 'cursor-grab active:cursor-grabbing' : ''
-                          } ${item.completed ? 'opacity-45' : ''} ${
+                          } ${item.completed ? 'opacity-50' : ''} ${
                             draggedItemId === item.id ? 'opacity-30' : ''
                           }`}
                         >
@@ -491,7 +500,7 @@ export const CommandCenterSchedulePanel: React.FC<CommandCenterSchedulePanelProp
                                     : `Mark ${item.title} complete`
                                 }
                                 onClick={() => handleToggle(item)}
-                                className={`grid h-3.5 w-3.5 shrink-0 place-items-center rounded-[3px] border transition-colors cursor-pointer ${
+                                className={`oryn-check-pop grid h-3.5 w-3.5 shrink-0 place-items-center rounded-[3px] border cursor-pointer ${
                                   item.completed
                                     ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
                                     : 'border-[var(--border-default)] text-transparent hover:border-[var(--border-strong)]'
@@ -502,8 +511,9 @@ export const CommandCenterSchedulePanel: React.FC<CommandCenterSchedulePanelProp
                             )}
                           </div>
                           <p
-                            className={`mt-1 break-words text-[12px] font-medium leading-snug text-[var(--text-primary)] ${
-                              item.completed ? 'line-through text-[var(--text-muted)]' : ''
+                            data-struck={item.completed ? 'true' : 'false'}
+                            className={`oryn-strike-line mt-1 break-words text-[12px] font-medium leading-snug text-[var(--text-primary)] ${
+                              item.completed ? 'text-[var(--text-muted)]' : ''
                             }`}
                           >
                             {item.title}

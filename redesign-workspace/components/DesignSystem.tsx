@@ -1901,64 +1901,75 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
     return () => window.removeEventListener('keydown', handleKey);
   }, [open, onClose]);
 
-  if (!open) return null;
-
   const tone =
     entity && entity in DOMAIN_ENTITY_TONE
       ? DOMAIN_ENTITY_TONE[entity as DomainType]
       : undefined;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-[var(--bg-backdrop)]"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className="flex h-full w-full max-w-[500px] flex-col border-l border-[var(--border-default)] bg-[var(--bg-floating)] text-[var(--text-primary)] shadow-[var(--shadow-lg)]"
-      >
-        <header className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-6 py-4">
-          <div className="flex min-w-0 items-start gap-3">
-            {icon && (
-              <span
-                style={tone ? { color: `var(--entity-${tone})` } : undefined}
-                className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)] text-[var(--text-muted)]"
-              >
-                {icon}
-              </span>
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="inspector-drawer"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+          className="fixed inset-0 z-50 flex justify-end bg-[var(--bg-backdrop)]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+        >
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label={title}
+            initial={{ x: '100%' }}
+            animate={{ x: 0 }}
+            exit={{ x: '100%' }}
+            transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+            className="flex h-full w-full max-w-[500px] flex-col border-l border-[var(--border-default)] bg-[var(--bg-floating)] text-[var(--text-primary)] shadow-[var(--shadow-lg)]"
+          >
+            <header className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-6 py-4">
+              <div className="flex min-w-0 items-start gap-3">
+                {icon && (
+                  <span
+                    style={tone ? { color: `var(--entity-${tone})` } : undefined}
+                    className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)] text-[var(--text-muted)]"
+                  >
+                    {icon}
+                  </span>
+                )}
+                <div className="min-w-0">
+                  <h2 className="truncate text-[15px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
+                    {title}
+                  </h2>
+                  {subtitle && (
+                    <p className="mt-0.5 truncate font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                      {subtitle}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {headerActions}
+                <IconButton size="xs" onClick={onClose} aria-label="Close inspector">
+                  <X className="h-4 w-4" />
+                </IconButton>
+              </div>
+            </header>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>
+
+            {footer && (
+              <footer className="flex items-center justify-between gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-sunken)] px-6 py-3.5">
+                {footer}
+              </footer>
             )}
-            <div className="min-w-0">
-              <h2 className="truncate text-[15px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
-                {title}
-              </h2>
-              {subtitle && (
-                <p className="mt-0.5 truncate font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                  {subtitle}
-                </p>
-              )}
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {headerActions}
-            <IconButton size="xs" onClick={onClose} aria-label="Close inspector">
-              <X className="h-4 w-4" />
-            </IconButton>
-          </div>
-        </header>
-
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>
-
-        {footer && (
-          <footer className="flex items-center justify-between gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-sunken)] px-6 py-3.5">
-            {footer}
-          </footer>
-        )}
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };
 

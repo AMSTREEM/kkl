@@ -39,20 +39,23 @@ export const SPRING_TAB: Transition = SPRINGS.toggle;
 export const SPRING_TACTILE: Transition = SPRINGS.toggle;
 export const SPRING_GENTLE: Transition = SPRINGS.sheet;
 export const SPRING_SHEET: Transition = SPRINGS.sheet;
-export const BAR_TRANSITION: Transition = SPRINGS.toggle;
+export const BAR_TRANSITION: Transition = {
+  duration: 0.4,
+  ease: EASE_SETTLE,
+};
 
 export const CHECK_DRAW_TRANSITION: Transition = {
-  duration: 0.14,
+  duration: 0.16,
   ease: EASE_SETTLE,
 };
 
 export const PAGE_TRANSITION: Transition = {
-  duration: 0.22,
+  duration: 0.3,
   ease: EASE_SETTLE,
 };
 
 export const DRAW_TRANSITION: Transition = {
-  duration: 0.24,
+  duration: 0.65,
   ease: EASE_SETTLE,
 };
 
@@ -69,16 +72,16 @@ export const CLIP_REVEAL_LINE_TRANSITION: Transition = {
   ease: EASE_SETTLE,
 };
 
-export const EASE_DIAGRAM: [number, number, number, number] = [0.22, 1, 0.36, 1];
+export const EASE_DIAGRAM: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
 export const DIAGRAM_REVEAL_TRANSITION: Transition = {
-  duration: 0.26,
+  duration: 0.3,
   ease: EASE_SETTLE,
 };
 
 export const PATH_DRAW_TRANSITION: Transition = {
-  duration: 0.36,
-  ease: EASE_DIAGRAM,
+  duration: 0.65,
+  ease: EASE_SETTLE,
 };
 
 export const NODE_HOVER_TRANSITION: Transition = {

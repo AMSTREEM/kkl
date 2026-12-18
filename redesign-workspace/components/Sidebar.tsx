@@ -21,7 +21,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { CurrencyCode, OptionalModuleId, WorkspaceView } from '../types/os';
 import { isModuleEnabled } from '../utils/osLogic';
 import { EASE_SETTLE } from '../utils/motionConfig';
@@ -79,7 +79,7 @@ const NAV_ITEMS: NavItemConfig[] = [
 const WORKSPACE_IDS: WorkspaceView[] = ['projects', 'habits', 'health', 'calendar', 'contacts', 'vault'];
 const VIEWS_IDS: WorkspaceView[] = ['student', 'agency', 'finance', 'reset'];
 
-const RAIL_TRANSITION = { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const };
+const RAIL_TRANSITION = { duration: 0.22, ease: [0.22, 1, 0.36, 1] as const };
 
 export const Sidebar: React.FC<SidebarProps> = ({
   activeView,
@@ -321,56 +321,59 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        {/* Grouped Navigation Sections */}
-        <nav className={`flex-1 overflow-y-auto no-scrollbar ${collapsed ? 'p-2 space-y-3' : 'px-2.5 py-3 space-y-4'}`}>
-          {groups.map((group) => (
-            <div key={group.key} className="space-y-0.5">
-              {!collapsed && (
-                <div className="px-2.5 pb-1">
-                  <span className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-faint)]">
-                    {group.label}
-                  </span>
+        {/* Grouped Navigation Sections + Architectural Footer wrapped in shared LayoutGroup */}
+        <LayoutGroup id="oryn-rail-desktop">
+          <nav className={`flex-1 overflow-y-auto no-scrollbar ${collapsed ? 'p-2 space-y-3' : 'px-2.5 py-3 space-y-4'}`}>
+            {groups.map((group) => (
+              <div key={group.key} className="space-y-0.5">
+                {!collapsed && (
+                  <div className="px-2.5 pb-1">
+                    <span className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-faint)]">
+                      {group.label}
+                    </span>
+                  </div>
+                )}
+                <div className="space-y-0.5">
+                  {group.items.map((item) => renderNavButton(item, collapsed))}
                 </div>
-              )}
-              <div className="space-y-0.5">
-                {group.items.map((item) => renderNavButton(item, collapsed))}
               </div>
-            </div>
-          ))}
-        </nav>
+            ))}
+          </nav>
 
-        {/* Architectural Footer: Settings, Modules/Data & Account Sync */}
-        <div className={`shrink-0 border-t border-[var(--border-subtle)] ${collapsed ? 'p-2 space-y-1' : 'p-2.5 space-y-1'}`}>
-          <button
-            type="button"
-            onClick={() => onSelectView('settings')}
-            title={`Settings (${formatPlatformShortcut('⌘,')})`}
-            aria-label="Settings"
-            aria-current={activeView === 'settings' ? 'page' : undefined}
-            className={`relative flex w-full items-center ${
-              collapsed ? 'justify-center h-8' : 'justify-between px-2.5 h-8'
-            } rounded-[4px] text-[12.5px] transition-colors cursor-pointer ${
-              activeView === 'settings'
-                ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
-                : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            {activeView === 'settings' && (
-              <span
-                aria-hidden="true"
-                className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r-[1px] bg-[var(--accent-primary)]"
-              />
-            )}
-            <span className="flex items-center gap-2.5 min-w-0">
-              <Settings className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
-              {!collapsed && <span className="truncate">Settings</span>}
-            </span>
-            {!collapsed && (
-              <kbd data-shortcut="" className="font-mono text-[10px] text-[var(--text-faint)]">
-                {formatPlatformShortcut('⌘,')}
-              </kbd>
-            )}
-          </button>
+          {/* Architectural Footer: Settings, Modules/Data & Account Sync */}
+          <div className={`shrink-0 border-t border-[var(--border-subtle)] ${collapsed ? 'p-2 space-y-1' : 'p-2.5 space-y-1'}`}>
+            <button
+              type="button"
+              onClick={() => onSelectView('settings')}
+              title={`Settings (${formatPlatformShortcut('⌘,')})`}
+              aria-label="Settings"
+              aria-current={activeView === 'settings' ? 'page' : undefined}
+              className={`oryn-nav-item relative flex w-full items-center ${
+                collapsed ? 'justify-center h-8' : 'justify-between px-2.5 h-8'
+              } rounded-[4px] text-[12.5px] transition-colors cursor-pointer ${
+                activeView === 'settings'
+                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
+                  : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {activeView === 'settings' && (
+                <motion.span
+                  layoutId={collapsed ? 'oryn-rail-indicator-collapsed' : 'oryn-rail-indicator'}
+                  transition={RAIL_TRANSITION}
+                  aria-hidden="true"
+                  className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r-[1px] bg-[var(--accent-primary)]"
+                />
+              )}
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Settings className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                {!collapsed && <span className="truncate">Settings</span>}
+              </span>
+              {!collapsed && (
+                <kbd data-shortcut="" className="font-mono text-[10px] text-[var(--text-faint)]">
+                  {formatPlatformShortcut('⌘,')}
+                </kbd>
+              )}
+            </button>
 
           <button
             type="button"
@@ -414,7 +417,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             )}
           </button>
-        </div>
+          </div>
+        </LayoutGroup>
       </aside>
 
       {/* Mobile & Tablet Architectural Drawer */}
@@ -458,20 +462,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto py-3 space-y-4">
-                {groups.map((group) => (
-                  <div key={group.key} className="space-y-0.5">
-                    <div className="px-2.5 pb-1">
-                      <span className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-faint)]">
-                        {group.label}
-                      </span>
+              <LayoutGroup id="oryn-rail-mobile">
+                <div className="flex-1 overflow-y-auto py-3 space-y-4">
+                  {groups.map((group) => (
+                    <div key={group.key} className="space-y-0.5">
+                      <div className="px-2.5 pb-1">
+                        <span className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-faint)]">
+                          {group.label}
+                        </span>
+                      </div>
+                      <div className="space-y-0.5">
+                        {group.items.map((item) => renderNavButton(item, false, onCloseMobile))}
+                      </div>
                     </div>
-                    <div className="space-y-0.5">
-                      {group.items.map((item) => renderNavButton(item, false, onCloseMobile))}
-                    </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              </LayoutGroup>
 
               <div className="pt-3 border-t border-[var(--border-subtle)] space-y-1.5">
                 <div className="flex items-center gap-1.5">

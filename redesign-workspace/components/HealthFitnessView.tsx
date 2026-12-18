@@ -305,7 +305,7 @@ export const HealthFitnessView: React.FC<Props> = ({
                 key={day.day}
                 type="button"
                 onClick={() => setSelectedDayIndex(i)}
-                className={`relative flex flex-col justify-between gap-2 px-3.5 py-3.5 text-left transition-colors cursor-pointer min-h-[116px] ${
+                className={`oryn-magnetic-lift relative flex flex-col justify-between gap-2 px-3.5 py-3.5 text-left cursor-pointer min-h-[116px] ${
                   isSelected
                     ? 'bg-[var(--bg-elevated)]'
                     : 'hover:bg-[var(--bg-hover)]'
@@ -372,9 +372,9 @@ export const HealthFitnessView: React.FC<Props> = ({
                   : 'No exercises prescribed for this day yet. Add one below.'}
               </p>
             ) : (
-              <ul className="divide-y divide-[var(--border-subtle)] rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)]">
+              <ul key={selectedDay.day} className="oryn-stagger-rows divide-y divide-[var(--border-subtle)] rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)]">
                 {selectedDay.exercises.map((ex, idx) => (
-                  <li key={idx} className="flex items-center justify-between gap-2 px-3 py-2 text-[12.5px]">
+                  <li key={idx} style={{ '--index': idx } as React.CSSProperties} className="flex items-center justify-between gap-2 px-3 py-2 text-[12.5px]">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span className="font-mono text-[10.5px] tabular-nums text-[var(--text-faint)]">
                         {String(idx + 1).padStart(2, '0')}
@@ -480,17 +480,18 @@ export const HealthFitnessView: React.FC<Props> = ({
             </div>
 
             <div className="grid h-28 grid-cols-6 items-end gap-2 pt-2">
-              {recentMonths.map((m) => (
-                <div key={m.key} className="flex h-full flex-col items-center justify-end gap-1">
+              {recentMonths.map((m, idx) => (
+                <div key={`${currentMonth}-${m.key}`} className="flex h-full flex-col items-center justify-end gap-1">
                   <span className="font-mono text-[10.5px] tabular-nums text-[var(--text-secondary)]">
                     {m.count}
                   </span>
                   <div className="flex h-16 w-full items-end overflow-hidden rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)]">
                     <div
-                      className="w-full bg-[var(--accent-primary)] transition-all"
+                      className="oryn-bar-rise w-full bg-[var(--accent-primary)] transition-[height] duration-[400ms] ease-out"
                       style={{
                         height: `${m.count ? Math.max(10, (m.count / maxMonthly) * 100) : 4}%`,
                         opacity: m.count ? 0.85 : 0.2,
+                        animationDelay: `${idx * 45}ms`,
                       }}
                     />
                   </div>

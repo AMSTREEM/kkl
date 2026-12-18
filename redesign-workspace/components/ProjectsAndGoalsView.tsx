@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   CalendarClock,
   Check,
@@ -27,8 +27,10 @@ import {
   toLocalIsoDate,
 } from '../utils/osLogic';
 import {
+  buildGoalConstellationLayout,
   buildGoalDependencyGraph,
   DependencyGraphNode,
+  GoalConstellationOrbNode,
 } from '../utils/visualDiagrams';
 import {
   ActionButton,
@@ -40,7 +42,7 @@ import {
   StatusGlyph,
   ViewHeader,
 } from './DesignSystem';
-import { CollapsiblePanel, MotionProgressBar, SegmentedControl } from './MotionPrimitives';
+import { AnimatedSvgPath, CollapsiblePanel, MotionProgressBar, SegmentedControl } from './MotionPrimitives';
 
 interface ProjectsAndGoalsViewProps {
   projects: ProjectOrGoal[];
@@ -92,6 +94,7 @@ export const ProjectsAndGoalsView: React.FC<ProjectsAndGoalsViewProps> = ({
   onUpdateProjectStatus,
   onUpdateProject,
   onDeleteProject,
+  onUpdateTask,
   onToggleTask,
 }) => {
   const [filterKind, setFilterKind] = useState<'all' | ProjectKind>('all');
@@ -105,10 +108,20 @@ export const ProjectsAndGoalsView: React.FC<ProjectsAndGoalsViewProps> = ({
   const [draggingProjectId, setDraggingProjectId] = useState<string | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
 
-  // Interactive Tree & Inspector Drawer state
+  // Interactive Tree / Orbital Constellation & Inspector Drawer state
+  const [dependencyLayout, setDependencyLayout] = useState<'orbital' | 'tree'>('orbital');
+  const orbitalSvgRef = useRef<SVGSVGElement | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [selectedNode, setSelectedNode] = useState<DependencyGraphNode | null>(null);
   const [inspectProjectId, setInspectProjectId] = useState<string | null>(null);
+  const [connectDrag, setConnectDrag] = useState<{
+    sourceNode: GoalConstellationOrbNode;
+    originX: number;
+    originY: number;
+    curX: number;
+    curY: number;
+    moved: boolean;
+  } | null>(null);
 
   // Inline / Drawer edit state
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
@@ -213,16 +226,39 @@ export const ProjectsAndGoalsView: React.FC<ProjectsAndGoalsViewProps> = ({
     [visible, tasks, todayIso],
   );
 
+  const goalConstellation = useMemo(
+    () => buildGoalConstellationLayout({ projects: visible, tasks, todayIso }),
+    [visible, tasks, todayIso],
+  );
+
   const nodeById = useMemo(
     () => new Map(dependencyGraph.nodes.map((n) => [n.id, n] as const)),
     [dependencyGraph.nodes],
   );
 
+  const activeConnectTarget = useMemo(() => {
+    if (!connectDrag || !connectDrag.moved) return null;
+    let best: GoalConstellationOrbNode | null = null;
+    let bestDist = 34;
+    for (const candidate of goalConstellation.nodes) {
+      if (candidate.id === connectDrag.sourceNode.id || !candidate.projectRef) continue;
+      const dist = Math.hypot(candidate.orbX - connectDrag.curX, candidate.orbY - connectDrag.curY);
+      if (dist <= bestDist) {
+        bestDist = dist;
+        best = candidate;
+      }
+    }
+    return best;
+  }, [connectDrag, goalConstellation.nodes]);
+
   const connectedSet = useMemo(() => {
     if (!hoveredNodeId) return null;
-    const related = dependencyGraph.connectedByNodeId[hoveredNodeId] ?? [];
+    const related =
+      dependencyLayout === 'orbital'
+        ? goalConstellation.connectedByNodeId[hoveredNodeId] ?? []
+        : dependencyGraph.connectedByNodeId[hoveredNodeId] ?? [];
     return new Set([hoveredNodeId, ...related]);
-  }, [dependencyGraph.connectedByNodeId, hoveredNodeId]);
+  }, [dependencyGraph.connectedByNodeId, dependencyLayout, goalConstellation.connectedByNodeId, hoveredNodeId]);
 
   const inspectedProject = useMemo(() => {
     const id = inspectProjectId ?? selectedNode?.projectRef?.id ?? null;
@@ -483,8 +519,8 @@ export const ProjectsAndGoalsView: React.FC<ProjectsAndGoalsViewProps> = ({
                   </div>
                 </div>
 
-                <div className="divide-y divide-[var(--border-subtle)]">
-                  {visible.slice(0, 12).map((proj) => {
+                <div className="oryn-stagger-rows divide-y divide-[var(--border-subtle)]">
+                  {visible.slice(0, 12).map((proj, idx) => {
                     const pct = calculateProjectProgress(proj, tasks) ?? 0;
                     const { leftPct, widthPct } = computeYearSpan(proj, currentYear);
                     const isSelected = inspectedProject?.id === proj.id;
@@ -493,6 +529,7 @@ export const ProjectsAndGoalsView: React.FC<ProjectsAndGoalsViewProps> = ({
                         key={proj.id}
                         type="button"
                         onClick={() => setInspectProjectId(proj.id)}
+                        style={{ '--index': idx } as React.CSSProperties}
                         className={`grid w-full grid-cols-1 items-center gap-3 px-5 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)] md:grid-cols-12 cursor-pointer ${
                           isSelected ? 'bg-[var(--bg-elevated)]' : ''
                         }`}
@@ -518,11 +555,11 @@ export const ProjectsAndGoalsView: React.FC<ProjectsAndGoalsViewProps> = ({
                           {/* Timeline Span Bar */}
                           <div
                             style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                            className="absolute inset-y-1 rounded-[3px] border border-[var(--border-strong)] bg-[var(--bg-active)] overflow-hidden"
+                            className="oryn-progress-fill absolute inset-y-1 rounded-[3px] border border-[var(--border-strong)] bg-[var(--bg-active)] overflow-hidden"
                           >
                             <div
                               style={{ width: `${pct}%` }}
-                              className="h-full bg-[var(--accent-primary)]/45 transition-[width] duration-300"
+                              className="oryn-progress-fill h-full bg-[var(--accent-primary)]/45"
                             />
                           </div>
                         </div>
@@ -536,24 +573,46 @@ export const ProjectsAndGoalsView: React.FC<ProjectsAndGoalsViewProps> = ({
                 </div>
               </section>
 
-              {/* Solid 1px Cubic-Bezier Dependency Tree */}
+              {/* Interactive Dependency Constellation (Orbital | Tree) */}
               <section
-                aria-label="Goal dependency tree"
+                aria-label="Goal dependency constellation"
                 className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
                       Dependency Architecture
                     </h2>
                     <p className="text-[11px] text-[var(--text-muted)]">
-                      Hover a node to trace downstream deliverables · Click to inspect in drawer
+                      {dependencyLayout === 'orbital'
+                        ? 'Drag any task or milestone onto a goal ring to link · Click any node to inspect'
+                        : 'Hover a node to trace downstream deliverables · Click to inspect in drawer'}
                     </p>
                   </div>
-                  <div className="flex items-center gap-4 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                    <span>Goals ({dependencyGraph.goalCount})</span>
-                    <span>Milestones ({dependencyGraph.milestoneCount})</span>
-                    <span>Tasks ({dependencyGraph.taskCount})</span>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="hidden sm:flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                      <span>Goals ({dependencyGraph.goalCount})</span>
+                      <span>Milestones ({dependencyGraph.milestoneCount})</span>
+                      <span>Tasks ({dependencyGraph.taskCount})</span>
+                    </div>
+
+                    <div className="inline-flex rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)] p-0.5">
+                      {(['orbital', 'tree'] as const).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => setDependencyLayout(mode)}
+                          className={`h-6 rounded-[3px] px-2.5 font-mono text-[10px] uppercase tracking-[0.06em] transition-colors cursor-pointer ${
+                            dependencyLayout === mode
+                              ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {mode}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
@@ -561,6 +620,245 @@ export const ProjectsAndGoalsView: React.FC<ProjectsAndGoalsViewProps> = ({
                   <p className="py-6 text-[12.5px] text-[var(--text-muted)]">
                     No dependency links to render yet.
                   </p>
+                ) : dependencyLayout === 'orbital' ? (
+                  <div className="overflow-x-auto">
+                    <div className="relative min-w-[760px]">
+                      <svg
+                        ref={orbitalSvgRef}
+                        viewBox={`0 0 ${goalConstellation.width} ${goalConstellation.height}`}
+                        className="h-[340px] w-full select-none touch-none overflow-visible"
+                        role="img"
+                        aria-label="Orbital goal to milestone to task constellation"
+                        onPointerMove={(e) => {
+                          if (!connectDrag || !orbitalSvgRef.current) return;
+                          const rect = orbitalSvgRef.current.getBoundingClientRect();
+                          if (!rect.width || !rect.height) return;
+                          const curX = ((e.clientX - rect.left) / rect.width) * goalConstellation.width;
+                          const curY = ((e.clientY - rect.top) / rect.height) * goalConstellation.height;
+                          const moved =
+                            connectDrag.moved ||
+                            Math.hypot(curX - connectDrag.originX, curY - connectDrag.originY) > 5;
+                          setConnectDrag({ ...connectDrag, curX, curY, moved });
+                        }}
+                        onPointerUp={() => {
+                          if (!connectDrag) return;
+                          const current = connectDrag;
+                          const target = activeConnectTarget;
+                          setConnectDrag(null);
+                          if (current.moved && target?.projectRef) {
+                            if (current.sourceNode.taskRef && onUpdateTask) {
+                              onUpdateTask(current.sourceNode.taskRef.id, {
+                                projectId: target.projectRef.id,
+                              });
+                            } else if (
+                              current.sourceNode.projectRef &&
+                              current.sourceNode.projectRef.id !== target.projectRef.id
+                            ) {
+                              const stepLabel = current.sourceNode.projectRef.title;
+                              if (!target.projectRef.actionSteps.includes(stepLabel)) {
+                                onUpdateProject(target.projectRef.id, {
+                                  actionSteps: [...target.projectRef.actionSteps, stepLabel],
+                                });
+                              }
+                            }
+                          } else if (!current.moved) {
+                            setSelectedNode(current.sourceNode);
+                            if (current.sourceNode.projectRef) {
+                              setInspectProjectId(current.sourceNode.projectRef.id);
+                            } else {
+                              setInspectProjectId(null);
+                            }
+                          }
+                        }}
+                        onPointerCancel={() => setConnectDrag(null)}
+                      >
+                        <defs>
+                          <linearGradient id="oryn-orbital-edge" x1="0%" y1="0%" x2="100%" y2="0%">
+                            <stop offset="0%" stopColor="var(--text-primary)" stopOpacity="0.5" />
+                            <stop offset="100%" stopColor="var(--text-secondary)" stopOpacity="0.22" />
+                          </linearGradient>
+                        </defs>
+
+                        {/* Concentric 1px Architectural Orbital Tracks + Crosshairs */}
+                        <line
+                          x1={goalConstellation.cx - 260}
+                          y1={goalConstellation.cy}
+                          x2={goalConstellation.cx + 260}
+                          y2={goalConstellation.cy}
+                          stroke="var(--border-subtle)"
+                          strokeWidth={0.75}
+                          opacity={0.38}
+                        />
+                        <line
+                          x1={goalConstellation.cx}
+                          y1={16}
+                          x2={goalConstellation.cx}
+                          y2={goalConstellation.height - 16}
+                          stroke="var(--border-subtle)"
+                          strokeWidth={0.75}
+                          opacity={0.38}
+                        />
+                        {[78, 128, 162].map((radius, rIdx) => (
+                          <circle
+                            key={radius}
+                            cx={goalConstellation.cx}
+                            cy={goalConstellation.cy}
+                            r={radius}
+                            fill="none"
+                            stroke="var(--border-subtle)"
+                            strokeWidth={1}
+                            opacity={0.55 - rIdx * 0.1}
+                          />
+                        ))}
+
+                        {/* Solid Cubic-Bezier Constellation Filaments + Traveling Light Pulses */}
+                        {goalConstellation.edges.map((edge, edgeIdx) => {
+                          const active =
+                            connectedSet !== null &&
+                            connectedSet.has(edge.sourceId) &&
+                            connectedSet.has(edge.targetId);
+                          const dimmed = connectedSet !== null && !active;
+                          return (
+                            <g key={edge.id}>
+                              <AnimatedSvgPath
+                                revealKey={`orbital-${filterKind}-${statusFilter}-${areaFilter}-${edge.id}`}
+                                delay={Math.min(edgeIdx * 0.02, 0.24)}
+                                d={edge.pathD}
+                                fill="none"
+                                stroke={active ? 'var(--accent-primary)' : 'url(#oryn-orbital-edge)'}
+                                strokeWidth={active ? 1.45 : 1}
+                                strokeOpacity={dimmed ? 0.12 : active ? 0.92 : 0.62}
+                                style={{ transition: 'stroke 180ms ease-out, stroke-opacity 180ms ease-out' }}
+                              />
+                              <path
+                                d={edge.pathD}
+                                pathLength={1}
+                                fill="none"
+                                stroke="var(--accent-primary)"
+                                strokeWidth={active ? 1.9 : 1.25}
+                                strokeLinecap="round"
+                                strokeDasharray="0.16 0.84"
+                                strokeOpacity={active ? 0.95 : dimmed ? 0.06 : 0.42}
+                                className="oryn-edge-pulse pointer-events-none"
+                                style={{ animationDelay: `${(edgeIdx % 5) * 260}ms` }}
+                              />
+                            </g>
+                          );
+                        })}
+
+                        {/* Live Drag-to-Connect Filament */}
+                        {connectDrag && connectDrag.moved && (
+                          <line
+                            x1={connectDrag.sourceNode.orbX}
+                            y1={connectDrag.sourceNode.orbY}
+                            x2={activeConnectTarget ? activeConnectTarget.orbX : connectDrag.curX}
+                            y2={activeConnectTarget ? activeConnectTarget.orbY : connectDrag.curY}
+                            stroke={activeConnectTarget ? 'var(--accent-primary)' : 'var(--text-secondary)'}
+                            strokeWidth={1.35}
+                            opacity={activeConnectTarget ? 0.95 : 0.6}
+                          />
+                        )}
+
+                        {/* Precision Machined Constellation Nodes */}
+                        {goalConstellation.nodes.map((node) => {
+                          const isHighlighted = connectedSet === null || connectedSet.has(node.id);
+                          const isSelected =
+                            selectedNode?.id === node.id || inspectedProject?.id === node.sourceId;
+                          const isDropTarget = activeConnectTarget?.id === node.id;
+                          const markerRadius =
+                            node.kind === 'goal' ? 6.5 : node.kind === 'milestone' ? 4.8 : 3.6;
+
+                          return (
+                            <g
+                              key={node.id}
+                              transform={`translate(${node.orbX}, ${node.orbY})`}
+                              role="button"
+                              tabIndex={0}
+                              aria-label={`${node.title} (${node.kind})`}
+                              onMouseEnter={() => setHoveredNodeId(node.id)}
+                              onMouseLeave={() => setHoveredNodeId(null)}
+                              onPointerDown={(e) => {
+                                if (!orbitalSvgRef.current) return;
+                                e.preventDefault();
+                                const rect = orbitalSvgRef.current.getBoundingClientRect();
+                                if (!rect.width || !rect.height) return;
+                                const curX = ((e.clientX - rect.left) / rect.width) * goalConstellation.width;
+                                const curY = ((e.clientY - rect.top) / rect.height) * goalConstellation.height;
+                                (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+                                setConnectDrag({
+                                  sourceNode: node,
+                                  originX: node.orbX,
+                                  originY: node.orbY,
+                                  curX,
+                                  curY,
+                                  moved: false,
+                                });
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setSelectedNode(node);
+                                  if (node.projectRef) setInspectProjectId(node.projectRef.id);
+                                  else setInspectProjectId(null);
+                                }
+                              }}
+                              className="cursor-grab active:cursor-grabbing focus:outline-none"
+                              style={{ opacity: isHighlighted ? 1 : 0.24, transition: 'opacity 150ms ease' }}
+                            >
+                              <circle cx={0} cy={0} r={14} fill="transparent" />
+                              {(isSelected || isDropTarget) && (
+                                <circle
+                                  cx={0}
+                                  cy={0}
+                                  r={markerRadius + 4.5}
+                                  fill="none"
+                                  stroke="var(--accent-primary)"
+                                  strokeWidth={1.1}
+                                />
+                              )}
+                              <circle
+                                cx={0}
+                                cy={0}
+                                r={markerRadius}
+                                fill={
+                                  node.kind === 'goal'
+                                    ? 'var(--accent-primary)'
+                                    : node.kind === 'milestone'
+                                      ? 'var(--text-primary)'
+                                      : 'var(--bg-canvas)'
+                                }
+                                stroke={
+                                  node.kind === 'task' ? 'var(--text-secondary)' : 'var(--bg-canvas)'
+                                }
+                                strokeWidth={1.35}
+                              />
+                              <text
+                                x={0}
+                                y={markerRadius + 11}
+                                textAnchor="middle"
+                                fill={isSelected || hoveredNodeId === node.id ? 'var(--text-primary)' : 'var(--text-secondary)'}
+                                fontSize={node.kind === 'goal' ? '10.5' : '9.5'}
+                                fontWeight={node.kind === 'goal' ? 600 : 500}
+                              >
+                                {node.title.length > 22 ? `${node.title.slice(0, 21)}…` : node.title}
+                              </text>
+                              {node.progressPct !== null && (
+                                <text
+                                  x={markerRadius + 5}
+                                  y={3}
+                                  fill="var(--text-faint)"
+                                  fontSize="9"
+                                  fontFamily="var(--font-mono)"
+                                >
+                                  {node.progressPct}%
+                                </text>
+                              )}
+                            </g>
+                          );
+                        })}
+                      </svg>
+                    </div>
+                  </div>
                 ) : (
                   <div className="overflow-x-auto">
                     <div
@@ -591,8 +889,8 @@ export const ProjectsAndGoalsView: React.FC<ProjectsAndGoalsViewProps> = ({
                           LINKED TASKS
                         </text>
 
-                        {/* Solid 1px Cubic-Bezier Connectors */}
-                        {dependencyGraph.edges.map((edge) => {
+                        {/* Solid 1px Cubic-Bezier Connectors + Continuous Traveling Light Pulses */}
+                        {dependencyGraph.edges.map((edge, edgeIdx) => {
                           const src = nodeById.get(edge.sourceId);
                           const dst = nodeById.get(edge.targetId);
                           if (!src || !dst) return null;
@@ -609,14 +907,30 @@ export const ProjectsAndGoalsView: React.FC<ProjectsAndGoalsViewProps> = ({
                           const dimmed = connectedSet !== null && !active;
 
                           return (
-                            <path
-                              key={edge.id}
-                              d={d}
-                              fill="none"
-                              stroke={active ? 'var(--accent-primary)' : 'url(#oryn-edge-fade)'}
-                              strokeWidth={active ? 1.5 : 1}
-                              strokeOpacity={dimmed ? 0.14 : active ? 0.95 : 0.65}
-                            />
+                            <g key={edge.id}>
+                              <AnimatedSvgPath
+                                revealKey={`${viewMode}-${filterKind}-${statusFilter}-${areaFilter}-${edge.id}`}
+                                delay={Math.min(edgeIdx * 0.025, 0.25)}
+                                d={d}
+                                fill="none"
+                                stroke={active ? 'var(--accent-primary)' : 'url(#oryn-edge-fade)'}
+                                strokeWidth={active ? 1.5 : 1}
+                                strokeOpacity={dimmed ? 0.14 : active ? 0.92 : 0.65}
+                                style={{ transition: 'stroke 180ms ease-out, stroke-opacity 180ms ease-out' }}
+                              />
+                              <path
+                                d={d}
+                                pathLength={1}
+                                fill="none"
+                                stroke="var(--accent-primary)"
+                                strokeWidth={active ? 2 : 1.35}
+                                strokeLinecap="round"
+                                strokeDasharray="0.16 0.84"
+                                strokeOpacity={active ? 0.95 : dimmed ? 0.06 : 0.42}
+                                className="oryn-edge-pulse pointer-events-none"
+                                style={{ animationDelay: `${(edgeIdx % 5) * 280}ms` }}
+                              />
+                            </g>
                           );
                         })}
 
@@ -720,8 +1034,8 @@ export const ProjectsAndGoalsView: React.FC<ProjectsAndGoalsViewProps> = ({
                 />
               </div>
             ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {visible.map((proj) => {
+              <div className="oryn-stagger-rows grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {visible.map((proj, idx) => {
                   const pct = calculateProjectProgress(proj, tasks);
                   const stepIds = getProjectActionStepIds(proj);
                   const completedSteps = stepIds.filter((id) =>
@@ -732,7 +1046,8 @@ export const ProjectsAndGoalsView: React.FC<ProjectsAndGoalsViewProps> = ({
                   return (
                     <article
                       key={proj.id}
-                      className="flex h-full flex-col justify-between rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3 group hover:border-[var(--border-default)] transition-colors"
+                      style={{ '--index': idx } as React.CSSProperties}
+                      className="oryn-magnetic-lift flex h-full flex-col justify-between rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3 group hover:border-[var(--border-default)]"
                     >
                       <div className="flex items-start justify-between gap-3">
                         <button
@@ -969,9 +1284,9 @@ export const ProjectsAndGoalsView: React.FC<ProjectsAndGoalsViewProps> = ({
                           {laneItems.length}
                         </span>
                       </div>
-                      <div className="space-y-2 p-2.5">
+                      <div className="oryn-stagger-rows space-y-2 p-2.5">
                         {laneItems.length ? (
-                          laneItems.map((project) => {
+                          laneItems.map((project, idx) => {
                             const pct = calculateProjectProgress(project, tasks) ?? 0;
                             const nextStatus: ProjectStatus =
                               lane.id === 'not_started'
@@ -985,7 +1300,8 @@ export const ProjectsAndGoalsView: React.FC<ProjectsAndGoalsViewProps> = ({
                                 draggable
                                 onDragStart={() => setDraggingProjectId(project.id)}
                                 onDragEnd={() => setDraggingProjectId(null)}
-                                className="space-y-2 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 hover:border-[var(--border-default)] transition-colors cursor-grab active:cursor-grabbing"
+                                style={{ '--index': idx } as React.CSSProperties}
+                                className="oryn-magnetic-lift space-y-2 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 hover:border-[var(--border-default)] cursor-grab active:cursor-grabbing"
                               >
                                 <button
                                   type="button"
@@ -997,7 +1313,7 @@ export const ProjectsAndGoalsView: React.FC<ProjectsAndGoalsViewProps> = ({
                                 <div className="flex items-center gap-2">
                                   <div className="h-1 flex-1 overflow-hidden bg-[var(--border-subtle)]">
                                     <div
-                                      className="h-full bg-[var(--accent-primary)] transition-[width] duration-300"
+                                      className="oryn-progress-fill h-full bg-[var(--accent-primary)]"
                                       style={{ width: `${pct}%` }}
                                     />
                                   </div>

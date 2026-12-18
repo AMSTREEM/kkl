@@ -12,6 +12,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import {
   CurrencyCode,
   OptionalModuleId,
@@ -381,7 +382,7 @@ export const WeeklyResetView: React.FC<WeeklyResetViewProps> = ({
       />
 
       {/* Primary Executive Grid: Solid Multi-Axis Radar + Period Comparison + Carry-Over Triage Table */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="oryn-view-enter grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Solid 1px Multi-Axis Performance Chart & Delta Bars */}
         <section
           aria-label="Multi-axis performance comparison"
@@ -458,17 +459,21 @@ export const WeeklyResetView: React.FC<WeeklyResetViewProps> = ({
                 );
               })}
 
-              {/* Prior Period Solid Polygon */}
-              <polygon
-                points={priorPolygonPoints}
+              {/* Prior Period Morphing Solid Polygon */}
+              <motion.polygon
+                initial={false}
+                animate={{ points: priorPolygonPoints }}
+                transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
                 fill="rgba(243,240,234,0.03)"
                 stroke="var(--border-strong)"
                 strokeWidth={1}
               />
 
-              {/* Current Execution Solid Polygon */}
-              <polygon
-                points={currentPolygonPoints}
+              {/* Current Execution Morphing Solid Polygon */}
+              <motion.polygon
+                initial={false}
+                animate={{ points: currentPolygonPoints }}
+                transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
                 fill="rgba(243,240,234,0.14)"
                 stroke="var(--accent-primary)"
                 strokeWidth={1.5}
@@ -480,11 +485,11 @@ export const WeeklyResetView: React.FC<WeeklyResetViewProps> = ({
                 const vx = rCenter + Math.cos(angle) * dist;
                 const vy = rCenter + Math.sin(angle) * dist;
                 return (
-                  <circle
+                  <motion.circle
                     key={`pt-${ax.id}`}
-                    cx={vx}
-                    cy={vy}
-                    r={hoveredAxisId === ax.id ? 4.5 : 3}
+                    initial={false}
+                    animate={{ cx: vx, cy: vy, r: hoveredAxisId === ax.id ? 4.5 : 3 }}
+                    transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
                     fill="var(--accent-primary)"
                     onMouseEnter={() => setHoveredAxisId(ax.id)}
                     onMouseLeave={() => setHoveredAxisId(null)}
@@ -520,7 +525,7 @@ export const WeeklyResetView: React.FC<WeeklyResetViewProps> = ({
                     </div>
                     <div className="mt-1 h-[2px] w-full bg-[var(--bg-sunken)]">
                       <div
-                        className="h-full bg-[var(--accent-primary)] transition-[width] duration-200"
+                        className="oryn-progress-fill h-full bg-[var(--accent-primary)]"
                         style={{ width: `${Math.max(4, ax.currentScore)}%` }}
                       />
                     </div>
@@ -570,11 +575,11 @@ export const WeeklyResetView: React.FC<WeeklyResetViewProps> = ({
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[var(--border-subtle)]">
-                  {unfinishedTasks.slice(0, 16).map((task) => {
+                <tbody className="oryn-stagger-rows divide-y divide-[var(--border-subtle)]">
+                  {unfinishedTasks.slice(0, 16).map((task, idx) => {
                     const isOverdue = Boolean(task.dueDate && task.dueDate < todayIso);
                     return (
-                      <tr key={task.id} className="hover:bg-[var(--bg-hover)] transition-colors">
+                      <tr key={task.id} style={{ '--index': idx } as React.CSSProperties} className="hover:bg-[var(--bg-hover)] transition-colors">
                         <td className="py-2.5 pl-5 pr-3">
                           <p className="truncate max-w-[260px] text-[13px] font-medium text-[var(--text-primary)]">
                             {task.title}
@@ -693,7 +698,8 @@ export const WeeklyResetView: React.FC<WeeklyResetViewProps> = ({
                     className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[12.5px] hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
                     <span
-                      className={`grid h-4 w-4 shrink-0 place-items-center rounded-[3px] border ${
+                      data-checked={done ? 'true' : 'false'}
+                      className={`oryn-check-pop grid h-4 w-4 shrink-0 place-items-center rounded-[3px] border ${
                         done
                           ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
                           : 'border-[var(--border-strong)] text-transparent'
@@ -701,7 +707,10 @@ export const WeeklyResetView: React.FC<WeeklyResetViewProps> = ({
                     >
                       <Check className="h-2.5 w-2.5" strokeWidth={2.5} />
                     </span>
-                    <span className={done ? 'line-through text-[var(--text-muted)]' : 'text-[var(--text-primary)]'}>
+                    <span
+                      data-struck={done ? 'true' : 'false'}
+                      className={`oryn-strike-line ${done ? 'text-[var(--text-muted)]' : 'text-[var(--text-primary)]'}`}
+                    >
                       {step.title}
                     </span>
                   </button>

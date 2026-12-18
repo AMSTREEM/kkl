@@ -144,6 +144,9 @@ export const TactileCheckbox: React.FC<TactileCheckboxProps> = ({
   onToggle,
   ariaLabel,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
+  const reduced = Boolean(prefersReducedMotion) || isReducedMotionActive();
+
   return (
     <motion.button
       type="button"
@@ -151,8 +154,15 @@ export const TactileCheckbox: React.FC<TactileCheckboxProps> = ({
       aria-checked={checked}
       aria-label={ariaLabel}
       onClick={onToggle}
-      whileTap={{ scale: 0.94 }}
-      transition={SPRINGS.press}
+      whileTap={reduced ? undefined : { scale: 0.88 }}
+      animate={
+        reduced
+          ? undefined
+          : checked
+            ? { scale: [0.88, 1.06, 1] }
+            : { scale: 1 }
+      }
+      transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
       className="oryn-check-pop relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] cursor-pointer"
     >
       <span
@@ -888,18 +898,18 @@ export const AnimatedSvgPath: React.FC<AnimatedSvgPathProps> = ({
     <motion.path
       pathLength={1}
       key={revealKey !== undefined ? String(revealKey) : undefined}
-      initial={reduced ? false : { pathLength: 0, opacity: 0.45 }}
+      initial={reduced ? false : { pathLength: 0, opacity: 0.35 }}
       animate={{ pathLength: 1, opacity: 1 }}
       transition={
         reduced
           ? { duration: 0 }
           : {
-              pathLength: { ...PATH_DRAW_TRANSITION, duration: 0.28, ease: 'easeOut', delay },
-              opacity: { duration: 0.28, ease: 'easeOut', delay },
+              pathLength: { ...PATH_DRAW_TRANSITION, delay },
+              opacity: { duration: 0.32, ease: [0.16, 1, 0.3, 1], delay },
             }
       }
       {...pathProps}
-      className={`oryn-svg-draw ${pathProps.className ?? ""}`}
+      className={`oryn-svg-draw ${pathProps.className ?? ''}`}
     />
   );
 };

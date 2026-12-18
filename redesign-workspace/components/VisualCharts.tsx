@@ -839,8 +839,8 @@ export const WheelOfLifeRadar: React.FC<{ points: RadarPoint[]; compact?: boolea
               name="Domain Score"
               dataKey="score"
               isAnimationActive={!reduced}
-              animationDuration={900}
-              animationBegin={120}
+              animationDuration={650}
+              animationBegin={80}
               animationEasing="ease-out"
               stroke="var(--accent-primary)"
               strokeWidth={1.5}
@@ -1058,8 +1058,8 @@ export const FinanceAreaChart: React.FC<{
                 strokeWidth={1.5}
                 fill="url(#oryn-net-area)"
                 isAnimationActive={!reduced}
-                animationDuration={850}
-                animationBegin={100}
+                animationDuration={650}
+                animationBegin={80}
                 animationEasing="ease-out"
                 dot={false}
               />
@@ -1072,8 +1072,8 @@ export const FinanceAreaChart: React.FC<{
               fill="var(--chart-income)"
               fillOpacity={0.85}
               isAnimationActive={!reduced}
-              animationDuration={850}
-              animationBegin={220}
+              animationDuration={650}
+              animationBegin={140}
               animationEasing="ease-out"
             />
             <Bar
@@ -1084,8 +1084,8 @@ export const FinanceAreaChart: React.FC<{
               fill="var(--chart-expense)"
               fillOpacity={0.85}
               isAnimationActive={!reduced}
-              animationDuration={850}
-              animationBegin={340}
+              animationDuration={650}
+              animationBegin={200}
               animationEasing="ease-out"
             />
           </ComposedChart>
@@ -1219,7 +1219,7 @@ export const ExecutionMomentumChart: React.FC<{
                 <stop offset="100%" stopColor="var(--accent-primary)" stopOpacity={0} />
               </linearGradient>
             </defs>
-            <Area type="monotone" dataKey="habitLogs" name="Habit area" stroke="none" fill="url(#oryn-habit-area)" isAnimationActive={!reduced} animationDuration={900} animationBegin={140} animationEasing="ease-out" tooltipType="none" legendType="none" />
+            <Area type="monotone" dataKey="habitLogs" name="Habit area" stroke="none" fill="url(#oryn-habit-area)" isAnimationActive={!reduced} animationDuration={650} animationBegin={100} animationEasing="ease-out" tooltipType="none" legendType="none" />
             <Bar dataKey="tasksDone" name="Tasks completed" isAnimationActive={!reduced} animationDuration={650} animationEasing="ease-out" barSize={8} radius={[4, 4, 0, 0]} fill="var(--entity-student)" fillOpacity={0.75} />
             <Line type="monotone" dataKey="habitLogs" name="Habit check-offs" isAnimationActive={!reduced} animationDuration={650} animationEasing="ease-out" stroke="var(--accent-primary)" strokeWidth={2} dot={false} activeDot={{ r: 4.5, fill: 'var(--accent-primary)', stroke: 'var(--bg-surface)', strokeWidth: 2 }} />
             <Line type="monotone" dataKey="slipLogs" name="Slip records" isAnimationActive={!reduced} animationDuration={650} animationEasing="ease-out" stroke="var(--chart-expense)" strokeOpacity={0.65} strokeWidth={1.25} dot={false} />
@@ -2396,6 +2396,18 @@ export const GoalDependencyDiagram: React.FC<GoalDependencyDiagramProps> = ({
                         strokeOpacity={edge.completed ? 1 : 0.45}
                         style={{ transition: 'stroke 180ms ease-out, stroke-width 180ms ease-out, stroke-opacity 180ms ease-out' }}
                       />
+                      <path
+                        d={d}
+                        pathLength={1}
+                        fill="none"
+                        stroke={isHighlighted ? domainColorVar(edge.domain) : 'var(--accent-primary)'}
+                        strokeWidth={isHighlighted ? 2 : 1.25}
+                        strokeLinecap="round"
+                        strokeDasharray="0.16 0.84"
+                        strokeOpacity={isDimmed ? 0.06 : isHighlighted ? 0.95 : 0.38}
+                        className="oryn-edge-pulse pointer-events-none"
+                        style={{ animationDelay: `${(idx % 5) * 280}ms` }}
+                      />
                     </g>
                   );
                 })}
@@ -2834,7 +2846,7 @@ export const KnowledgeConstellationMap: React.FC<KnowledgeConstellationMapProps>
       />
 
       {model.nodes.length === 0 ? (
-        <div className="rounded-[6px] border border-dashed border-[var(--border-subtle)] bg-[var(--bg-sunken)] px-5 py-8 text-center">
+        <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)] px-5 py-8 text-center">
           <p className="text-[12.5px] text-[var(--text-secondary)]">
             No matching knowledge entries to plot in graph view.
           </p>
@@ -2946,9 +2958,12 @@ export const KnowledgeConstellationMap: React.FC<KnowledgeConstellationMapProps>
                           y1={p1.y}
                           x2={p2.x}
                           y2={p2.y}
+                          pathLength={1}
                           stroke={isHighlighted ? 'var(--accent-primary)' : stroke}
-                          strokeWidth={1.15}
-                          className="oryn-filament-flow"
+                          strokeWidth={1.35}
+                          strokeLinecap="round"
+                          strokeDasharray="0.18 0.82"
+                          className="oryn-edge-pulse pointer-events-none"
                         />
                       )}
                     </g>
@@ -3254,7 +3269,7 @@ export const KnowledgeConstellationMap: React.FC<KnowledgeConstellationMapProps>
                       <span>Linked project or goal anchors</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="w-3.5 border-t border-dashed border-[var(--entity-student)]" />
+                      <span className="w-3.5 border-t border-[var(--entity-student)]" />
                       <span>Shared topic connections</span>
                     </div>
                   </div>
@@ -3458,9 +3473,9 @@ export const ExecutionRadarChart: React.FC<{
               stroke="var(--accent-primary)"
               strokeWidth={1.5}
               strokeLinejoin="round"
-              initial={reducedMotion ? false : { scale: 0.76, opacity: 0.2 }}
+              initial={reducedMotion ? false : { scale: 0.72, opacity: 0.15 }}
               animate={{ scale: 1, opacity: 1 }}
-              transition={{ duration: 0.28, ease: EASE_SETTLE }}
+              transition={{ duration: 0.65, ease: EASE_SETTLE }}
               style={{ transformOrigin: `${cx}px ${cy}px` }}
             />
 

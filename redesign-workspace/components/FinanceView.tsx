@@ -10,6 +10,7 @@ import {
 } from '../utils/osLogic';
 import { buildFinanceSparkFlowModel } from '../utils/visualDiagrams';
 import { HeroMetricsRow, SlideOverDrawer, ViewHeader } from './DesignSystem';
+import { AnimatedSvgPath } from './MotionPrimitives';
 
 interface FinanceViewProps {
   entries: FinanceEntry[];
@@ -165,6 +166,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         }, '')
       : '';
 
+  const netArea =
+    netLine && chartCoords.length > 1
+      ? `${netLine} L ${chartCoords[chartCoords.length - 1].x.toFixed(1)} ${chartCoords[0].yZero.toFixed(1)} L ${chartCoords[0].x.toFixed(1)} ${chartCoords[0].yZero.toFixed(1)} Z`
+      : '';
+
   const activePoint =
     hoveredIdx !== null ? chartCoords[hoveredIdx] : chartCoords[chartCoords.length - 1];
 
@@ -282,11 +288,18 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           <div className="w-full overflow-hidden">
             <svg
               viewBox={`0 0 ${chartW} ${chartH}`}
-              className="h-48 w-full"
+              className="oryn-diagram-motion h-48 w-full"
               role="img"
               aria-label="Cashflow spline and bars"
               onMouseLeave={() => setHoveredIdx(null)}
             >
+              <defs>
+                <linearGradient id="oryn-cashflow-stream" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="var(--accent-primary)" stopOpacity="0.2" />
+                  <stop offset="100%" stopColor="var(--accent-primary)" stopOpacity="0.01" />
+                </linearGradient>
+              </defs>
+
               {/* Solid zero baseline + top/bottom bounds */}
               <line
                 x1={padX}
@@ -305,8 +318,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 strokeWidth={1}
               />
 
+              {netArea && <path d={netArea} fill="url(#oryn-cashflow-stream)" />}
+
               {/* Inflow & Outflow monochrome bars */}
-              {chartCoords.map((pt) => (
+              {chartCoords.map((pt, idx) => (
                 <g key={pt.iso}>
                   {pt.inH > 0 && (
                     <rect
@@ -317,6 +332,8 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                       rx={1}
                       fill="var(--accent-primary)"
                       fillOpacity={0.75}
+                      className="oryn-bar-rise"
+                      style={{ animationDelay: `${Math.min(idx * 25, 320)}ms` }}
                     />
                   )}
                   {pt.outH > 0 && (
@@ -328,19 +345,35 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                       rx={1}
                       fill="var(--text-muted)"
                       fillOpacity={0.45}
+                      className="oryn-bar-rise"
+                      style={{ animationDelay: `${Math.min(idx * 25 + 40, 360)}ms` }}
                     />
                   )}
                 </g>
               ))}
 
-              {/* Cumulative net spline */}
+              {/* Cumulative net spline + smooth traveling stream pulse */}
               {netLine && (
-                <path
-                  d={netLine}
-                  fill="none"
-                  stroke="var(--accent-primary)"
-                  strokeWidth={1.75}
-                />
+                <g>
+                  <AnimatedSvgPath
+                    revealKey={`${currencyCode}-${sparkFlow.points.length}-${Math.round(summary.monthlyNet)}`}
+                    d={netLine}
+                    fill="none"
+                    stroke="var(--accent-primary)"
+                    strokeWidth={1.75}
+                  />
+                  <path
+                    d={netLine}
+                    pathLength={1}
+                    fill="none"
+                    stroke="var(--accent-primary)"
+                    strokeWidth={2.25}
+                    strokeLinecap="round"
+                    strokeDasharray="0.16 0.84"
+                    strokeOpacity={0.85}
+                    className="oryn-edge-pulse pointer-events-none"
+                  />
+                </g>
               )}
 
               {/* Hover crosshair */}
@@ -436,7 +469,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                     </div>
                     <div className="h-[2px] w-full bg-[var(--bg-sunken)]">
                       <div
-                        className="h-full bg-[var(--accent-primary)]"
+                        className="oryn-progress-fill h-full bg-[var(--accent-primary)]"
                         style={{ width: `${Math.max(4, cat.share)}%` }}
                       />
                     </div>

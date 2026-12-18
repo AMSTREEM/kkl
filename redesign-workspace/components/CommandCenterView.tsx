@@ -3,11 +3,9 @@ import {
   Check,
   Clock,
   Flame,
-  Pause,
   Pencil,
   Play,
   Plus,
-  RotateCcw,
   Trash2,
 } from 'lucide-react';
 import {
@@ -38,6 +36,8 @@ import { readScopedScratchpad, writeScopedScratchpad } from '../utils/workspaceU
 import { QuickCaptureTab } from './QuickCaptureModal';
 import { CommandCenterSchedulePanel } from './CommandCenterSchedulePanel';
 import { SlideOverDrawer } from './DesignSystem';
+import { LivePulseDot } from './MotionPrimitives';
+import { OrbitalFocusInstrument } from './PrecisionInstruments';
 
 interface CommandCenterViewProps {
   data: WorkspaceData;
@@ -80,12 +80,6 @@ const PRIORITY_LABEL: Record<TaskPriority, string> = {
   normal: 'STD',
   quick: 'QUICK',
 };
-
-function formatTimerClock(seconds: number): string {
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
 
 function formatMinuteClock(totalMinutes: number, timeFormat: '12h' | '24h' = '24h'): string {
   const clamped = Math.max(0, Math.min(24 * 60, Math.round(totalMinutes)));
@@ -367,10 +361,6 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
   );
 
   const greeting = getTimeOfDayGreeting(new Date().getHours(), displayName);
-  const timerPercent =
-    focusDurationMin > 0
-      ? Math.max(0, Math.min(100, ((focusDurationMin * 60 - secondsLeft) / (focusDurationMin * 60)) * 100))
-      : 0;
 
   return (
     <div className="oryn-module oryn-module--today space-y-6">
@@ -419,123 +409,68 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
         </div>
       </section>
 
-      {/* 2. Uniform KPI Telemetry Strip + Live Focus Timer */}
-      <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:col-span-7">
-          <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+      {/* 2. Uniform KPI Telemetry Grid + Precision Orbital Focus Core */}
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-12 items-stretch">
+        <div className="grid grid-cols-2 gap-3 lg:col-span-6">
+          <div className="flex flex-col justify-between rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-4">
             <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
               Momentum
             </span>
-            <p data-num="" className="mt-1 font-mono text-[22px] font-semibold tabular-nums text-[var(--text-primary)]">
+            <p data-num="" className="mt-2 font-mono text-[24px] font-semibold tabular-nums text-[var(--text-primary)]">
               {progress.overallPercent}%
             </p>
           </div>
-          <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+          <div className="flex flex-col justify-between rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-4">
             <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
               Tasks Today
             </span>
-            <p data-num="" className="mt-1 font-mono text-[22px] font-semibold tabular-nums text-[var(--text-primary)]">
+            <p data-num="" className="mt-2 font-mono text-[24px] font-semibold tabular-nums text-[var(--text-primary)]">
               {progress.tasksCompletedToday}/{progress.tasksTotalToday}
             </p>
           </div>
-          <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+          <div className="flex flex-col justify-between rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-4">
             <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
               Streak
             </span>
-            <p data-num="" className="mt-1 flex items-center gap-1.5 font-mono text-[22px] font-semibold tabular-nums text-[var(--text-primary)]">
+            <p data-num="" className="mt-2 flex items-center gap-1.5 font-mono text-[24px] font-semibold tabular-nums text-[var(--text-primary)]">
               <Flame className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.6} />
               {momentum.streakDays}d
             </p>
           </div>
-          <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+          <div className="flex flex-col justify-between rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-4">
             <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
               Open Capacity
             </span>
-            <p data-num="" className="mt-1 font-mono text-[22px] font-semibold tabular-nums text-[var(--text-primary)]">
+            <p data-num="" className="mt-2 font-mono text-[24px] font-semibold tabular-nums text-[var(--text-primary)]">
               {(dayTimeline.totalFreeMin / 60).toFixed(1)}h
             </p>
           </div>
         </div>
 
-        {/* Precision Focus Timer Control */}
-        <div className="flex flex-col justify-between rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 lg:col-span-5">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
-                Focus Session
-              </span>
-              <p className="truncate text-[13px] font-medium text-[var(--text-primary)]">
-                {focusTask ? focusTask.title : 'Deep Work Block'}
-              </p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span
-                data-num=""
-                className="font-mono text-[22px] font-semibold tabular-nums tracking-[-0.02em] text-[var(--text-primary)]"
-              >
-                {formatTimerClock(secondsLeft)}
-              </span>
-              <button
-                type="button"
-                onClick={() => setTimerRunning((r) => !r)}
-                aria-label={timerRunning ? 'Pause focus timer' : 'Start focus timer'}
-                className="grid h-7 w-7 place-items-center rounded-[4px] bg-[var(--accent-primary)] text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] transition-colors cursor-pointer"
-              >
-                {timerRunning ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTimerRunning(false);
-                  setSecondsLeft(focusDurationMin * 60);
-                }}
-                aria-label="Reset focus timer"
-                className="grid h-7 w-7 place-items-center rounded-[4px] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-2.5 space-y-1.5">
-            <div className="h-[2px] w-full overflow-hidden bg-[var(--border-subtle)]">
-              <div
-                className="h-full bg-[var(--accent-primary)] transition-[width] duration-300"
-                style={{ width: `${timerPercent}%` }}
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1">
-                {[15, 25, 45, 60].map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => {
-                      setFocusDurationMin(m);
-                      setSecondsLeft(m * 60);
-                      setTimerRunning(false);
-                    }}
-                    className={`rounded-[3px] px-1.5 py-0.5 font-mono text-[10px] tabular-nums transition-colors cursor-pointer ${
-                      focusDurationMin === m
-                        ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                        : 'text-[var(--text-faint)] hover:text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    {m}m
-                  </button>
-                ))}
-              </div>
-              {focusTask && (
-                <button
-                  type="button"
-                  onClick={() => setFocusTaskId(null)}
-                  className="font-mono text-[10px] text-[var(--text-faint)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
-                  Clear task
-                </button>
-              )}
-            </div>
-          </div>
+        <div className="lg:col-span-6">
+          <OrbitalFocusInstrument
+            tasks={data.tasks}
+            habits={data.habits}
+            todayIso={todayIso}
+            focusTask={focusTask}
+            focusDurationMin={focusDurationMin}
+            secondsLeft={secondsLeft}
+            timerRunning={timerRunning}
+            onToggleTimer={() => setTimerRunning((r) => !r)}
+            onResetTimer={() => {
+              setTimerRunning(false);
+              setSecondsLeft(focusDurationMin * 60);
+            }}
+            onSelectDuration={(m) => {
+              setFocusDurationMin(m);
+              setSecondsLeft(m * 60);
+              setTimerRunning(false);
+            }}
+            onClearFocusTask={() => setFocusTaskId(null)}
+            onStartTaskFocus={(task) => startFocusSession(task)}
+            onToggleTask={onToggleTask}
+            onInspectTask={(id) => setEditingTaskId(id)}
+          />
         </div>
       </section>
 
@@ -628,7 +563,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
                 key={blk.id}
                 style={{ left: `${left}%`, width: `${width}%` }}
                 title={`${blk.title} (${formatMinuteClock(blk.startMin, resolvedPrefs.timeFormat)}–${formatMinuteClock(blk.endMin, resolvedPrefs.timeFormat)})`}
-                className={`absolute inset-y-1.5 rounded-[3px] border px-1.5 flex items-center overflow-hidden transition-colors ${
+                className={`oryn-magnetic-lift absolute inset-y-1.5 rounded-[3px] border px-1.5 flex items-center overflow-hidden ${
                   blk.completed
                     ? 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-faint)]'
                     : 'border-[var(--border-strong)] bg-[var(--bg-active)] text-[var(--text-primary)]'
@@ -644,9 +579,11 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
             <div
               aria-hidden="true"
               style={{ left: `${(nowMinutes / (24 * 60)) * 100}%` }}
-              className="pointer-events-none absolute inset-y-0 z-10 w-[1.5px] bg-[var(--accent-primary)]"
+              className="pointer-events-none absolute inset-y-0 z-10 w-[1.5px] bg-[var(--accent-primary)] transition-[left] duration-500 ease-out"
             >
-              <span className="absolute -left-[2.5px] top-0 h-1.5 w-1.5 rounded-full bg-[var(--accent-primary)]" />
+              <span className="absolute -left-[3.25px] -top-[1px] flex items-center justify-center">
+                <LivePulseDot size="xs" />
+              </span>
             </div>
           )}
 
@@ -655,7 +592,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
             <div
               aria-hidden="true"
               style={{ left: `${(scrubMinutes / (24 * 60)) * 100}%` }}
-              className="pointer-events-none absolute inset-y-0 z-20 w-px bg-[var(--text-secondary)]"
+              className="pointer-events-none absolute inset-y-0 z-20 w-px bg-[var(--text-secondary)] transition-[left] duration-75 ease-out"
             />
           )}
         </div>
@@ -699,7 +636,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
             </div>
           </div>
 
-          <div className="divide-y divide-[var(--border-subtle)]">
+          <div className="oryn-stagger-rows divide-y divide-[var(--border-subtle)]">
             {isLoading && activeTasks.length === 0 ? (
               <div className="p-6 text-[13px] text-[var(--text-muted)]">Syncing priorities…</div>
             ) : activeTasks.length === 0 ? (
@@ -716,12 +653,17 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
                 </button>
               </div>
             ) : (
-              activeTasks.slice(0, 14).map((task) => {
+              activeTasks.slice(0, 14).map((task, idx) => {
                 const isDone = task.status === 'done';
                 const isFocused = focusTaskId === task.id;
                 return (
                   <div
                     key={task.id}
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData('application/x-oryn-task-id', task.id);
+                    }}
+                    style={{ '--index': idx } as React.CSSProperties}
                     className={`group flex items-center justify-between gap-3 px-5 py-2.5 transition-colors hover:bg-[var(--bg-hover)] ${
                       isFocused ? 'bg-[var(--bg-elevated)]' : ''
                     }`}
@@ -733,7 +675,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
                         aria-checked={isDone}
                         aria-label={isDone ? `Mark ${task.title} incomplete` : `Mark ${task.title} complete`}
                         onClick={() => onToggleTask(task.id)}
-                        className={`grid h-4 w-4 shrink-0 place-items-center rounded-[4px] border transition-colors cursor-pointer ${
+                        className={`oryn-check-pop grid h-4 w-4 shrink-0 place-items-center rounded-[4px] border cursor-pointer ${
                           isDone
                             ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
                             : 'border-[var(--border-strong)] text-transparent hover:border-[var(--text-primary)]'
@@ -745,11 +687,16 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setEditingTaskId(task.id)}
-                        className={`min-w-0 flex-1 truncate text-left text-[13.5px] font-medium cursor-pointer ${
-                          isDone ? 'line-through text-[var(--text-muted)]' : 'text-[var(--text-primary)]'
-                        }`}
+                        className="min-w-0 flex-1 text-left text-[13.5px] font-medium cursor-pointer"
                       >
-                        {task.title}
+                        <span
+                          data-struck={isDone ? 'true' : 'false'}
+                          className={`oryn-strike-line inline-block max-w-full truncate ${
+                            isDone ? 'text-[var(--text-muted)]' : 'text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {task.title}
+                        </span>
                       </button>
                     </div>
 
@@ -814,22 +761,24 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
                 Matrix →
               </button>
             </div>
-            <div className="divide-y divide-[var(--border-subtle)]">
+            <div className="oryn-stagger-rows divide-y divide-[var(--border-subtle)]">
               {goodHabits.length === 0 ? (
                 <p className="px-4 py-5 text-[12px] text-[var(--text-muted)]">No active habits configured.</p>
               ) : (
-                goodHabits.slice(0, 6).map((habit) => {
+                goodHabits.slice(0, 6).map((habit, idx) => {
                   const done = habit.completedDates.includes(todayIso);
                   return (
                     <button
                       key={habit.id}
                       type="button"
                       onClick={() => onToggleHabitToday(habit.id)}
+                      style={{ '--index': idx } as React.CSSProperties}
                       className="flex w-full items-center justify-between gap-2.5 px-4 py-2 text-left hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
                         <span
-                          className={`grid h-3.5 w-3.5 shrink-0 place-items-center rounded-[3px] border ${
+                          data-checked={done ? 'true' : 'false'}
+                          className={`oryn-check-pop grid h-3.5 w-3.5 shrink-0 place-items-center rounded-[3px] border ${
                             done
                               ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
                               : 'border-[var(--border-strong)] text-transparent'
@@ -838,8 +787,9 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
                           <Check className="h-2.5 w-2.5" strokeWidth={2.5} />
                         </span>
                         <span
-                          className={`truncate text-[12.5px] ${
-                            done ? 'line-through text-[var(--text-muted)]' : 'text-[var(--text-primary)]'
+                          data-struck={done ? 'true' : 'false'}
+                          className={`oryn-strike-line truncate text-[12.5px] ${
+                            done ? 'text-[var(--text-muted)]' : 'text-[var(--text-primary)]'
                           }`}
                         >
                           {habit.title}

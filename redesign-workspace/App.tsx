@@ -91,6 +91,7 @@ import {
   updatePreferences,
 } from './utils/preferences';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { AmbientConstellationCanvas } from './components/AmbientConstellationCanvas';
 import { Sidebar } from './components/Sidebar';
 import { isReducedMotionActive } from './utils/motionConfig';
 import { getSidebarViewOrder } from './utils/workspaceUiHelpers';
@@ -1852,7 +1853,8 @@ function WorkspaceShell({
           .oryn-module button:not(:disabled):active, .oryn-module [role="button"]:active { transform: none; }
         }
       `}</style>
-      <div className="oryn-shell min-h-dvh w-full flex bg-[var(--bg-shell)] text-[var(--text-primary)]">
+      <div className="oryn-shell relative min-h-dvh w-full flex bg-[var(--bg-shell)] text-[var(--text-primary)]">
+        <AmbientConstellationCanvas />
         <Sidebar
           activeView={resolvedActiveView}
           onSelectView={navigateWithTransition}
@@ -1971,13 +1973,13 @@ function WorkspaceShell({
           <main className="oryn-main relative z-[1] flex-1 p-6 lg:p-8 pb-20 lg:pb-12 w-full">
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
-                className="oryn-page-frame oryn-view-frame w-full space-y-6"
+                className="oryn-page-frame oryn-view-frame oryn-stagger-rows w-full space-y-6"
                 key={resolvedActiveView}
-                initial={isReducedMotionActive() ? false : { opacity: 0, y: 6 }}
+                initial={isReducedMotionActive() ? false : { opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={isReducedMotionActive() ? { opacity: 0 } : { opacity: 0, y: -4 }}
-                transition={isReducedMotionActive() ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                style={{ willChange: isReducedMotionActive() ? "auto" : "transform, opacity" }}
+                exit={isReducedMotionActive() ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                transition={isReducedMotionActive() ? { duration: 0 } : { duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                style={{ willChange: isReducedMotionActive() ? 'auto' : 'transform, opacity' }}
               >
                 {resolvedActiveView === 'command' && (
                   <CommandCenterView
@@ -2216,7 +2218,9 @@ function WorkspaceShell({
                 }`}
               >
                 {active && (
-                  <span
+                  <motion.span
+                    layoutId="oryn-mobile-bottom-indicator"
+                    transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                     aria-hidden="true"
                     className="absolute top-0 inset-x-3 h-[2px] bg-[var(--accent-primary)]"
                   />
