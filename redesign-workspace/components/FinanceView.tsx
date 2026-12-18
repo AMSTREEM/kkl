@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, ListFilter, Plus, Search, Trash2, Wallet } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Plus, Search, Trash2, Wallet } from 'lucide-react';
 import { CurrencyCode, FinanceEntry, FinanceEntryType, FinanceTxType } from '../types/os';
 import {
   calculateFinanceSummary,
@@ -8,13 +8,8 @@ import {
   SUPPORTED_CURRENCIES,
   toLocalIsoDate,
 } from '../utils/osLogic';
-import { isReducedMotionActive } from '../utils/motionConfig';
 import { buildFinanceSparkFlowModel } from '../utils/visualDiagrams';
-import {
-  dispatchShockwave,
-  GlassHudDrawer,
-  SpatialViewportStage,
-} from './SpatialPhysicsEngine';
+import { HeroMetricsRow, SlideOverDrawer, ViewHeader } from './DesignSystem';
 
 interface FinanceViewProps {
   entries: FinanceEntry[];
@@ -45,11 +40,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     [currencyCode, entries, todayIso],
   );
 
-  const [ledgerOpen, setLedgerOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [filterType, setFilterType] = useState<'all' | FinanceEntryType>('all');
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   // Create Entry Form
   const [entryType, setEntryType] = useState<FinanceEntryType>('transaction');
@@ -93,177 +88,85 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     [entries, selectedEntryId],
   );
 
-  // Canvas Particle Cashflow River
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const [stageSize, setStageSize] = useState({ width: 1080, height: 560 });
-
-  useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    const measure = () => {
-      const r = el.getBoundingClientRect();
-      if (r.width > 120) {
-        setStageSize({ width: Math.round(r.width), height: Math.max(540, Math.round(r.height)) });
-      }
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const topIncomeCategories = useMemo(() => {
-    const monthPrefix = todayIso.slice(0, 7);
-    const allIncome = entries.filter(
-      (e) => e.entryType === 'transaction' && e.txType === 'income',
-    );
-    const monthIncome = allIncome.filter((e) => e.date?.startsWith(monthPrefix));
-    const source = monthIncome.length > 0 ? monthIncome : allIncome;
-    const byCat = new Map<string, number>();
-    let total = 0;
-    for (const item of source) {
-      const cat = item.category || 'Income';
-      byCat.set(cat, (byCat.get(cat) ?? 0) + item.amount);
-      total += item.amount;
+  // Build daily cashflow series from recorded transactions
+  const flowSeries = useMemo(() => {
+    const txs = entries
+      .filter((e) => e.entryType === 'transaction' && Boolean(e.date))
+      .slice()
+      .sort((a, b) => a.date.localeCompare(b.date));
+    const byDate = new Map<string, { income: number; expense: number }>();
+    for (const tx of txs) {
+      const bucket = byDate.get(tx.date) ?? { income: 0, expense: 0 };
+      if (tx.txType === 'income') bucket.income += tx.amount;
+      else if (tx.txType === 'expense') bucket.expense += tx.amount;
+      byDate.set(tx.date, bucket);
     }
-    return Array.from(byCat.entries())
-      .map(([category, amount]) => ({
-        category,
-        amount,
-        percent: total > 0 ? Math.round((amount / total) * 100) : 0,
-      }))
-      .sort((a, b) => b.amount - a.amount)
-      .slice(0, 4);
-  }, [entries, todayIso]);
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = stageSize.width * dpr;
-    canvas.height = stageSize.height * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    const w = stageSize.width;
-    const h = stageSize.height;
-    const cx = w / 2;
-    const cy = h / 2;
-    const totalVolume = Math.max(1, summary.monthlyIncome + summary.monthlyExpense);
-    const inRatio = summary.monthlyIncome / totalVolume;
-    const outRatio = summary.monthlyExpense / totalVolume;
-
-    const inStreams = Math.max(1, Math.min(4, topIncomeCategories.length || 1));
-    const outStreams = Math.max(1, Math.min(4, sparkFlow.topExpenseCategories.length || 1));
-
-    const particleCount = isReducedMotionActive() ? 0 : 68;
-    const particles = Array.from({ length: particleCount }, (_, idx) => {
-      const isIncome = idx < Math.round(particleCount * Math.max(0.2, Math.min(0.8, inRatio || 0.5)));
-      const lane = isIncome ? idx % inStreams : idx % outStreams;
+    let running = 0;
+    const pts = Array.from(byDate.entries()).map(([iso, vals]) => {
+      running += vals.income - vals.expense;
       return {
-        t: (idx / particleCount + Math.random() * 0.2) % 1,
-        isIncome,
-        lane,
-        speed:
-          (isIncome ? 0.0028 + inRatio * 0.0042 : 0.0024 + outRatio * 0.0042) *
-          (0.85 + (idx % 5) * 0.08),
-        size: 1.8 + (idx % 3) * 0.8,
+        iso,
+        label: iso.slice(5),
+        income: vals.income,
+        expense: vals.expense,
+        net: running,
       };
     });
 
-    const cubicPoint = (
-      p0x: number,
-      p0y: number,
-      p1x: number,
-      p1y: number,
-      p2x: number,
-      p2y: number,
-      p3x: number,
-      p3y: number,
-      t: number,
-    ) => {
-      const u = 1 - t;
-      return {
-        x: u * u * u * p0x + 3 * u * u * t * p1x + 3 * u * t * t * p2x + t * t * t * p3x,
-        y: u * u * u * p0y + 3 * u * u * t * p1y + 3 * u * t * t * p2y + t * t * t * p3y,
-      };
-    };
+    if (pts.length === 0) {
+      return [
+        { iso: 'Inflow', label: 'In', income: summary.monthlyIncome, expense: 0, net: summary.monthlyIncome },
+        { iso: 'Outflow', label: 'Out', income: 0, expense: summary.monthlyExpense, net: summary.monthlyNet },
+      ];
+    }
+    return pts.slice(-24);
+  }, [entries, summary.monthlyExpense, summary.monthlyIncome, summary.monthlyNet]);
 
-    let rafId = 0;
-    const render = () => {
-      ctx.clearRect(0, 0, w, h);
+  const topCategories = useMemo(() => {
+    const totalExp = sparkFlow.topExpenseCategories.reduce((s, c) => s + c.amount, 0);
+    return sparkFlow.topExpenseCategories.map((c) => ({
+      ...c,
+      share: totalExp > 0 ? Math.round((c.amount / totalExp) * 100) : 0,
+    }));
+  }, [sparkFlow.topExpenseCategories]);
 
-      // Draw Income Tributary Channels (Left -> Core)
-      for (let i = 0; i < inStreams; i++) {
-        const y0 = cy + (i - (inStreams - 1) / 2) * 74;
-        ctx.beginPath();
-        ctx.moveTo(48, y0);
-        ctx.bezierCurveTo(cx * 0.42, y0, cx * 0.62, cy, cx - 56, cy);
-        ctx.strokeStyle = 'rgba(107, 158, 126, 0.22)';
-        ctx.lineWidth = Math.max(2, 3 + inRatio * 12);
-        ctx.stroke();
-      }
+  // Cashflow SVG Chart Geometry
+  const chartW = 640;
+  const chartH = 190;
+  const padX = 28;
+  const padY = 20;
+  const maxAbs = Math.max(
+    1,
+    ...flowSeries.map((p) => Math.max(p.income, p.expense, Math.abs(p.net))),
+  );
+  const minNet = Math.min(0, ...flowSeries.map((p) => p.net));
+  const maxNet = Math.max(maxAbs, ...flowSeries.map((p) => p.net));
+  const span = Math.max(1, maxNet - minNet);
 
-      // Draw Expense Outflow Channels (Core -> Right)
-      for (let i = 0; i < outStreams; i++) {
-        const y3 = cy + (i - (outStreams - 1) / 2) * 74;
-        ctx.beginPath();
-        ctx.moveTo(cx + 56, cy);
-        ctx.bezierCurveTo(cx + (w - cx) * 0.38, cy, cx + (w - cx) * 0.58, y3, w - 48, y3);
-        ctx.strokeStyle = 'rgba(184, 107, 94, 0.22)';
-        ctx.lineWidth = Math.max(2, 3 + outRatio * 12);
-        ctx.stroke();
-      }
+  const chartCoords = flowSeries.map((pt, idx) => {
+    const x =
+      padX + (idx / Math.max(1, flowSeries.length - 1)) * (chartW - padX * 2);
+    const yNet = padY + (1 - (pt.net - minNet) / span) * (chartH - padY * 2);
+    const yZero = padY + (1 - (0 - minNet) / span) * (chartH - padY * 2);
+    const barMaxH = Math.max(24, chartH - padY * 2);
+    const inH = (pt.income / maxAbs) * (barMaxH * 0.55);
+    const outH = (pt.expense / maxAbs) * (barMaxH * 0.55);
+    return { ...pt, x, yNet, yZero, inH, outH };
+  });
 
-      // Animate Flow Particles
-      for (let i = 0; i < particles.length; i++) {
-        const p = particles[i];
-        p.t = (p.t + p.speed) % 1;
-        let pt: { x: number; y: number };
-        if (p.isIncome) {
-          const y0 = cy + (p.lane - (inStreams - 1) / 2) * 74;
-          pt = cubicPoint(48, y0, cx * 0.42, y0, cx * 0.62, cy, cx - 56, cy, p.t);
-          ctx.fillStyle = 'rgba(128, 206, 156, 0.9)';
-        } else {
-          const y3 = cy + (p.lane - (outStreams - 1) / 2) * 74;
-          pt = cubicPoint(
-            cx + 56,
-            cy,
-            cx + (w - cx) * 0.38,
-            cy,
-            cx + (w - cx) * 0.58,
-            y3,
-            w - 48,
-            y3,
-            p.t,
-          );
-          ctx.fillStyle = 'rgba(224, 124, 108, 0.9)';
-        }
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, p.size, 0, Math.PI * 2);
-        ctx.fill();
-      }
+  const netLine =
+    chartCoords.length > 1
+      ? chartCoords.reduce((acc, pt, idx, arr) => {
+          if (idx === 0) return `M ${pt.x.toFixed(1)} ${pt.yNet.toFixed(1)}`;
+          const prev = arr[idx - 1];
+          const cx = ((prev.x + pt.x) / 2).toFixed(1);
+          return `${acc} C ${cx} ${prev.yNet.toFixed(1)}, ${cx} ${pt.yNet.toFixed(1)}, ${pt.x.toFixed(1)} ${pt.yNet.toFixed(1)}`;
+        }, '')
+      : '';
 
-      if (!isReducedMotionActive()) {
-        rafId = window.requestAnimationFrame(render);
-      }
-    };
-
-    render();
-    return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-    };
-  }, [
-    sparkFlow.topExpenseCategories.length,
-    stageSize.height,
-    stageSize.width,
-    summary.monthlyExpense,
-    summary.monthlyIncome,
-    topIncomeCategories.length,
-  ]);
+  const activePoint =
+    hoveredIdx !== null ? chartCoords[hoveredIdx] : chartCoords[chartCoords.length - 1];
 
   const handleCreate = (event: React.FormEvent) => {
     event.preventDefault();
@@ -287,69 +190,25 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     setTitle('');
     setAmount('');
     setCreateOpen(false);
-    dispatchShockwave({
-      x: window.innerWidth / 2,
-      y: window.innerHeight / 2.4,
-      tone: resolvedTx === 'income' ? 'success' : 'accent',
-      count: 16,
-    });
   };
 
   return (
-    <div ref={stageRef} className="oryn-module oryn-module--finance">
-      <SpatialViewportStage
-        minHeight={580}
-        enablePanZoom={false}
-        ariaLabel="Particle Cashflow River"
-        topLeftHud={
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="rounded-2xl bg-[rgba(10,10,15,0.68)] px-4 py-2.5 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,248,238,0.07)]">
-              <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-[var(--accent-primary)]">
-                07 / CASHFLOW RIVER
-              </p>
-              <h1 className="mt-0.5 text-[16px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-                Liquidity &amp; Velocity Streams
-              </h1>
-            </div>
-
-            <div className="hidden sm:flex items-center gap-5 rounded-2xl bg-[rgba(10,10,15,0.62)] px-4 py-2.5 backdrop-blur-xl font-mono text-[11px] tabular-nums">
-              <div>
-                <span className="block text-[9px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
-                  Inflow
-                </span>
-                <span className="text-[14px] font-semibold text-[var(--semantic-success)]">
-                  +{formatCurrency(summary.monthlyIncome, currencyCode)}
-                </span>
-              </div>
-              <div>
-                <span className="block text-[9px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
-                  Outflow
-                </span>
-                <span className="text-[14px] font-semibold text-[var(--semantic-danger)]">
-                  -{formatCurrency(summary.monthlyExpense, currencyCode)}
-                </span>
-              </div>
-              <div>
-                <span className="block text-[9px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
-                  Subs / Mo
-                </span>
-                <span className="text-[14px] font-semibold text-[var(--text-primary)]">
-                  {formatCurrency(summary.monthlySubscriptions, currencyCode)}
-                </span>
-              </div>
-            </div>
-          </div>
-        }
-        topRightHud={
+    <div className="oryn-module oryn-module--finance space-y-6">
+      <ViewHeader
+        entity="finance"
+        icon={<Wallet className="h-5 w-5" strokeWidth={1.6} />}
+        title="Finance"
+        subtitle="Account balances, cashflow velocity, recurring burn, and transaction ledger."
+        rightSlot={
           <div className="flex flex-wrap items-center gap-2">
             <select
               aria-label="Display currency"
               value={currencyCode}
               onChange={(event) => onChangeCurrency(event.target.value as CurrencyCode)}
-              className="rounded-full bg-[rgba(10,10,15,0.72)] px-3 py-1.5 font-mono text-[10.5px] uppercase text-[var(--text-secondary)] backdrop-blur-xl outline-none cursor-pointer"
+              className="ui-input h-8 px-2.5 font-mono text-[11px] bg-[var(--bg-surface)] cursor-pointer"
             >
               {SUPPORTED_CURRENCIES.map((c) => (
-                <option key={c.code} value={c.code} className="bg-[#101014]">
+                <option key={c.code} value={c.code}>
                   {c.code} ({c.symbol})
                 </option>
               ))}
@@ -357,207 +216,365 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
             <button
               type="button"
-              onClick={() => setLedgerOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[rgba(10,10,15,0.72)] px-3.5 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-primary)] backdrop-blur-xl hover:bg-[rgba(255,248,238,0.1)] cursor-pointer"
-            >
-              <ListFilter size={13} /> Glass Ledger ({entries.length})
-            </button>
-
-            <button
-              type="button"
               onClick={() => setCreateOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-3.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] cursor-pointer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-[4px] bg-[var(--accent-primary)] px-3 text-[12.5px] font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Plus size={13} /> Log Flow
+              <Plus className="h-3.5 w-3.5" strokeWidth={2} /> Log Entry
             </button>
           </div>
         }
-        bottomHud={
-          accounts.length > 0 ? (
-            <div className="flex flex-wrap items-center justify-center gap-2.5">
-              {accounts.map((acc) => (
-                <button
-                  key={acc.id}
-                  type="button"
-                  onClick={() => setSelectedEntryId(acc.id)}
-                  className="inline-flex items-center gap-2 rounded-full bg-[rgba(12,12,18,0.76)] px-3.5 py-1.5 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,248,238,0.08)] hover:bg-[rgba(255,248,238,0.1)] transition-colors cursor-pointer"
-                >
-                  <Wallet className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-                  <span className="text-[11.5px] font-medium text-[var(--text-primary)]">
-                    {acc.title}
-                  </span>
-                  <span className="font-mono text-[11.5px] font-semibold tabular-nums text-[var(--accent-primary)]">
-                    {formatCurrency(acc.amount, currencyCode)}
-                  </span>
-                </button>
-              ))}
-            </div>
-          ) : null
-        }
-      >
-        {({ width, height }) => (
-          <div className="relative h-full w-full" style={{ minHeight: height }}>
-            <canvas
-              ref={canvasRef}
-              className="pointer-events-none absolute inset-0 h-full w-full"
-              style={{ width, height }}
-            />
+      />
 
-            {/* Left Income Tributary Labels */}
-            <div className="pointer-events-none absolute left-4 sm:left-8 top-1/2 -translate-y-1/2 space-y-8">
-              {(topIncomeCategories.length > 0
-                ? topIncomeCategories.slice(0, 4)
-                : [{ category: 'Income', amount: summary.monthlyIncome, percent: 100 }]
-              ).map((cat) => (
-                <div
-                  key={cat.category}
-                  className="rounded-full bg-[rgba(10,10,16,0.78)] px-3 py-1.5 backdrop-blur-xl"
-                >
-                  <span className="inline-flex items-center gap-1 font-mono text-[9.5px] uppercase tracking-[0.08em] text-[var(--semantic-success)]">
-                    <ArrowDownLeft size={11} /> {cat.category}
-                  </span>
-                  <span className="ml-2 font-mono text-[11.5px] font-semibold tabular-nums text-[var(--text-primary)]">
-                    {formatCurrency(cat.amount, currencyCode)}
-                  </span>
-                </div>
-              ))}
-            </div>
+      <HeroMetricsRow
+        items={[
+          {
+            label: 'Total Liquidity',
+            value: formatCurrency(summary.totalBalance, currencyCode),
+            subtext: `${accounts.length} accounts`,
+          },
+          {
+            label: 'Monthly Inflow',
+            value: formatCurrency(summary.monthlyIncome, currencyCode, { signed: true }),
+          },
+          {
+            label: 'Monthly Outflow',
+            value: `-${formatCurrency(summary.monthlyExpense, currencyCode)}`,
+          },
+          {
+            label: 'Recurring Subs',
+            value: formatCurrency(summary.monthlySubscriptions, currencyCode),
+            subtext:
+              sparkFlow.runwayMonths !== null
+                ? `${sparkFlow.runwayMonths} mo runway`
+                : 'Net positive',
+          },
+        ]}
+      />
 
-            {/* Central Liquidity Reservoir Core */}
-            <div
-              style={{ left: width / 2, top: height / 2 }}
-              className="absolute z-10 -translate-x-1/2 -translate-y-1/2 flex h-[178px] w-[178px] flex-col items-center justify-center rounded-full bg-[rgba(10,10,16,0.86)] backdrop-blur-2xl shadow-[0_0_70px_rgba(200,155,110,0.22),inset_0_1px_0_rgba(255,248,238,0.12)]"
-            >
-              <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
-                NET LIQUIDITY
-              </span>
-              <p className="mt-1 font-mono text-[22px] font-semibold tracking-[-0.03em] tabular-nums text-[var(--text-primary)]">
-                {formatCurrency(summary.totalBalance, currencyCode)}
+      {/* Primary Analytics Split: Cashflow Spline + Accounts/Categories */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Multi-Series Cashflow Spline & Flow Bars */}
+        <section
+          aria-label="Cashflow trajectory"
+          className="lg:col-span-7 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                Cashflow &amp; Cumulative Net
+              </h2>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Net month: {formatCurrency(summary.monthlyNet, currencyCode, { signed: true })}
               </p>
-              <p
-                className={`mt-1 font-mono text-[11px] font-semibold tabular-nums ${
-                  summary.monthlyNet >= 0
-                    ? 'text-[var(--semantic-success)]'
-                    : 'text-[var(--semantic-danger)]'
+            </div>
+            {activePoint && (
+              <div className="font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
+                {activePoint.iso} ·{' '}
+                <strong className="text-[var(--text-primary)]">
+                  {formatCurrency(activePoint.net, currencyCode, { signed: true })}
+                </strong>
+                {activePoint.income > 0 && ` (+${formatCurrency(activePoint.income, currencyCode, { compact: true })})`}
+                {activePoint.expense > 0 && ` (-${formatCurrency(activePoint.expense, currencyCode, { compact: true })})`}
+              </div>
+            )}
+          </div>
+
+          <div className="w-full overflow-hidden">
+            <svg
+              viewBox={`0 0 ${chartW} ${chartH}`}
+              className="h-48 w-full"
+              role="img"
+              aria-label="Cashflow spline and bars"
+              onMouseLeave={() => setHoveredIdx(null)}
+            >
+              {/* Solid zero baseline + top/bottom bounds */}
+              <line
+                x1={padX}
+                y1={chartCoords[0]?.yZero ?? chartH / 2}
+                x2={chartW - padX}
+                y2={chartCoords[0]?.yZero ?? chartH / 2}
+                stroke="var(--border-default)"
+                strokeWidth={1}
+              />
+              <line
+                x1={padX}
+                y1={padY}
+                x2={chartW - padX}
+                y2={padY}
+                stroke="var(--border-subtle)"
+                strokeWidth={1}
+              />
+
+              {/* Inflow & Outflow monochrome bars */}
+              {chartCoords.map((pt) => (
+                <g key={pt.iso}>
+                  {pt.inH > 0 && (
+                    <rect
+                      x={pt.x - 5}
+                      y={pt.yZero - pt.inH}
+                      width={4.5}
+                      height={pt.inH}
+                      rx={1}
+                      fill="var(--accent-primary)"
+                      fillOpacity={0.75}
+                    />
+                  )}
+                  {pt.outH > 0 && (
+                    <rect
+                      x={pt.x + 0.5}
+                      y={pt.yZero}
+                      width={4.5}
+                      height={pt.outH}
+                      rx={1}
+                      fill="var(--text-muted)"
+                      fillOpacity={0.45}
+                    />
+                  )}
+                </g>
+              ))}
+
+              {/* Cumulative net spline */}
+              {netLine && (
+                <path
+                  d={netLine}
+                  fill="none"
+                  stroke="var(--accent-primary)"
+                  strokeWidth={1.75}
+                />
+              )}
+
+              {/* Hover crosshair */}
+              {hoveredIdx !== null && chartCoords[hoveredIdx] && (
+                <g pointerEvents="none">
+                  <line
+                    x1={chartCoords[hoveredIdx].x}
+                    y1={padY}
+                    x2={chartCoords[hoveredIdx].x}
+                    y2={chartH - padY}
+                    stroke="var(--border-strong)"
+                    strokeWidth={1}
+                  />
+                  <circle
+                    cx={chartCoords[hoveredIdx].x}
+                    cy={chartCoords[hoveredIdx].yNet}
+                    r={3.5}
+                    fill="var(--accent-primary)"
+                    stroke="var(--bg-canvas)"
+                    strokeWidth={1.5}
+                  />
+                </g>
+              )}
+
+              {/* Hover hit regions */}
+              {chartCoords.map((pt, idx) => {
+                const sliceW = (chartW - padX * 2) / Math.max(1, chartCoords.length);
+                return (
+                  <rect
+                    key={`hit-${pt.iso}`}
+                    x={pt.x - sliceW / 2}
+                    y={0}
+                    width={sliceW}
+                    height={chartH}
+                    fill="transparent"
+                    onMouseEnter={() => setHoveredIdx(idx)}
+                  />
+                );
+              })}
+            </svg>
+          </div>
+        </section>
+
+        {/* Category Breakdown & Accounts */}
+        <section className="lg:col-span-5 space-y-4">
+          <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3">
+            <h2 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+              Accounts ({accounts.length})
+            </h2>
+            {accounts.length === 0 ? (
+              <p className="text-[12px] text-[var(--text-muted)]">No balance accounts logged.</p>
+            ) : (
+              <div className="divide-y divide-[var(--border-subtle)]">
+                {accounts.map((acc) => (
+                  <button
+                    key={acc.id}
+                    type="button"
+                    onClick={() => setSelectedEntryId(acc.id)}
+                    className="flex w-full items-center justify-between py-2 text-left hover:bg-[var(--bg-hover)] px-1 rounded-[3px] transition-colors cursor-pointer"
+                  >
+                    <span className="truncate text-[12.5px] font-medium text-[var(--text-primary)]">
+                      {acc.title}
+                    </span>
+                    <span className="font-mono text-[12.5px] font-semibold tabular-nums text-[var(--text-primary)]">
+                      {formatCurrency(acc.amount, currencyCode)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                Top Expense Categories
+              </h2>
+              <span className="font-mono text-[10px] text-[var(--text-faint)]">
+                {subscriptions.length} subs
+              </span>
+            </div>
+            {topCategories.length === 0 ? (
+              <p className="text-[12px] text-[var(--text-muted)]">No expense categories recorded.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {topCategories.map((cat) => (
+                  <div key={cat.category} className="space-y-1">
+                    <div className="flex items-center justify-between text-[12px]">
+                      <span className="truncate text-[var(--text-secondary)]">{cat.category}</span>
+                      <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                        {formatCurrency(cat.amount, currencyCode)} ({cat.share}%)
+                      </span>
+                    </div>
+                    <div className="h-[2px] w-full bg-[var(--bg-sunken)]">
+                      <div
+                        className="h-full bg-[var(--accent-primary)]"
+                        style={{ width: `${Math.max(4, cat.share)}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* Filterable Ledger Table */}
+      <section
+        aria-label="Transaction and account ledger"
+        className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-3">
+          <div className="inline-flex rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)] p-0.5">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'transaction', label: 'Transactions' },
+                { id: 'account', label: 'Accounts' },
+                { id: 'subscription', label: 'Subscriptions' },
+              ] as Array<{ id: 'all' | FinanceEntryType; label: string }>
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilterType(tab.id)}
+                className={`h-6 rounded-[3px] px-2.5 font-mono text-[10px] uppercase tracking-[0.06em] cursor-pointer ${
+                  filterType === tab.id
+                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                {formatCurrency(summary.monthlyNet, currencyCode, { signed: true })} / mo
-              </p>
-              <span className="mt-1 font-mono text-[9.5px] text-[var(--text-faint)]">
-                {sparkFlow.runwayMonths !== null
-                  ? `${sparkFlow.runwayMonths} mo runway`
-                  : 'Positive flow'}
-              </span>
-            </div>
-
-            {/* Right Expense Outflow Labels */}
-            <div className="pointer-events-none absolute right-4 sm:right-8 top-1/2 -translate-y-1/2 space-y-8 text-right">
-              {(sparkFlow.topExpenseCategories.length > 0
-                ? sparkFlow.topExpenseCategories.slice(0, 4)
-                : [{ category: 'Expenses', amount: summary.monthlyExpense, percent: 100 }]
-              ).map((cat) => (
-                <div
-                  key={cat.category}
-                  className="rounded-full bg-[rgba(10,10,16,0.78)] px-3 py-1.5 backdrop-blur-xl"
-                >
-                  <span className="font-mono text-[11.5px] font-semibold tabular-nums text-[var(--text-primary)]">
-                    {formatCurrency(cat.amount, currencyCode)}
-                  </span>
-                  <span className="ml-2 inline-flex items-center gap-1 font-mono text-[9.5px] uppercase tracking-[0.08em] text-[var(--semantic-danger)]">
-                    {cat.category} <ArrowUpRight size={11} />
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </SpatialViewportStage>
-
-      {/* Glass Ledger Drawer */}
-      <GlassHudDrawer
-        open={ledgerOpen}
-        onClose={() => setLedgerOpen(false)}
-        badge="Glass Ledger"
-        title="Recorded Cashflows & Accounts"
-        subtitle={`${subscriptions.length} recurring · ${accounts.length} accounts`}
-        widthClassName="max-w-[540px]"
-      >
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex flex-1 items-center gap-2 rounded-full bg-[rgba(255,248,238,0.05)] px-3.5 py-1.5">
-              <Search size={13} className="text-[var(--text-muted)]" />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search flows..."
-                className="w-full bg-transparent text-[12.5px] text-[var(--text-primary)] outline-none"
-              />
-            </div>
-            <select
-              value={filterType}
-              onChange={(e) => setFilterType(e.target.value as 'all' | FinanceEntryType)}
-              className="rounded-full bg-[rgba(255,248,238,0.06)] px-3 py-1.5 font-mono text-[10.5px] uppercase text-[var(--text-primary)] outline-none"
-            >
-              <option value="all" className="bg-[#101014]">All</option>
-              <option value="transaction" className="bg-[#101014]">Transactions</option>
-              <option value="account" className="bg-[#101014]">Accounts</option>
-              <option value="subscription" className="bg-[#101014]">Subscriptions</option>
-            </select>
-          </div>
-
-          <div className="space-y-2">
-            {visibleLedger.map((entry) => (
-              <div
-                key={entry.id}
-                onClick={() => setSelectedEntryId(entry.id)}
-                className="flex items-center justify-between gap-3 rounded-2xl bg-[rgba(255,248,238,0.04)] px-4 py-3 hover:bg-[rgba(255,248,238,0.08)] transition-colors cursor-pointer"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-[13px] font-medium text-[var(--text-primary)]">
-                    {entry.title}
-                  </p>
-                  <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                    {entry.entryType} · {entry.category} · {entry.date}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  <span
-                    className={`font-mono text-[13px] font-semibold tabular-nums ${
-                      entry.txType === 'income'
-                        ? 'text-[var(--semantic-success)]'
-                        : entry.txType === 'expense'
-                          ? 'text-[var(--semantic-danger)]'
-                          : 'text-[var(--accent-primary)]'
-                    }`}
-                  >
-                    {entry.txType === 'income' ? '+' : entry.txType === 'expense' ? '-' : ''}
-                    {formatCurrency(entry.amount, currencyCode)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDeleteFinance(entry.id);
-                    }}
-                    aria-label={`Delete ${entry.title}`}
-                    className="text-[var(--text-faint)] hover:text-[var(--semantic-danger)] cursor-pointer"
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                </div>
-              </div>
+                {tab.label}
+              </button>
             ))}
           </div>
+
+          <div className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filter ledger..."
+              className="ui-input h-7 w-52 pl-8 pr-2.5 text-[12px]"
+            />
+          </div>
         </div>
-      </GlassHudDrawer>
+
+        {visibleLedger.length === 0 ? (
+          <div className="p-10 text-center text-[13px] text-[var(--text-muted)]">
+            No matching ledger records.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse">
+              <thead>
+                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-sunken)]">
+                  <th className="py-2 pl-5 pr-3 text-left font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                    Date
+                  </th>
+                  <th className="px-3 py-2 text-left font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                    Entry
+                  </th>
+                  <th className="px-3 py-2 text-left font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                    Category
+                  </th>
+                  <th className="px-3 py-2 text-left font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                    Account
+                  </th>
+                  <th className="px-3 py-2 text-right font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                    Amount
+                  </th>
+                  <th className="w-12 pr-5" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {visibleLedger.map((entry) => (
+                  <tr
+                    key={entry.id}
+                    onClick={() => setSelectedEntryId(entry.id)}
+                    className="group hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                  >
+                    <td className="py-2.5 pl-5 pr-3 font-mono text-[11px] tabular-nums text-[var(--text-muted)] whitespace-nowrap">
+                      {entry.date || '—'}
+                    </td>
+                    <td className="px-3 py-2.5 text-[13px] font-medium text-[var(--text-primary)]">
+                      {entry.title}
+                    </td>
+                    <td className="px-3 py-2.5 font-mono text-[11px] uppercase text-[var(--text-faint)]">
+                      {entry.category}
+                    </td>
+                    <td className="px-3 py-2.5 text-[12px] text-[var(--text-secondary)]">
+                      {entry.accountName}
+                    </td>
+                    <td
+                      className={`px-3 py-2.5 text-right font-mono text-[12.5px] font-semibold tabular-nums whitespace-nowrap ${
+                        entry.txType === 'income'
+                          ? 'text-[var(--semantic-success)]'
+                          : entry.txType === 'expense'
+                            ? 'text-[var(--text-primary)]'
+                            : 'text-[var(--accent-primary)]'
+                      }`}
+                    >
+                      {entry.txType === 'income' ? '+' : entry.txType === 'expense' ? '-' : ''}
+                      {formatCurrency(entry.amount, currencyCode)}
+                    </td>
+                    <td className="pr-5 text-right">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteFinance(entry.id);
+                        }}
+                        aria-label={`Delete ${entry.title}`}
+                        className="opacity-0 group-hover:opacity-100 text-[var(--text-faint)] hover:text-[var(--semantic-danger)] transition-opacity cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       {/* Edit Finance Entry Drawer */}
-      <GlassHudDrawer
+      <SlideOverDrawer
         open={Boolean(selectedEntry)}
         onClose={() => setSelectedEntryId(null)}
-        badge={selectedEntry?.entryType}
-        title={selectedEntry?.title ?? ''}
-        headerActions={
+        title={selectedEntry?.title ?? 'Finance Record'}
+        subtitle={selectedEntry ? `${selectedEntry.entryType} · ${selectedEntry.date}` : undefined}
+        footer={
           selectedEntry ? (
             <button
               type="button"
@@ -565,28 +582,28 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 onDeleteFinance(selectedEntry.id);
                 setSelectedEntryId(null);
               }}
-              className="grid h-8 w-8 place-items-center rounded-full bg-[var(--semantic-danger-soft)] text-[var(--semantic-danger)] cursor-pointer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-[4px] border border-[var(--border-default)] px-3 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              <Trash2 size={13} />
+              <Trash2 className="h-3.5 w-3.5" /> Delete Entry
             </button>
           ) : null
         }
       >
         {selectedEntry && (
           <div className="space-y-4">
-            <label className="block space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+            <label className="block space-y-1.5">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                 Label
               </span>
               <input
                 value={selectedEntry.title}
                 onChange={(e) => onUpdateFinance(selectedEntry.id, { title: e.target.value })}
-                className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3.5 py-2 text-[13px] text-[var(--text-primary)] outline-none"
+                className="ui-input w-full px-3 py-2 text-[13.5px]"
               />
             </label>
             <div className="grid grid-cols-2 gap-3">
-              <label className="space-y-1">
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              <label className="space-y-1.5">
+                <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                   Amount ({currencyCode})
                 </span>
                 <input
@@ -597,68 +614,90 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                       amount: Math.max(0, Number(e.target.value) || 0),
                     })
                   }
-                  className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3 py-2 font-mono text-[13px] text-[var(--text-primary)] outline-none"
+                  className="ui-input w-full px-3 py-2 font-mono text-[13px]"
                 />
               </label>
-              <label className="space-y-1">
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              <label className="space-y-1.5">
+                <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                   Category
                 </span>
                 <input
                   value={selectedEntry.category}
+                  onChange={(e) => onUpdateFinance(selectedEntry.id, { category: e.target.value })}
+                  className="ui-input w-full px-3 py-2 text-[12.5px]"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="space-y-1.5">
+                <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                  Account
+                </span>
+                <input
+                  value={selectedEntry.accountName}
                   onChange={(e) =>
-                    onUpdateFinance(selectedEntry.id, { category: e.target.value })
+                    onUpdateFinance(selectedEntry.id, { accountName: e.target.value })
                   }
-                  className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3 py-2 text-[13px] text-[var(--text-primary)] outline-none"
+                  className="ui-input w-full px-3 py-2 text-[12.5px]"
+                />
+              </label>
+              <label className="space-y-1.5">
+                <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                  Date
+                </span>
+                <input
+                  type="date"
+                  value={selectedEntry.date}
+                  onChange={(e) => onUpdateFinance(selectedEntry.id, { date: e.target.value })}
+                  className="ui-input w-full px-3 py-2 font-mono text-[12px]"
                 />
               </label>
             </div>
           </div>
         )}
-      </GlassHudDrawer>
+      </SlideOverDrawer>
 
-      {/* Log Flow Drawer */}
-      <GlassHudDrawer
+      {/* Log Entry Drawer */}
+      <SlideOverDrawer
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        badge="Stream Injector"
-        title="Log Cashflow or Account"
+        title="Log Finance Record"
       >
         <form onSubmit={handleCreate} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+            <label className="space-y-1.5">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                 Entry Type
               </span>
               <select
                 value={entryType}
                 onChange={(e) => setEntryType(e.target.value as FinanceEntryType)}
-                className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
+                className="ui-input w-full px-2.5 py-2 text-[12.5px] bg-[var(--bg-floating)]"
               >
-                <option value="transaction" className="bg-[#101014]">Transaction</option>
-                <option value="account" className="bg-[#101014]">Account Balance</option>
-                <option value="subscription" className="bg-[#101014]">Subscription</option>
+                <option value="transaction">Transaction</option>
+                <option value="account">Account Balance</option>
+                <option value="subscription">Subscription</option>
               </select>
             </label>
             {entryType === 'transaction' && (
-              <label className="space-y-1">
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              <label className="space-y-1.5">
+                <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                   Direction
                 </span>
                 <select
                   value={txType}
                   onChange={(e) => setTxType(e.target.value as FinanceTxType)}
-                  className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
+                  className="ui-input w-full px-2.5 py-2 text-[12.5px] bg-[var(--bg-floating)]"
                 >
-                  <option value="income" className="bg-[#101014]">Income (+)</option>
-                  <option value="expense" className="bg-[#101014]">Expense (-)</option>
+                  <option value="income">Income (+)</option>
+                  <option value="expense">Expense (-)</option>
                 </select>
               </label>
             )}
           </div>
 
-          <label className="block space-y-1">
-            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+          <label className="block space-y-1.5">
+            <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
               Description
             </span>
             <input
@@ -666,13 +705,13 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Client retainer, studio infra, checking..."
-              className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3.5 py-2.5 text-[13px] text-[var(--text-primary)] outline-none"
+              className="ui-input w-full px-3 py-2 text-[13px]"
             />
           </label>
 
           <div className="grid grid-cols-3 gap-2.5">
             <label className="space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                 Amount
               </span>
               <input
@@ -681,28 +720,28 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder="0"
-                className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3 py-2 font-mono text-[13px] text-[var(--text-primary)] outline-none"
+                className="ui-input w-full px-2.5 py-2 font-mono text-[12.5px]"
               />
             </label>
             <label className="space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                 Category
               </span>
               <input
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
+                className="ui-input w-full px-2.5 py-2 text-[12px]"
               />
             </label>
             <label className="space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                 Date
               </span>
               <input
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-2.5 py-2 font-mono text-[11.5px] text-[var(--text-primary)] outline-none"
+                className="ui-input w-full px-2 py-2 font-mono text-[11.5px]"
               />
             </label>
           </div>
@@ -711,18 +750,18 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             value={accountName}
             onChange={(e) => setAccountName(e.target.value)}
             placeholder="Account name (e.g. Mercury)"
-            className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3.5 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
+            className="ui-input w-full px-3 py-2 text-[12.5px]"
           />
 
           <button
             type="submit"
             disabled={!title.trim() || !amount}
-            className="w-full rounded-full bg-[var(--accent-primary)] py-2.5 font-mono text-[11px] font-semibold uppercase text-[var(--text-on-accent)] disabled:opacity-40 cursor-pointer"
+            className="w-full h-9 rounded-[4px] bg-[var(--accent-primary)] font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] disabled:opacity-40 cursor-pointer"
           >
-            Inject into River
+            Save Entry
           </button>
         </form>
-      </GlassHudDrawer>
+      </SlideOverDrawer>
     </div>
   );
 };

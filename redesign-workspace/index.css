@@ -20,67 +20,67 @@
   --font-mono: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-display: var(--font-sans);
 
-  --bg-shell: #060608;
-  --bg-canvas: #060608;
-  --bg-surface: rgba(12, 12, 17, 0.72);
-  --bg-floating: #101014;
-  --bg-elevated: #16161D;
-  --bg-sunken: #09090D;
-  --bg-recessed: #09090D;
-  --bg-hover: rgba(255, 248, 238, 0.06);
-  --bg-active: rgba(255, 248, 238, 0.10);
-  --bg-backdrop: rgba(4, 4, 7, 0.72);
+  --bg-shell: #0B0B0C;
+  --bg-canvas: #0B0B0C;
+  --bg-surface: #121214;
+  --bg-floating: #161618;
+  --bg-elevated: #1A1A1D;
+  --bg-sunken: #0E0E10;
+  --bg-recessed: #0E0E10;
+  --bg-hover: rgba(243, 240, 234, 0.05);
+  --bg-active: rgba(243, 240, 234, 0.09);
+  --bg-backdrop: rgba(4, 4, 6, 0.72);
 
-  --border-subtle: rgba(255, 248, 238, 0.06);
-  --border-default: rgba(255, 248, 238, 0.09);
-  --border-strong: rgba(255, 248, 238, 0.16);
+  --border-subtle: rgba(243, 240, 234, 0.07);
+  --border-default: rgba(243, 240, 234, 0.10);
+  --border-strong: rgba(243, 240, 234, 0.18);
 
-  --text-primary: #F4F1EA;
-  --text-secondary: #C8C1B6;
-  --text-muted: #9A9389;
-  --text-faint: #6D675F;
+  --text-primary: #F3F0EA;
+  --text-secondary: #B4B2AC;
+  --text-muted: #7C7A75;
+  --text-faint: #575551;
 
-  --accent-primary: #C89B6E;
-  --accent-primary-hover: #D6AE84;
-  --accent-primary-soft: rgba(200, 155, 110, 0.11);
-  --text-on-accent: #14100C;
+  --accent-primary: #F3F0EA;
+  --accent-primary-hover: #FFFFFF;
+  --accent-primary-soft: rgba(243, 240, 234, 0.10);
+  --text-on-accent: #0B0B0C;
 
-  --semantic-success: #6B9E7E;
-  --semantic-success-soft: rgba(107, 158, 126, 0.10);
-  --semantic-warning: #C89B6E;
-  --semantic-warning-soft: rgba(200, 155, 110, 0.11);
-  --semantic-danger: #B86B5E;
-  --semantic-danger-soft: rgba(184, 107, 94, 0.11);
+  --semantic-success: #D8D5CE;
+  --semantic-success-soft: rgba(216, 213, 206, 0.10);
+  --semantic-warning: #B4B2AC;
+  --semantic-warning-soft: rgba(180, 178, 172, 0.10);
+  --semantic-danger: #9E9B95;
+  --semantic-danger-soft: rgba(158, 155, 149, 0.12);
 
-  --domain-life: #8E7CA6;
-  --domain-student: #6E85A3;
-  --domain-agency: #6B9E7E;
-  --domain-finance: #C89B6E;
+  --domain-life: #C9C5BE;
+  --domain-student: #A5A29B;
+  --domain-agency: #F3F0EA;
+  --domain-finance: #D8D5CE;
 
-  --entity-life: #8E7CA6;
-  --entity-life-soft: rgba(142, 124, 166, 0.11);
-  --entity-life-border: rgba(142, 124, 166, 0.24);
-  --entity-student: #6E85A3;
-  --entity-student-soft: rgba(110, 133, 163, 0.11);
-  --entity-student-border: rgba(110, 133, 163, 0.24);
-  --entity-agency: #6B9E7E;
-  --entity-agency-soft: rgba(107, 158, 126, 0.10);
-  --entity-agency-border: rgba(107, 158, 126, 0.22);
-  --entity-finance: #C89B6E;
-  --entity-finance-soft: rgba(200, 155, 110, 0.11);
-  --entity-finance-border: rgba(200, 155, 110, 0.24);
-  --entity-health: #B86B5E;
-  --entity-health-soft: rgba(184, 107, 94, 0.11);
-  --entity-health-border: rgba(184, 107, 94, 0.24);
-  --entity-vault: #9A9389;
-  --entity-vault-soft: rgba(154, 147, 137, 0.11);
-  --entity-vault-border: rgba(154, 147, 137, 0.22);
+  --entity-life: #C9C5BE;
+  --entity-life-soft: rgba(201, 197, 190, 0.10);
+  --entity-life-border: rgba(201, 197, 190, 0.22);
+  --entity-student: #A5A29B;
+  --entity-student-soft: rgba(165, 162, 155, 0.10);
+  --entity-student-border: rgba(165, 162, 155, 0.22);
+  --entity-agency: #F3F0EA;
+  --entity-agency-soft: rgba(243, 240, 234, 0.10);
+  --entity-agency-border: rgba(243, 240, 234, 0.22);
+  --entity-finance: #D8D5CE;
+  --entity-finance-soft: rgba(216, 213, 206, 0.10);
+  --entity-finance-border: rgba(216, 213, 206, 0.22);
+  --entity-health: #96928B;
+  --entity-health-soft: rgba(150, 146, 139, 0.10);
+  --entity-health-border: rgba(150, 146, 139, 0.22);
+  --entity-vault: #7C7A75;
+  --entity-vault-soft: rgba(124, 122, 117, 0.10);
+  --entity-vault-border: rgba(124, 122, 117, 0.22);
   --entity-accent: var(--accent-primary);
   --entity-accent-soft: var(--accent-primary-soft);
-  --entity-accent-border: rgba(200, 155, 110, 0.28);
+  --entity-accent-border: rgba(243, 240, 234, 0.24);
 
-  --chart-income: #6B9E7E;
-  --chart-expense: #B86B5E;
+  --chart-income: #F3F0EA;
+  --chart-expense: #7C7A75;
 
   --radius-control: 4px;
   --radius-surface: 6px;
@@ -1098,20 +1098,18 @@ html[data-motion="reduced"] *::after {
 
 .oryn-inset > header,
 .oryn-inset header:first-child {
-  backdrop-filter: saturate(140%) blur(16px);
+  background-color: var(--bg-canvas);
 }
 
 .oryn-shell .surface-card,
 .oryn-shell .oryn-surface {
-  background-color: rgba(12, 12, 18, 0.62);
-  backdrop-filter: blur(22px) saturate(135%);
-  box-shadow: inset 0 1px 0 rgba(255, 248, 238, 0.06), 0 18px 42px -18px rgba(0, 0, 0, 0.7);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: inset 0 1px 0 rgba(243, 240, 234, 0.03);
 }
 
 .oryn-main::before {
-  background-image:
-    radial-gradient(60% 100% at 50% 0%, color-mix(in oklab, var(--accent-primary) 5%, transparent), transparent 70%);
-  background-size: 100% 100%;
+  display: none;
 }
 
 /* ==========================================================================
@@ -1201,139 +1199,40 @@ html[data-motion="reduced"] *::after {
 
 
 
-/* ORYN motion system: compositor-friendly opacity and transform animations. */
-@keyframes orynViewEnter { from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.992); filter: blur(2px); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); filter: blur(0px); } }
-@keyframes orynStrokeDraw { from { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: .45; } to { stroke-dasharray: 1; stroke-dashoffset: 0; opacity: 1; } }
-@keyframes orynBarGrow { from { transform: translate3d(0, 8px, 0) scaleY(.68); opacity: .3; } to { transform: translate3d(0, 0, 0) scaleY(1); opacity: 1; } }
+/* ORYN motion system: crisp architectural transitions */
+@keyframes orynViewEnter { from { opacity: 0; transform: translate3d(0, 6px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+@keyframes orynBarGrow { from { transform: translate3d(0, 6px, 0) scaleY(.78); opacity: .4; } to { transform: translate3d(0, 0, 0) scaleY(1); opacity: 1; } }
 @keyframes orynLivePulse { 0% { transform: scale(.82); opacity: .65; } 75%, 100% { transform: scale(2.1); opacity: 0; } }
-@keyframes oryn-fade-slide-up { from { opacity: 0; transform: translate3d(0, 6px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
-@keyframes oryn-draw-stroke { from { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: .45; } to { stroke-dasharray: 1; stroke-dashoffset: 0; opacity: 1; } }
-@keyframes oryn-bar-rise { from { transform: translate3d(0, 7px, 0) scaleY(.72); opacity: .35; } to { transform: translate3d(0, 0, 0) scaleY(1); opacity: 1; } }
+@keyframes oryn-fade-slide-up { from { opacity: 0; transform: translate3d(0, 5px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+@keyframes oryn-bar-rise { from { transform: translate3d(0, 6px, 0) scaleY(.8); opacity: .4; } to { transform: translate3d(0, 0, 0) scaleY(1); opacity: 1; } }
 @keyframes oryn-pulse-ring { 0% { transform: scale(.82); opacity: .55; } 78%, 100% { transform: scale(1.9); opacity: 0; } }
 @keyframes oryn-shimmer-line { from { transform: translate3d(-110%, 0, 0); } to { transform: translate3d(110%, 0, 0); } }
 .oryn-view-enter,
-.oryn-motion-enter { animation: orynViewEnter 320ms cubic-bezier(.16, 1, .3, 1) both; }
-.oryn-svg-draw { stroke-dasharray: 1; stroke-dashoffset: 0; animation: oryn-draw-stroke 680ms cubic-bezier(.22, 1, .36, 1) both; }
-.oryn-bar-rise { transform-box: fill-box; transform-origin: center bottom; animation: oryn-bar-rise 520ms cubic-bezier(.16, 1, .3, 1) both; }
+.oryn-motion-enter { animation: orynViewEnter 200ms cubic-bezier(.22, 1, .36, 1) both; }
+.oryn-bar-rise { transform-box: fill-box; transform-origin: center bottom; animation: oryn-bar-rise 360ms cubic-bezier(.22, 1, .36, 1) both; }
 .oryn-pulse-ring { transform-box: fill-box; transform-origin: center; animation: oryn-pulse-ring 2s cubic-bezier(0, 0, .2, 1) infinite; }
-.oryn-shimmer-line { animation: oryn-shimmer-line 850ms cubic-bezier(.16, 1, .3, 1) both; }
+.oryn-shimmer-line { animation: oryn-shimmer-line 850ms cubic-bezier(.22, 1, .36, 1) both; }
 .oryn-lift, .oryn-action-button, .oryn-nav-item { backface-visibility: hidden; }
-.oryn-nav-item { transition: color 180ms ease, background-color 180ms ease, transform 180ms cubic-bezier(.16, 1, .3, 1); }
-.oryn-nav-item:active { transform: translate3d(0, 1px, 0) scale(.985); }
-.oryn-check-pop { transition: transform 180ms cubic-bezier(.2, 1.4, .4, 1); }
-.oryn-check-pop:active { transform: scale(.92); }
-.oryn-diagram-motion path:not(.oryn-svg-draw) { animation: oryn-fade-slide-up 460ms cubic-bezier(.16, 1, .3, 1) both; }
-.oryn-diagram-motion rect:not([fill="none"]) { transform-box: fill-box; transform-origin: center bottom; animation: oryn-bar-rise 520ms cubic-bezier(.16, 1, .3, 1) both; }
-.oryn-diagram-motion polygon { transform-box: fill-box; transform-origin: center; animation: oryn-fade-slide-up 420ms cubic-bezier(.16, 1, .3, 1) both; }
+.oryn-nav-item { transition: color 180ms cubic-bezier(.22, 1, .36, 1), background-color 180ms cubic-bezier(.22, 1, .36, 1), transform 180ms cubic-bezier(.22, 1, .36, 1); }
+.oryn-nav-item:active { transform: translate3d(0, 1px, 0) scale(.99); }
+.oryn-check-pop { transition: transform 150ms cubic-bezier(.22, 1, .36, 1); }
+.oryn-check-pop:active { transform: scale(.94); }
+.oryn-diagram-motion path { animation: oryn-fade-slide-up 340ms cubic-bezier(.22, 1, .36, 1) both; }
+.oryn-diagram-motion rect:not([fill="none"]) { transform-box: fill-box; transform-origin: center bottom; animation: oryn-bar-rise 380ms cubic-bezier(.22, 1, .36, 1) both; }
+.oryn-diagram-motion polygon { transform-box: fill-box; transform-origin: center; animation: oryn-fade-slide-up 340ms cubic-bezier(.22, 1, .36, 1) both; }
 @media (prefers-reduced-motion: reduce) {
-  .oryn-view-enter, .oryn-motion-enter, .oryn-svg-draw, .oryn-bar-rise, .oryn-pulse-ring, .oryn-shimmer-line,
+  .oryn-view-enter, .oryn-motion-enter, .oryn-bar-rise, .oryn-pulse-ring, .oryn-shimmer-line,
   .oryn-diagram-motion path, .oryn-diagram-motion rect, .oryn-diagram-motion polygon { animation-duration: .001ms; animation-iteration-count: 1; }
 }
-
-
-/* Include every workspace telemetry SVG, including trajectory/funnel variants. */
-:is(section[aria-label*="diagram"], section[aria-label*="trajectory"], section[aria-label*="waveform"], section[aria-label*="cashflow"], section[aria-label*="pipeline"], section[aria-label*="volume"], section[aria-label*="cadence"]) svg path:not(.oryn-svg-draw) { animation: oryn-fade-slide-up 460ms cubic-bezier(.16, 1, .3, 1) both; }
-:is(section[aria-label*="diagram"], section[aria-label*="trajectory"], section[aria-label*="waveform"], section[aria-label*="cashflow"], section[aria-label*="pipeline"], section[aria-label*="volume"], section[aria-label*="cadence"]) svg rect:not([fill="none"]) { transform-box: fill-box; transform-origin: center bottom; animation: oryn-bar-rise 520ms cubic-bezier(.16, 1, .3, 1) both; }
-:is(section[aria-label*="diagram"], section[aria-label*="trajectory"], section[aria-label*="waveform"], section[aria-label*="cashflow"], section[aria-label*="pipeline"], section[aria-label*="volume"], section[aria-label*="cadence"]) svg polygon { transform-box: fill-box; transform-origin: center; animation: oryn-fade-slide-up 420ms cubic-bezier(.16, 1, .3, 1) both; }
-
-/* Spatial Constellation Motion Primitives */
-@keyframes orynFilamentFlow {
-  from { stroke-dashoffset: 24; }
-  to { stroke-dashoffset: 0; }
-}
-@keyframes orynStarRipple {
-  0% { transform: scale(0.78); opacity: 0.72; }
-  100% { transform: scale(2.35); opacity: 0; }
-}
-@keyframes orynOrbBreathe {
-  0%, 100% { transform: scale(1); opacity: 0.72; }
-  50% { transform: scale(1.06); opacity: 1; }
-}
-@keyframes orynOrbitSpin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-@keyframes orynOrbitCounterSpin {
-  from { transform: rotate(360deg); }
-  to { transform: rotate(0deg); }
-}
-@keyframes orynNodeDrift {
-  0%, 100% { transform: translate3d(0, 0, 0); }
-  33% { transform: translate3d(1.5px, -2.5px, 0); }
-  66% { transform: translate3d(-1.5px, 2px, 0); }
-}
-
-.oryn-filament-flow {
-  stroke-dasharray: 4 8;
-  animation: orynFilamentFlow 2.6s linear infinite;
-}
-.oryn-star-ripple {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: orynStarRipple 680ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-.oryn-orb-breathe {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: orynOrbBreathe 11s ease-in-out infinite;
-}
-.oryn-orbit-spin {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: orynOrbitSpin 44s linear infinite;
-}
-.oryn-orbit-spin-reverse {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: orynOrbitCounterSpin 62s linear infinite;
-}
-.oryn-node-drift {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: orynNodeDrift 9s ease-in-out infinite;
-}
-
-@keyframes orynShockwave {
-  0% { transform: translate(-50%, -50%) scale(0.35); opacity: 0.92; }
-  100% { transform: translate(-50%, -50%) scale(3.4); opacity: 0; }
-}
-@keyframes orynPlasmaPulse {
-  0%, 100% { transform: scale(1); opacity: 0.55; }
-  50% { transform: scale(1.12); opacity: 0.95; }
-}
-
-.oryn-shockwave-ring {
-  animation: orynShockwave 740ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-.oryn-shockwave-ring-secondary {
-  animation: orynShockwave 860ms cubic-bezier(0.16, 1, 0.3, 1) 70ms forwards;
-}
-.oryn-plasma-ring {
-  animation: orynPlasmaPulse 2.4s ease-in-out infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .oryn-filament-flow,
-  .oryn-star-ripple,
-  .oryn-orb-breathe,
-  .oryn-orbit-spin,
-  .oryn-orbit-spin-reverse,
-  .oryn-node-drift,
-  .oryn-shockwave-ring,
-  .oryn-shockwave-ring-secondary,
-  .oryn-plasma-ring {
-    animation: none !important;
-  }
-}
-html[data-motion="reduced"] .oryn-filament-flow,
-html[data-motion="reduced"] .oryn-star-ripple,
-html[data-motion="reduced"] .oryn-orb-breathe,
-html[data-motion="reduced"] .oryn-orbit-spin,
-html[data-motion="reduced"] .oryn-orbit-spin-reverse,
-html[data-motion="reduced"] .oryn-node-drift,
-html[data-motion="reduced"] .oryn-shockwave-ring,
-html[data-motion="reduced"] .oryn-shockwave-ring-secondary,
-html[data-motion="reduced"] .oryn-plasma-ring {
+html[data-motion="reduced"] .oryn-view-enter,
+html[data-motion="reduced"] .oryn-motion-enter,
+html[data-motion="reduced"] .oryn-bar-rise,
+html[data-motion="reduced"] .oryn-pulse-ring,
+html[data-motion="reduced"] .oryn-shimmer-line,
+html[data-motion="reduced"] .oryn-diagram-motion path,
+html[data-motion="reduced"] .oryn-diagram-motion rect,
+html[data-motion="reduced"] .oryn-diagram-motion polygon {
   animation: none !important;
 }
+
 

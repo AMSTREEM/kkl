@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Flame, Pencil, Plus, ShieldAlert, Sparkles, Trash2 } from 'lucide-react';
-import { motion } from 'motion/react';
+import { Check, CheckSquare, Flame, Pencil, Plus, Trash2 } from 'lucide-react';
 import { HabitItem, HabitPolarity } from '../types/os';
 import {
   addDaysIso,
@@ -9,11 +8,7 @@ import {
   makeSafeId,
   toLocalIsoDate,
 } from '../utils/osLogic';
-import {
-  dispatchShockwave,
-  dispatchShockwaveFromElement,
-  GlassHudDrawer,
-} from './SpatialPhysicsEngine';
+import { HeroMetricsRow, SlideOverDrawer, ViewHeader } from './DesignSystem';
 
 type Range = 7 | 14 | 30;
 type PolarityFilter = 'all' | HabitPolarity;
@@ -47,9 +42,9 @@ export const HabitMatrixView: React.FC<HabitMatrixViewProps> = ({
   const todayIso = useMemo(() => toLocalIsoDate(), []);
   const [range, setRange] = useState<Range>(14);
   const [polarityFilter, setPolarityFilter] = useState<PolarityFilter>('all');
-  const [pulsingHabitId, setPulsingHabitId] = useState<string | null>(null);
   const [editingHabitId, setEditingHabitId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [hoveredSplineIdx, setHoveredSplineIdx] = useState<number | null>(null);
 
   // Create form
   const [newTitle, setNewTitle] = useState('');
@@ -60,6 +55,11 @@ export const HabitMatrixView: React.FC<HabitMatrixViewProps> = ({
   const daysWindow = useMemo(
     () => Array.from({ length: range }, (_, idx) => addDaysIso(todayIso, -(range - 1 - idx))),
     [range, todayIso],
+  );
+
+  const days30 = useMemo(
+    () => Array.from({ length: 30 }, (_, idx) => addDaysIso(todayIso, -(29 - idx))),
+    [todayIso],
   );
 
   const visibleHabits = useMemo(
@@ -91,20 +91,22 @@ export const HabitMatrixView: React.FC<HabitMatrixViewProps> = ({
     [editingHabitId, habits],
   );
 
-  const triggerChainPulse = (habit: HabitItem, dateIso: string, el: HTMLElement | null) => {
-    const wasDone = habit.completedDates.includes(dateIso);
-    onToggleHabitDate(habit.id, dateIso);
-    if (!wasDone) {
-      setPulsingHabitId(habit.id);
-      dispatchShockwaveFromElement(el, {
-        tone: habit.polarity === 'bad' ? 'danger' : 'accent',
-        count: 16,
-      });
-      window.setTimeout(() => {
-        setPulsingHabitId((prev) => (prev === habit.id ? null : prev));
-      }, 950);
-    }
-  };
+  // 30-day solid spline consistency series
+  const consistencySeries = useMemo(() => {
+    const tracked = goodHabits.length > 0 ? goodHabits : visibleHabits;
+    return days30.map((iso) => {
+      const done = tracked.filter((h) => h.completedDates.includes(iso)).length;
+      const pct = tracked.length > 0 ? Math.round((done / tracked.length) * 100) : 0;
+      return { iso, done, total: tracked.length, pct };
+    });
+  }, [days30, goodHabits, visibleHabits]);
+
+  const avg30Rate = useMemo(() => {
+    if (consistencySeries.length === 0) return 0;
+    return Math.round(
+      consistencySeries.reduce((sum, p) => sum + p.pct, 0) / consistencySeries.length,
+    );
+  }, [consistencySeries]);
 
   const handleCreate = (event: React.FormEvent) => {
     event.preventDefault();
@@ -120,287 +122,367 @@ export const HabitMatrixView: React.FC<HabitMatrixViewProps> = ({
     });
     setNewTitle('');
     setCreateOpen(false);
-    dispatchShockwave({
-      x: window.innerWidth / 2,
-      y: window.innerHeight / 2.5,
-      tone: 'accent',
-      count: 14,
-    });
   };
 
+  // Spline SVG geometry
+  const splineW = 860;
+  const splineH = 124;
+  const padX = 16;
+  const padY = 14;
+  const splineCoords = consistencySeries.map((pt, idx) => {
+    const x =
+      padX + (idx / Math.max(1, consistencySeries.length - 1)) * (splineW - padX * 2);
+    const y = padY + (1 - pt.pct / 100) * (splineH - padY * 2);
+    return { ...pt, x, y };
+  });
+  const splineLine =
+    splineCoords.length > 1
+      ? splineCoords.reduce((acc, pt, idx, arr) => {
+          if (idx === 0) return `M ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`;
+          const prev = arr[idx - 1];
+          const cx = ((prev.x + pt.x) / 2).toFixed(1);
+          return `${acc} C ${cx} ${prev.y.toFixed(1)}, ${cx} ${pt.y.toFixed(1)}, ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`;
+        }, '')
+      : '';
+  const splineArea =
+    splineCoords.length > 1
+      ? `${splineLine} L ${splineCoords[splineCoords.length - 1].x.toFixed(1)} ${splineH - padY} L ${splineCoords[0].x.toFixed(1)} ${splineH - padY} Z`
+      : '';
+
+  const activeSplinePoint =
+    hoveredSplineIdx !== null ? splineCoords[hoveredSplineIdx] : splineCoords[splineCoords.length - 1];
+
   return (
-    <div className="oryn-module oryn-module--habits mx-auto max-w-[1160px] space-y-6">
-      {/* Floating Top Neural Telemetry Bar */}
-      <header className="flex flex-col gap-3 rounded-2xl bg-[rgba(10,10,15,0.64)] px-5 py-3.5 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,248,238,0.07)] lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-5">
-          <div>
-            <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-[var(--accent-primary)]">
-              04 / NEURAL STREAK CHAINS
-            </p>
-            <h1 className="mt-0.5 text-[17px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-              Synaptic Habit Filaments
-            </h1>
-          </div>
-
-          <div className="flex items-center gap-5 font-mono text-[11px] tabular-nums">
-            <div>
-              <span className="block text-[9px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
-                Today Pulse
-              </span>
-              <span className="text-[15px] font-semibold text-[var(--text-primary)]">
-                {todayCompletedCount}/{goodHabits.length}
-              </span>
+    <div className="oryn-module oryn-module--habits space-y-6">
+      <ViewHeader
+        entity="life"
+        icon={<CheckSquare className="h-5 w-5" strokeWidth={1.6} />}
+        title="Habits"
+        subtitle="Contribution adherence matrix and 30-day protocol consistency telemetry."
+        rightSlot={
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
+              {(['all', 'good', 'bad'] as PolarityFilter[]).map((pol) => (
+                <button
+                  key={pol}
+                  type="button"
+                  onClick={() => setPolarityFilter(pol)}
+                  className={`h-6 rounded-[3px] px-2.5 font-mono text-[10px] uppercase tracking-[0.06em] cursor-pointer ${
+                    polarityFilter === pol
+                      ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {pol === 'all' ? 'All' : pol === 'good' ? 'Build' : 'Avoid'}
+                </button>
+              ))}
             </div>
-            <div>
-              <span className="block text-[9px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
-                Peak Chain
-              </span>
-              <span className="inline-flex items-center gap-1 text-[15px] font-semibold text-[var(--accent-primary)]">
-                <Flame className="h-3.5 w-3.5" />
-                {bestStreak}d
-              </span>
+
+            <div className="inline-flex rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
+              {([7, 14, 30] as Range[]).map((days) => (
+                <button
+                  key={days}
+                  type="button"
+                  onClick={() => setRange(days)}
+                  className={`h-6 rounded-[3px] px-2 font-mono text-[10px] tabular-nums cursor-pointer ${
+                    range === days
+                      ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {days}d
+                </button>
+              ))}
             </div>
-            {insights.mostConsistent?.completionRate !== null &&
-              insights.mostConsistent?.completionRate !== undefined && (
-                <div className="hidden sm:block">
-                  <span className="block text-[9px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
-                    Anchor
-                  </span>
-                  <span className="text-[13px] font-semibold text-[var(--semantic-success)]">
-                    {insights.mostConsistent.title} ({insights.mostConsistent.completionRate}%)
-                  </span>
-                </div>
-              )}
+
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="inline-flex h-7 items-center gap-1.5 rounded-[4px] bg-[var(--accent-primary)] px-3 text-[12px] font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+              New Habit
+            </button>
           </div>
+        }
+      />
+
+      <HeroMetricsRow
+        items={[
+          { label: 'Logged Today', value: `${todayCompletedCount}/${goodHabits.length}` },
+          { label: 'Peak Streak', value: `${bestStreak}d` },
+          { label: '30d Rate', value: `${avg30Rate}%` },
+          {
+            label: 'Top Anchor',
+            value: insights.mostConsistent
+              ? `${insights.mostConsistent.completionRate ?? 0}%`
+              : '—',
+          },
+        ]}
+      />
+
+      {/* GitHub/Linear-Style Architectural Contribution Matrix */}
+      <section
+        aria-label="Habit contribution matrix"
+        className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden"
+      >
+        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3">
+          <div className="flex items-center gap-2">
+            <h2 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+              Contribution Matrix
+            </h2>
+            <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+              Last {range} days
+            </span>
+          </div>
+          <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-faint)]">
+            Click any cell to toggle completion
+          </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-full bg-[rgba(255,248,238,0.05)] p-0.5">
-            {(['all', 'good', 'bad'] as PolarityFilter[]).map((pol) => (
-              <button
-                key={pol}
-                type="button"
-                onClick={() => setPolarityFilter(pol)}
-                className={`rounded-full px-3 py-1 font-mono text-[10px] uppercase tracking-[0.08em] cursor-pointer ${
-                  polarityFilter === pol
-                    ? 'bg-[rgba(200,155,110,0.2)] text-[var(--text-primary)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {pol === 'all' ? 'All' : pol === 'good' ? 'Build' : 'Avoid'}
-              </button>
-            ))}
+        {visibleHabits.length === 0 ? (
+          <div className="p-10 text-center text-[13px] text-[var(--text-muted)]">
+            No habits match this filter. Click <strong>New Habit</strong> to track a protocol.
           </div>
-
-          <div className="inline-flex rounded-full bg-[rgba(255,248,238,0.05)] p-0.5">
-            {([7, 14, 30] as Range[]).map((days) => (
-              <button
-                key={days}
-                type="button"
-                onClick={() => setRange(days)}
-                className={`rounded-full px-2.5 py-1 font-mono text-[10px] tabular-nums cursor-pointer ${
-                  range === days
-                    ? 'bg-[rgba(200,155,110,0.2)] text-[var(--text-primary)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {days}d
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setCreateOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-3.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] shadow-[0_0_20px_rgba(200,155,110,0.38)] cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
-            New Chain
-          </button>
-        </div>
-      </header>
-
-      {/* Borderless Neural Streak Chains in Open Void */}
-      {visibleHabits.length === 0 ? (
-        <div className="py-24 text-center">
-          <p className="text-[14px] text-[var(--text-muted)]">
-            No neural chains in this filter. Click <strong className="text-[var(--accent-primary)]">New Chain</strong> to ignite one.
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {visibleHabits.map((habit) => {
-            const streak = computeHabitStreak(habit.completedDates, todayIso);
-            const isBad = habit.polarity === 'bad';
-            const isPulsing = pulsingHabitId === habit.id;
-            const todayDone = habit.completedDates.includes(todayIso);
-            const accent = isBad ? 'var(--semantic-danger)' : 'var(--accent-primary)';
-
-            return (
-              <div
-                key={habit.id}
-                className={`group relative rounded-2xl px-5 py-4 transition-all backdrop-blur-xl ${
-                  isPulsing
-                    ? 'bg-[rgba(200,155,110,0.12)] shadow-[0_0_48px_rgba(200,155,110,0.28)]'
-                    : 'bg-[rgba(10,10,15,0.46)] hover:bg-[rgba(14,14,20,0.64)] shadow-[inset_0_1px_0_rgba(255,248,238,0.05)]'
-                }`}
-              >
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  {/* Left: Habit Identity + Morphing Streak */}
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <button
-                      type="button"
-                      onClick={(event) => triggerChainPulse(habit, todayIso, event.currentTarget)}
-                      aria-label={`Fire today pulse for ${habit.title}`}
-                      className={`relative grid h-10 w-10 shrink-0 place-items-center rounded-full transition-all cursor-pointer ${
-                        todayDone
-                          ? isBad
-                            ? 'bg-[var(--semantic-danger)] text-white shadow-[0_0_24px_var(--semantic-danger)]'
-                            : 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] shadow-[0_0_26px_rgba(200,155,110,0.58)]'
-                          : 'bg-[rgba(255,248,238,0.06)] text-[var(--text-muted)] hover:bg-[rgba(200,155,110,0.18)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {isBad ? <ShieldAlert size={16} /> : <Sparkles size={16} />}
-                    </button>
-
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setEditingHabitId(habit.id)}
-                          className="truncate text-[14.5px] font-semibold text-[var(--text-primary)] hover:text-[var(--accent-primary)] transition-colors cursor-pointer"
-                        >
-                          {habit.title}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingHabitId(habit.id)}
-                          aria-label={`Edit ${habit.title}`}
-                          className="opacity-0 group-hover:opacity-100 text-[var(--text-faint)] hover:text-[var(--text-primary)] transition-opacity cursor-pointer"
-                        >
-                          <Pencil size={12} />
-                        </button>
-                      </div>
-                      <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
-                        {habit.category} · {isBad ? 'Avoid slip' : `Target ${habit.targetDaysPerMonth}d/mo`}
-                      </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse">
+              <thead>
+                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-sunken)]">
+                  <th className="py-2.5 pl-5 pr-3 text-left font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)] min-w-[210px]">
+                    Protocol
+                  </th>
+                  <th className="px-3 py-2.5 text-right font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)] whitespace-nowrap">
+                    Streak
+                  </th>
+                  <th className="px-5 py-2.5 text-left font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span>{daysWindow[0]?.slice(5)}</span>
+                      <span>Today ({todayIso.slice(5)})</span>
                     </div>
-                  </div>
+                  </th>
+                  <th className="w-16 pr-5 text-right font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                    Hit
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {visibleHabits.map((habit) => {
+                  const streak = computeHabitStreak(habit.completedDates, todayIso);
+                  const isBad = habit.polarity === 'bad';
+                  const todayDone = habit.completedDates.includes(todayIso);
+                  const hitCount = daysWindow.filter((iso) =>
+                    habit.completedDates.includes(iso),
+                  ).length;
 
-                  {/* Right: Morphing Streak Counter */}
-                  <div className="flex items-center gap-4 shrink-0">
-                    <motion.div
-                      key={`${habit.id}-${streak}`}
-                      initial={{ scale: 0.85, opacity: 0.6 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      transition={{ type: 'spring', stiffness: 420, damping: 22 }}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-[rgba(255,248,238,0.05)] px-3 py-1 font-mono text-[12px] font-semibold tabular-nums"
-                      style={{ color: streak > 0 ? accent : 'var(--text-muted)' }}
+                  return (
+                    <tr
+                      key={habit.id}
+                      className="group transition-colors hover:bg-[var(--bg-hover)]"
                     >
-                      <Flame className="h-3.5 w-3.5" />
-                      <span>{streak}d chain</span>
-                    </motion.div>
-                  </div>
-                </div>
-
-                {/* Neural Filament + Star Nodes */}
-                <div className="mt-4 overflow-x-auto pb-1">
-                  <div className="relative flex min-w-[520px] items-center justify-between px-2 py-2">
-                    {/* Background Synaptic Track */}
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-4 top-1/2 h-[1.5px] -translate-y-1/2 bg-[rgba(255,248,238,0.07)]"
-                    />
-                    {/* Animated Energy Surge Filament when tapped */}
-                    {isPulsing && (
-                      <motion.div
-                        aria-hidden="true"
-                        initial={{ scaleX: 0, opacity: 1 }}
-                        animate={{ scaleX: 1, opacity: 0 }}
-                        transition={{ duration: 0.85, ease: [0.16, 1, 0.3, 1] }}
-                        style={{
-                          transformOrigin: 'right center',
-                          background: `linear-gradient(90deg, transparent, ${accent}, white)`,
-                        }}
-                        className="pointer-events-none absolute inset-x-4 top-1/2 h-[3px] -translate-y-1/2 rounded-full"
-                      />
-                    )}
-
-                    {daysWindow.map((iso, idx) => {
-                      const done = habit.completedDates.includes(iso);
-                      const prevIso = idx > 0 ? daysWindow[idx - 1] : null;
-                      const prevDone = prevIso ? habit.completedDates.includes(prevIso) : false;
-                      const isTodayNode = iso === todayIso;
-
-                      return (
-                        <div key={iso} className="relative z-10 flex flex-col items-center gap-1.5">
-                          {/* Illuminated Synaptic Link to previous star */}
-                          {idx > 0 && done && prevDone && (
-                            <span
-                              aria-hidden="true"
-                              className="pointer-events-none absolute right-1/2 top-[11px] h-[2px] w-[calc(100%+18px)] -z-10"
-                              style={{
-                                backgroundColor: accent,
-                                boxShadow: `0 0 10px ${accent}`,
-                                opacity: 0.65,
-                              }}
-                            />
-                          )}
-
+                      <td className="py-3 pl-5 pr-3">
+                        <div className="flex items-center gap-3 min-w-0">
                           <button
                             type="button"
-                            onClick={(event) => triggerChainPulse(habit, iso, event.currentTarget)}
-                            title={`${iso}${done ? ' · Completed' : ''}`}
-                            aria-label={`${habit.title} on ${iso}${done ? ' completed' : ''}`}
-                            className={`relative grid h-6 w-6 place-items-center rounded-full transition-all cursor-pointer ${
-                              done
-                                ? 'scale-105'
-                                : isTodayNode
-                                  ? 'bg-[rgba(255,248,238,0.08)] ring-1 ring-[var(--accent-primary)]/60 hover:scale-110'
-                                  : 'bg-[rgba(255,248,238,0.04)] hover:bg-[rgba(255,248,238,0.12)] hover:scale-110'
+                            onClick={() => onToggleHabitDate(habit.id, todayIso)}
+                            aria-label={`Toggle today for ${habit.title}`}
+                            className={`grid h-5 w-5 shrink-0 place-items-center rounded-[4px] border transition-colors cursor-pointer ${
+                              todayDone
+                                ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
+                                : 'border-[var(--border-strong)] text-transparent hover:border-[var(--text-primary)]'
                             }`}
                           >
-                            <span
-                              className="h-2.5 w-2.5 rounded-full transition-all"
-                              style={{
-                                backgroundColor: done
-                                  ? accent
-                                  : isTodayNode
-                                    ? 'rgba(255,248,238,0.45)'
-                                    : 'rgba(255,248,238,0.16)',
-                                boxShadow: done ? `0 0 14px ${accent}` : 'none',
-                              }}
-                            />
+                            <Check className="h-3 w-3" strokeWidth={2.5} />
                           </button>
 
-                          {(idx === 0 || idx === daysWindow.length - 1 || idx % Math.ceil(range / 5) === 0) && (
-                            <span
-                              className={`font-mono text-[8.5px] tabular-nums ${
-                                isTodayNode ? 'text-[var(--accent-primary)]' : 'text-[var(--text-faint)]'
-                              }`}
-                            >
-                              {isTodayNode ? 'TODAY' : iso.slice(5)}
-                            </span>
-                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setEditingHabitId(habit.id)}
+                                className="truncate text-[13px] font-medium text-[var(--text-primary)] hover:underline cursor-pointer"
+                              >
+                                {habit.title}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingHabitId(habit.id)}
+                                aria-label={`Edit ${habit.title}`}
+                                className="opacity-0 group-hover:opacity-100 text-[var(--text-faint)] hover:text-[var(--text-primary)] transition-opacity cursor-pointer"
+                              >
+                                <Pencil className="h-3 w-3" />
+                              </button>
+                            </div>
+                            <p className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-faint)]">
+                              {habit.category} · {isBad ? 'Avoid' : `${habit.targetDaysPerMonth}d/mo`}
+                            </p>
+                          </div>
                         </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+                      </td>
 
-      {/* Glass HUD Habit Inspector */}
-      <GlassHudDrawer
+                      <td className="px-3 py-3 text-right font-mono text-[12px] font-semibold tabular-nums whitespace-nowrap text-[var(--text-primary)]">
+                        <span className="inline-flex items-center gap-1">
+                          <Flame className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                          {streak}d
+                        </span>
+                      </td>
+
+                      <td className="px-5 py-3">
+                        <div className="flex items-center gap-1">
+                          {daysWindow.map((iso) => {
+                            const done = habit.completedDates.includes(iso);
+                            const isTodayCell = iso === todayIso;
+                            return (
+                              <button
+                                key={iso}
+                                type="button"
+                                onClick={() => onToggleHabitDate(habit.id, iso)}
+                                title={`${habit.title} · ${iso}: ${done ? 'Logged' : 'Open'}`}
+                                aria-label={`${habit.title} on ${iso}${done ? ' logged' : ''}`}
+                                className={`h-4 flex-1 min-w-[12px] max-w-[24px] rounded-[2px] border transition-colors duration-150 cursor-pointer ${
+                                  done
+                                    ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)]'
+                                    : isTodayCell
+                                      ? 'border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-active)]'
+                                      : 'border-[var(--border-subtle)] bg-[var(--bg-sunken)] hover:border-[var(--border-default)]'
+                                }`}
+                              />
+                            );
+                          })}
+                        </div>
+                      </td>
+
+                      <td className="pr-5 text-right font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                        {hitCount}/{range}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Solid-Stroke 30-Day Consistency Spline Chart */}
+      <section
+        aria-label="30-day habit consistency spline"
+        className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+              30-Day Consistency Trajectory
+            </h2>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Daily adherence percentage across active build habits
+            </p>
+          </div>
+          {activeSplinePoint && (
+            <div className="font-mono text-[11.5px] tabular-nums text-[var(--text-secondary)]">
+              {activeSplinePoint.iso} ·{' '}
+              <strong className="text-[var(--text-primary)]">{activeSplinePoint.pct}%</strong>{' '}
+              ({activeSplinePoint.done}/{activeSplinePoint.total})
+            </div>
+          )}
+        </div>
+
+        <div className="w-full overflow-hidden">
+          <svg
+            viewBox={`0 0 ${splineW} ${splineH}`}
+            className="h-32 w-full"
+            role="img"
+            aria-label="30-day habit consistency chart"
+            onMouseLeave={() => setHoveredSplineIdx(null)}
+          >
+            <defs>
+              <linearGradient id="oryn-habit-area" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--accent-primary)" stopOpacity="0.16" />
+                <stop offset="100%" stopColor="var(--accent-primary)" stopOpacity="0.01" />
+              </linearGradient>
+            </defs>
+
+            {/* Horizontal solid gridlines */}
+            {[0, 50, 100].map((pct) => {
+              const y = padY + (1 - pct / 100) * (splineH - padY * 2);
+              return (
+                <g key={pct}>
+                  <line
+                    x1={padX}
+                    y1={y}
+                    x2={splineW - padX}
+                    y2={y}
+                    stroke="var(--border-subtle)"
+                    strokeWidth={1}
+                  />
+                  <text
+                    x={2}
+                    y={y + 3}
+                    fill="var(--text-faint)"
+                    fontSize="9"
+                    fontFamily="var(--font-mono)"
+                  >
+                    {pct}%
+                  </text>
+                </g>
+              );
+            })}
+
+            {splineArea && <path d={splineArea} fill="url(#oryn-habit-area)" />}
+            {splineLine && (
+              <path
+                d={splineLine}
+                fill="none"
+                stroke="var(--accent-primary)"
+                strokeWidth={1.5}
+              />
+            )}
+
+            {/* Hover crosshair */}
+            {hoveredSplineIdx !== null && splineCoords[hoveredSplineIdx] && (
+              <g pointerEvents="none">
+                <line
+                  x1={splineCoords[hoveredSplineIdx].x}
+                  y1={padY}
+                  x2={splineCoords[hoveredSplineIdx].x}
+                  y2={splineH - padY}
+                  stroke="var(--border-strong)"
+                  strokeWidth={1}
+                />
+                <circle
+                  cx={splineCoords[hoveredSplineIdx].x}
+                  cy={splineCoords[hoveredSplineIdx].y}
+                  r={3.5}
+                  fill="var(--accent-primary)"
+                  stroke="var(--bg-canvas)"
+                  strokeWidth={1.5}
+                />
+              </g>
+            )}
+
+            {/* Interactive vertical hit zones */}
+            {splineCoords.map((pt, idx) => (
+              <rect
+                key={pt.iso}
+                x={pt.x - (splineW - padX * 2) / 60}
+                y={0}
+                width={(splineW - padX * 2) / 30}
+                height={splineH}
+                fill="transparent"
+                onMouseEnter={() => setHoveredSplineIdx(idx)}
+              />
+            ))}
+          </svg>
+        </div>
+      </section>
+
+      {/* Edit Habit Drawer */}
+      <SlideOverDrawer
         open={Boolean(editingHabit)}
         onClose={() => setEditingHabitId(null)}
-        badge="Synaptic Habit"
-        title={editingHabit?.title ?? ''}
+        title={editingHabit?.title ?? 'Habit Settings'}
         subtitle={editingHabit ? `${editingHabit.category} · ${editingHabit.polarity}` : undefined}
-        headerActions={
+        footer={
           editingHabit ? (
             <button
               type="button"
@@ -408,10 +490,9 @@ export const HabitMatrixView: React.FC<HabitMatrixViewProps> = ({
                 onDeleteHabit(editingHabit.id);
                 setEditingHabitId(null);
               }}
-              aria-label="Delete habit"
-              className="grid h-8 w-8 place-items-center rounded-full bg-[var(--semantic-danger-soft)] text-[var(--semantic-danger)] cursor-pointer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-[4px] border border-[var(--border-default)] px-3 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              <Trash2 className="h-3.5 w-3.5" />
+              <Trash2 className="h-3.5 w-3.5" /> Delete Habit
             </button>
           ) : null
         }
@@ -419,21 +500,23 @@ export const HabitMatrixView: React.FC<HabitMatrixViewProps> = ({
         {editingHabit && (
           <div className="space-y-4">
             <label className="block space-y-1.5">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                 Habit Title
               </span>
               <input
                 value={editingHabit.title}
                 onChange={(event) =>
-                  onUpdateHabit(editingHabit.id, { title: event.target.value })
+                  onUpdateHabit(editingHabit.id, {
+                    title: event.target.value,
+                  })
                 }
-                className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3.5 py-2.5 text-[13.5px] text-[var(--text-primary)] outline-none"
+                className="ui-input w-full px-3 py-2 text-[13.5px]"
               />
             </label>
 
             <div className="grid grid-cols-2 gap-3">
               <label className="space-y-1.5">
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                   Category
                 </span>
                 <select
@@ -441,16 +524,16 @@ export const HabitMatrixView: React.FC<HabitMatrixViewProps> = ({
                   onChange={(event) =>
                     onUpdateHabit(editingHabit.id, { category: event.target.value })
                   }
-                  className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
+                  className="ui-input w-full px-3 py-2 text-[12.5px] bg-[var(--bg-floating)]"
                 >
                   {CATEGORY_OPTIONS.map((c) => (
-                    <option key={c} value={c} className="bg-[#101014]">{c}</option>
+                    <option key={c} value={c}>{c}</option>
                   ))}
                 </select>
               </label>
 
               <label className="space-y-1.5">
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                   Target Days / Mo
                 </span>
                 <input
@@ -463,24 +546,23 @@ export const HabitMatrixView: React.FC<HabitMatrixViewProps> = ({
                       targetDaysPerMonth: Math.max(1, Math.min(31, Number(event.target.value) || 20)),
                     })
                   }
-                  className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] outline-none"
+                  className="ui-input w-full px-3 py-2 font-mono text-[12.5px]"
                 />
               </label>
             </div>
           </div>
         )}
-      </GlassHudDrawer>
+      </SlideOverDrawer>
 
-      {/* New Neural Chain Drawer */}
-      <GlassHudDrawer
+      {/* New Habit Drawer */}
+      <SlideOverDrawer
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        badge="Synaptic Forge"
-        title="Ignite Neural Habit Chain"
+        title="New Habit Protocol"
       >
         <form onSubmit={handleCreate} className="space-y-4">
           <label className="block space-y-1.5">
-            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+            <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
               Habit Name
             </span>
             <input
@@ -488,42 +570,42 @@ export const HabitMatrixView: React.FC<HabitMatrixViewProps> = ({
               value={newTitle}
               onChange={(event) => setNewTitle(event.target.value)}
               placeholder="Morning deep work, 10k steps, no late screens..."
-              className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3.5 py-2.5 text-[13.5px] text-[var(--text-primary)] outline-none"
+              className="ui-input w-full px-3 py-2 text-[13.5px]"
             />
           </label>
 
           <div className="grid grid-cols-3 gap-2.5">
             <label className="space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                 Category
               </span>
               <select
                 value={newCategory}
                 onChange={(event) => setNewCategory(event.target.value)}
-                className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-2.5 py-2 text-[12px] text-[var(--text-primary)] outline-none"
+                className="ui-input w-full px-2.5 py-2 text-[12px] bg-[var(--bg-floating)]"
               >
                 {CATEGORY_OPTIONS.map((c) => (
-                  <option key={c} value={c} className="bg-[#101014]">{c}</option>
+                  <option key={c} value={c}>{c}</option>
                 ))}
               </select>
             </label>
 
             <label className="space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                 Polarity
               </span>
               <select
                 value={newPolarity}
                 onChange={(event) => setNewPolarity(event.target.value as HabitPolarity)}
-                className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-2.5 py-2 text-[12px] text-[var(--text-primary)] outline-none"
+                className="ui-input w-full px-2.5 py-2 text-[12px] bg-[var(--bg-floating)]"
               >
-                <option value="good" className="bg-[#101014]">Build</option>
-                <option value="bad" className="bg-[#101014]">Avoid</option>
+                <option value="good">Build</option>
+                <option value="bad">Avoid</option>
               </select>
             </label>
 
             <label className="space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                 Days / Mo
               </span>
               <input
@@ -532,7 +614,7 @@ export const HabitMatrixView: React.FC<HabitMatrixViewProps> = ({
                 max={31}
                 value={newTarget}
                 onChange={(event) => setNewTarget(event.target.value)}
-                className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-2.5 py-2 font-mono text-[12px] text-[var(--text-primary)] outline-none"
+                className="ui-input w-full px-2.5 py-2 font-mono text-[12px]"
               />
             </label>
           </div>
@@ -540,12 +622,12 @@ export const HabitMatrixView: React.FC<HabitMatrixViewProps> = ({
           <button
             type="submit"
             disabled={!newTitle.trim()}
-            className="w-full rounded-full bg-[var(--accent-primary)] py-2.5 font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--text-on-accent)] disabled:opacity-40 cursor-pointer"
+            className="w-full h-9 rounded-[4px] bg-[var(--accent-primary)] font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] disabled:opacity-40 cursor-pointer"
           >
-            Ignite Chain
+            Create Habit
           </button>
         </form>
-      </GlassHudDrawer>
+      </SlideOverDrawer>
     </div>
   );
 };

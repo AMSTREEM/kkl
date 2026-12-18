@@ -92,7 +92,7 @@ import {
 } from './utils/preferences';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Sidebar } from './components/Sidebar';
-import { isReducedMotionActive, SPRING_SNAPPY } from './utils/motionConfig';
+import { isReducedMotionActive } from './utils/motionConfig';
 import { getSidebarViewOrder } from './utils/workspaceUiHelpers';
 import { QuickCaptureModal, QuickCaptureTab } from './components/QuickCaptureModal';
 import { CommandPalette } from './components/CommandPalette';
@@ -107,7 +107,6 @@ import {
   CalendarWorkspaceSkeleton,
   ModuleWorkspaceSkeleton,
 } from './components/DesignSystem';
-import { ShockwaveBurstOverlay } from './components/SpatialPhysicsEngine';
 import { CommandCenterView } from './components/CommandCenterView';
 import {
   createPromotedProjectFromInbox,
@@ -123,7 +122,6 @@ const CalendarView = lazy(() => import('./components/CalendarView').then((m) => 
 import { WeeklyResetView } from './components/WeeklyResetView';
 import { SettingsView } from './components/SettingsView';
 import { AssistantPanel } from './components/AssistantPanel';
-import { AmbientConstellationCanvas } from './components/AmbientConstellationCanvas';
 
 const StudentOsView = lazy(() =>
   import('./components/StudentOsView').then((m) => ({ default: m.StudentOsView })),
@@ -1882,29 +1880,26 @@ function WorkspaceShell({
         />
 
         <div className="oryn-inset relative flex-1 flex flex-col min-w-0">
-          <AmbientConstellationCanvas className="z-0" />
-          <ShockwaveBurstOverlay />
-
-          {/* Minimal Floating Spatial Context HUD (No rigid top bar) */}
-          <div className="pointer-events-none sticky top-0 z-30 flex items-center justify-between px-4 sm:px-6 lg:px-8 pt-3.5 pb-1">
-            <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full bg-[rgba(10,10,15,0.62)] px-3 py-1.5 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,248,238,0.06)]">
+          {/* Architectural Top Header Bar */}
+          <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center justify-between gap-4 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-6 lg:px-8">
+            <div className="flex min-w-0 items-center gap-2">
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(true)}
                 aria-label="Open navigation menu"
-                className="grid h-6 w-6 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[rgba(255,248,238,0.08)] hover:text-[var(--text-primary)] lg:hidden cursor-pointer"
+                className="grid h-7 w-7 place-items-center rounded-[4px] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] lg:hidden cursor-pointer"
               >
                 <Menu className="h-3.5 w-3.5" strokeWidth={1.6} />
               </button>
               <button
                 type="button"
                 onClick={() => navigateWithTransition('command')}
-                className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
                 ORYN
               </button>
-              <span className="text-[10px] text-[var(--text-faint)]" aria-hidden="true">/</span>
-              <span className="text-[12px] font-medium text-[var(--text-primary)]">
+              <span className="text-[11px] text-[var(--text-faint)]" aria-hidden="true">/</span>
+              <span className="truncate text-[13px] font-medium text-[var(--text-primary)]">
                 {currentMeta.title}
               </span>
               {resolvedActiveView !== 'command' &&
@@ -1913,10 +1908,11 @@ function WorkspaceShell({
                   <button
                     type="button"
                     onClick={() => handleToggleFavoriteView(resolvedActiveView)}
-                    aria-label={isCurrentFavorite ? 'Unpin from dock front' : 'Pin to dock front'}
-                    className={`ml-0.5 text-[11px] transition-colors cursor-pointer ${
+                    title={isCurrentFavorite ? 'Unpin from Favorites' : 'Pin to Favorites'}
+                    aria-label={isCurrentFavorite ? 'Unpin from Favorites' : 'Pin to Favorites'}
+                    className={`ml-1 text-[12px] transition-colors cursor-pointer ${
                       isCurrentFavorite
-                        ? 'text-[var(--accent-primary)]'
+                        ? 'text-[var(--text-primary)]'
                         : 'text-[var(--text-faint)] hover:text-[var(--text-secondary)]'
                     }`}
                   >
@@ -1925,36 +1921,42 @@ function WorkspaceShell({
                 )}
             </div>
 
-            <div className="pointer-events-auto flex items-center gap-1.5 lg:hidden">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setCommandOpen(true)}
                 aria-label="Open command palette"
-                className="grid h-8 w-8 place-items-center rounded-full bg-[rgba(10,10,15,0.68)] text-[var(--text-secondary)] backdrop-blur-xl cursor-pointer"
+                className="inline-flex h-7 items-center gap-2 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-muted)] hover:border-[var(--border-default)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap"
               >
-                <Search className="h-3.5 w-3.5" />
+                <Search className="h-3.5 w-3.5" strokeWidth={1.6} />
+                <span className="hidden sm:inline">Command</span>
+                <kbd data-shortcut="" className="hidden md:inline font-mono text-[10px] text-[var(--text-faint)]">
+                  ⌘K
+                </kbd>
               </button>
               <button
                 type="button"
                 onClick={() => setAssistantOpen(true)}
                 aria-label="Open ORYN Assistant"
-                className="grid h-8 w-8 place-items-center rounded-full bg-[rgba(10,10,15,0.68)] text-[var(--accent-primary)] backdrop-blur-xl cursor-pointer"
+                className="inline-flex h-7 items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap"
               >
-                <Sparkles className="h-3.5 w-3.5" />
+                <Sparkles className="h-3.5 w-3.5" strokeWidth={1.6} />
+                <span className="hidden sm:inline">Assistant</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleOpenQuickCapture()}
                 aria-label="New entry"
-                className="grid h-8 w-8 place-items-center rounded-full bg-[var(--accent-primary)] text-[var(--text-on-accent)] cursor-pointer"
+                className="inline-flex h-7 items-center gap-1.5 rounded-[4px] bg-[var(--accent-primary)] px-2.5 text-[12px] font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] transition-colors cursor-pointer whitespace-nowrap"
               >
-                <Plus className="h-4 w-4" />
+                <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+                <span className="hidden sm:inline">New</span>
               </button>
             </div>
-          </div>
+          </header>
 
           {syncNotice && (
-            <div className="mx-5 sm:mx-6 lg:mx-8 mt-2 px-4 py-2 rounded-full bg-[rgba(14,14,20,0.82)] backdrop-blur-xl text-[12px] text-[var(--text-primary)] flex items-center justify-between gap-2 shadow-[inset_0_1px_0_rgba(255,248,238,0.08)]">
+            <div className="mx-6 lg:mx-8 mt-4 px-3.5 py-2 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-floating)] text-[12px] text-[var(--text-primary)] flex items-center justify-between gap-2">
               <span className="truncate">{syncNotice}</span>
               <button
                 type="button"
@@ -1966,15 +1968,15 @@ function WorkspaceShell({
             </div>
           )}
 
-          <main className="oryn-main relative z-[1] flex-1 px-4 sm:px-6 lg:px-8 pt-2 pb-28 w-full">
+          <main className="oryn-main relative z-[1] flex-1 p-6 lg:p-8 pb-20 lg:pb-12 w-full">
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
-                className="oryn-page-frame oryn-view-frame w-full"
+                className="oryn-page-frame oryn-view-frame w-full space-y-6"
                 key={resolvedActiveView}
-                initial={isReducedMotionActive() ? false : { opacity: 0, y: 10, scale: 0.992, filter: "blur(2px)" }}
-                animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
-                exit={isReducedMotionActive() ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.996 }}
-                transition={isReducedMotionActive() ? { duration: 0 } : { duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+                initial={isReducedMotionActive() ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={isReducedMotionActive() ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                transition={isReducedMotionActive() ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
                 style={{ willChange: isReducedMotionActive() ? "auto" : "transform, opacity" }}
               >
                 {resolvedActiveView === 'command' && (
@@ -2189,22 +2191,21 @@ function WorkspaceShell({
           </main>
         </div>
 
-        {/* Floating Mobile Glass Pill Dock */}
+        {/* Flat Architectural Mobile Bottom Bar */}
         <nav
           aria-label="Mobile Bottom Navigation"
           style={{
             gridTemplateColumns: `repeat(${mobileNavTabs.length + 1}, minmax(0, 1fr))`,
           }}
-          className="lg:hidden fixed bottom-3 left-1/2 -translate-x-1/2 z-30 w-[calc(100vw-24px)] max-w-[420px] h-13 rounded-full bg-[rgba(10,10,15,0.82)] px-2 backdrop-blur-2xl shadow-[0_18px_48px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,248,238,0.08)] grid overflow-hidden safe-area-bottom"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-14 border-t border-[var(--border-subtle)] bg-[var(--bg-shell)] px-1 grid overflow-hidden safe-area-bottom"
         >
           {mobileNavTabs.map((item) => {
             const Icon = item.icon;
             const active = resolvedActiveView === item.id;
             return (
-              <motion.button
+              <button
                 key={item.id}
                 type="button"
-                whileTap={{ scale: 0.94 }}
                 onClick={() => {
                   navigateWithTransition(item.id);
                   setMobileNavOpen(false);
@@ -2215,28 +2216,25 @@ function WorkspaceShell({
                 }`}
               >
                 {active && (
-                  <motion.span
-                    layoutId="mobile-nav-indicator"
-                    transition={SPRING_SNAPPY}
+                  <span
                     aria-hidden="true"
-                    className="absolute inset-1 rounded-full bg-[rgba(200,155,110,0.16)]"
+                    className="absolute top-0 inset-x-3 h-[2px] bg-[var(--accent-primary)]"
                   />
                 )}
-                <Icon className={`relative z-10 h-4 w-4 ${active ? 'text-[var(--accent-primary)]' : ''}`} />
-                <span className="relative z-10">{item.label}</span>
-              </motion.button>
+                <Icon className="h-4 w-4" />
+                <span>{item.label}</span>
+              </button>
             );
           })}
-          <motion.button
+          <button
             type="button"
-            whileTap={{ scale: 0.94 }}
             onClick={() => setMobileNavOpen(true)}
             aria-label="More workspace modules"
             className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-[var(--text-muted)] whitespace-nowrap"
           >
-            <Menu className="h-4 w-4" />
+            <Menu className="h-4 w-4" strokeWidth={1.5} />
             <span>More</span>
-          </motion.button>
+          </button>
         </nav>
 
         <AssistantPanel

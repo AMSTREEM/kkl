@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Briefcase, CalendarClock, Check, Plus, Trash2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Briefcase, CalendarClock, Check, Plus, Search, Trash2 } from 'lucide-react';
 import { AgencyClient, ClientStage, CurrencyCode, TaskItem } from '../types/os';
 import {
   calculateAgencyMetrics,
@@ -8,14 +8,7 @@ import {
   makeSafeId,
   toLocalIsoDate,
 } from '../utils/osLogic';
-import {
-  dispatchShockwave,
-  dispatchShockwaveFromElement,
-  GlassHudDrawer,
-  PhysicsBodySeed,
-  SpatialViewportStage,
-  useSpatialPhysics,
-} from './SpatialPhysicsEngine';
+import { HeroMetricsRow, SlideOverDrawer, ViewHeader } from './DesignSystem';
 
 interface AgencyOsViewProps {
   clients: AgencyClient[];
@@ -30,11 +23,11 @@ interface AgencyOsViewProps {
   onAddTask: (task: TaskItem) => void;
 }
 
-const RADAR_RINGS: Array<{ stage: ClientStage; label: string; radius: number; color: string }> = [
-  { stage: 'active', label: 'Active Core', radius: 74, color: 'var(--semantic-success)' },
-  { stage: 'proposal', label: 'Proposal', radius: 146, color: 'var(--accent-primary)' },
-  { stage: 'discovery', label: 'Discovery', radius: 218, color: 'var(--entity-student)' },
-  { stage: 'lead', label: 'Lead Rim', radius: 288, color: 'var(--entity-life)' },
+const PIPELINE_COLUMNS: Array<{ stage: ClientStage; label: string; weight: number }> = [
+  { stage: 'lead', label: 'Lead', weight: 0.2 },
+  { stage: 'discovery', label: 'Discovery', weight: 0.4 },
+  { stage: 'proposal', label: 'Proposal', weight: 0.7 },
+  { stage: 'active', label: 'Active Retainer', weight: 1.0 },
 ];
 
 export const AgencyOsView: React.FC<AgencyOsViewProps> = ({
@@ -54,7 +47,10 @@ export const AgencyOsView: React.FC<AgencyOsViewProps> = ({
 
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [hoveredStage, setHoveredStage] = useState<ClientStage | null>(null);
+  const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
+  const [search, setSearch] = useState('');
+  const [showArchived, setShowArchived] = useState(false);
+  const [dragOverStage, setDragOverStage] = useState<ClientStage | null>(null);
 
   // Create form
   const [company, setCompany] = useState('');
@@ -66,79 +62,34 @@ export const AgencyOsView: React.FC<AgencyOsViewProps> = ({
   const [nextAction, setNextAction] = useState('');
   const [nextActionDate, setNextActionDate] = useState(todayIso);
 
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const [dims, setDims] = useState({ width: 1080, height: 650 });
-
-  useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    const measure = () => {
-      const r = el.getBoundingClientRect();
-      if (r.width > 120) {
-        setDims({ width: Math.round(r.width), height: Math.max(640, Math.round(r.height)) });
-      }
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const radarClients = useMemo(
-    () => clients.filter((c) => c.stage !== 'completed'),
-    [clients],
+  const filteredClients = useMemo(
+    () =>
+      clients.filter((c) => {
+        if (!search.trim()) return true;
+        return (c.company + ' ' + c.name + ' ' + c.serviceType + ' ' + c.nextAction)
+          .toLowerCase()
+          .includes(search.trim().toLowerCase());
+      }),
+    [clients, search],
   );
 
-  const scale = Math.min(1, Math.max(0.65, dims.width / 820));
-  const cx = dims.width / 2;
-  const cy = dims.height / 2;
-
-  const bodySeeds: PhysicsBodySeed[] = useMemo(() => {
-    return radarClients.map((client, idx) => {
-      const ring = RADAR_RINGS.find((r) => r.stage === client.stage) ?? RADAR_RINGS[3];
-      const siblings = radarClients.filter((c) => c.stage === client.stage);
-      const sIdx = Math.max(0, siblings.findIndex((c) => c.id === client.id));
-      const angle = -Math.PI / 2 + (sIdx / Math.max(1, siblings.length)) * Math.PI * 2 + idx * 0.25;
-      const r = ring.radius * scale;
-      return {
-        id: client.id,
-        anchorX: cx + Math.cos(angle) * r,
-        anchorY: cy + Math.sin(angle) * (r * 0.84),
-        radius: 28,
-        orbitRadius: 7,
-        orbitSpeed: 0.4 + (idx % 4) * 0.1,
-        phase: idx * 1.4,
-      };
-    });
-  }, [cx, cy, radarClients, scale]);
-
-  const { positions, setPointer, pinBody, releaseBody } = useSpatialPhysics({
-    bodies: bodySeeds,
-    width: dims.width,
-    height: dims.height,
-    attractCursor: true,
-    magneticRadius: 150,
-    magneticForce: 0.036,
-  });
-
-  const dragRef = useRef<{
-    clientId: string;
-    startX: number;
-    startY: number;
-    moved: boolean;
-  } | null>(null);
-
-  const stageAtPoint = (lx: number, ly: number): ClientStage => {
-    const dist = Math.hypot(lx - cx, (ly - cy) / 0.84) / scale;
-    if (dist < 108) return 'active';
-    if (dist < 182) return 'proposal';
-    if (dist < 252) return 'discovery';
-    return 'lead';
-  };
+  const completedClients = useMemo(
+    () => filteredClients.filter((c) => c.stage === 'completed'),
+    [filteredClients],
+  );
 
   const selectedClient = useMemo(
     () => clients.find((c) => c.id === selectedClientId) ?? null,
     [clients, selectedClientId],
+  );
+
+  const weightedPipelineTotal = useMemo(
+    () =>
+      clients.reduce((sum, client) => {
+        const col = PIPELINE_COLUMNS.find((p) => p.stage === client.stage);
+        return sum + (col ? client.monthlyValue * col.weight : 0);
+      }, 0),
+    [clients],
   );
 
   const handleCreateClient = (event: React.FormEvent) => {
@@ -158,231 +109,301 @@ export const AgencyOsView: React.FC<AgencyOsViewProps> = ({
     setContactName('');
     setNextAction('');
     setCreateOpen(false);
-    dispatchShockwave({
-      x: window.innerWidth / 2,
-      y: window.innerHeight / 2.4,
-      tone: 'accent',
-      count: 14,
-    });
   };
 
-  const progressPct = Math.min(100, Math.round((metrics.monthlyRecurringRevenue / Math.max(1, mrrTarget)) * 100));
+  const progressPct = Math.min(
+    100,
+    Math.round((metrics.monthlyRecurringRevenue / Math.max(1, mrrTarget)) * 100),
+  );
 
   return (
-    <div ref={stageRef} className="oryn-module oryn-module--agency">
-      <SpatialViewportStage
-        minHeight={650}
-        enablePanZoom={false}
-        ariaLabel="Concentric Orbital Deal Radar"
-        topLeftHud={
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="rounded-2xl bg-[rgba(10,10,15,0.68)] px-4 py-2.5 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,248,238,0.07)]">
-              <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-[var(--accent-primary)]">
-                08 / ORBITAL DEAL RADAR
-              </p>
-              <h1 className="mt-0.5 text-[16px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-                Retainer Gravity &amp; Pipeline
-              </h1>
+    <div className="oryn-module oryn-module--agency space-y-6">
+      <ViewHeader
+        entity="agency"
+        icon={<Briefcase className="h-5 w-5" strokeWidth={1.6} />}
+        title="Agency CRM"
+        subtitle="Retainer velocity, weighted 4-stage pipeline, and account deliverables."
+        rightSlot={
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex items-center">
+              <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Filter accounts..."
+                className="ui-input h-7 w-40 pl-8 pr-2.5 text-[12px]"
+              />
             </div>
 
-            <div className="hidden sm:flex items-center gap-5 rounded-2xl bg-[rgba(10,10,15,0.62)] px-4 py-2.5 backdrop-blur-xl font-mono text-[11px] tabular-nums">
-              <div>
-                <span className="block text-[9px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
-                  Active MRR
-                </span>
-                <span className="text-[14px] font-semibold text-[var(--semantic-success)]">
-                  {formatCurrency(metrics.monthlyRecurringRevenue, currencyCode)}
-                </span>
-              </div>
-              <div>
-                <span className="block text-[9px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
-                  Pipeline
-                </span>
-                <span className="text-[14px] font-semibold text-[var(--text-primary)]">
-                  {formatCurrency(metrics.pipelineValue, currencyCode)}
-                </span>
-              </div>
-              <div>
-                <span className="block text-[9px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
-                  Target
-                </span>
-                <span className="text-[14px] font-semibold text-[var(--accent-primary)]">
-                  {progressPct}%
-                </span>
-              </div>
+            <div className="inline-flex rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
+              {(['board', 'table'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setViewMode(m)}
+                  className={`h-6 rounded-[3px] px-2.5 font-mono text-[10px] uppercase tracking-[0.06em] cursor-pointer ${
+                    viewMode === m
+                      ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
             </div>
-          </div>
-        }
-        topRightHud={
-          <button
-            type="button"
-            onClick={() => setCreateOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-3.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] cursor-pointer"
-          >
-            <Plus size={13} /> Launch Lead
-          </button>
-        }
-        bottomHud={
-          <div className="rounded-full bg-[rgba(10,10,15,0.72)] px-4 py-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)] backdrop-blur-xl">
-            Drag client orbs inward across concentric rings to advance deal stages
-          </div>
-        }
-      >
-        {({ width, height }) => {
-          const rcx = width / 2;
-          const rcy = height / 2;
 
-          return (
-            <div
-              className="relative h-full w-full"
-              style={{ minHeight: height }}
-              onPointerMove={(event) => {
-                const r = event.currentTarget.getBoundingClientRect();
-                const lx = event.clientX - r.left;
-                const ly = event.clientY - r.top;
-                setPointer(lx, ly, true);
-
-                if (dragRef.current) {
-                  const d = dragRef.current;
-                  if (Math.hypot(event.clientX - d.startX, event.clientY - d.startY) > 5) {
-                    d.moved = true;
-                  }
-                  pinBody(d.clientId, lx, ly);
-                  setHoveredStage(stageAtPoint(lx, ly));
-                }
-              }}
-              onPointerLeave={() => setPointer(rcx, rcy, false)}
-              onPointerUp={(event) => {
-                const active = dragRef.current;
-                if (!active) return;
-                dragRef.current = null;
-                const r = event.currentTarget.getBoundingClientRect();
-                const lx = event.clientX - r.left;
-                const ly = event.clientY - r.top;
-
-                if (active.moved) {
-                  const nextStage = stageAtPoint(lx, ly);
-                  const client = radarClients.find((c) => c.id === active.clientId);
-                  if (client && client.stage !== nextStage) {
-                    onUpdateClientStage(client.id, nextStage);
-                    dispatchShockwave({
-                      x: event.clientX,
-                      y: event.clientY,
-                      tone: nextStage === 'active' ? 'success' : 'accent',
-                      count: 16,
-                    });
-                  }
-                }
-                releaseBody(active.clientId, 0, 0);
-                setHoveredStage(null);
-              }}
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="inline-flex h-7 items-center gap-1.5 rounded-[4px] bg-[var(--accent-primary)] px-3 text-[12px] font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] transition-colors cursor-pointer whitespace-nowrap"
             >
-              {/* Concentric Orbital Radar Rings */}
-              <svg
-                className="pointer-events-none absolute inset-0 h-full w-full"
-                viewBox={`0 0 ${width} ${height}`}
-                aria-hidden="true"
-              >
-                {RADAR_RINGS.map((ring) => {
-                  const active = hoveredStage === ring.stage;
-                  const rx = ring.radius * scale;
-                  const ry = rx * 0.84;
-                  return (
-                    <g key={ring.stage}>
-                      <ellipse
-                        cx={rcx}
-                        cy={rcy}
-                        rx={rx}
-                        ry={ry}
-                        fill={active ? 'rgba(200,155,110,0.06)' : 'none'}
-                        stroke={ring.color}
-                        strokeOpacity={active ? 0.72 : 0.16}
-                        strokeWidth={active ? 2 : 1}
-                        strokeDasharray={ring.stage === 'active' ? undefined : '4 8'}
-                      />
-                      <text
-                        x={rcx}
-                        y={rcy - ry - 6}
-                        textAnchor="middle"
-                        className="fill-[var(--text-faint)] font-mono text-[9px] uppercase tracking-[0.14em]"
-                      >
-                        {ring.label}
-                      </text>
-                    </g>
-                  );
-                })}
-              </svg>
+              <Plus className="h-3.5 w-3.5" strokeWidth={2} /> Add Lead
+            </button>
+          </div>
+        }
+      />
 
-              {/* Radar Retainer Core */}
+      <HeroMetricsRow
+        items={[
+          {
+            label: 'Active MRR',
+            value: formatCurrency(metrics.monthlyRecurringRevenue, currencyCode),
+            subtext: `${metrics.activeRetainers} active retainers`,
+          },
+          {
+            label: 'Target Pace',
+            value: `${progressPct}%`,
+            subtext: `Goal ${formatCurrency(mrrTarget, currencyCode, { compact: true })}`,
+          },
+          {
+            label: 'Raw Pipeline',
+            value: formatCurrency(metrics.pipelineValue, currencyCode),
+          },
+          {
+            label: 'Weighted Forecast',
+            value: formatCurrency(Math.round(weightedPipelineTotal), currencyCode),
+          },
+        ]}
+      />
+
+      {/* MRR Target Strip */}
+      <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 space-y-1.5">
+        <div className="flex items-center justify-between font-mono text-[10.5px] tabular-nums">
+          <span className="uppercase tracking-[0.08em] text-[var(--text-muted)]">
+            Monthly Retainer Target
+          </span>
+          <span className="text-[var(--text-primary)]">
+            {formatCurrency(metrics.monthlyRecurringRevenue, currencyCode)} /{' '}
+            {formatCurrency(mrrTarget, currencyCode)} ({progressPct}%)
+          </span>
+        </div>
+        <div className="h-[3px] w-full bg-[var(--bg-sunken)]">
+          <div
+            className="h-full bg-[var(--accent-primary)] transition-[width] duration-300"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+      </div>
+
+      {/* 4-Column Kanban Pipeline OR Ledger Table */}
+      {viewMode === 'board' ? (
+        <section
+          aria-label="Agency 4-stage Kanban pipeline"
+          className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start"
+        >
+          {PIPELINE_COLUMNS.map((col) => {
+            const items = filteredClients.filter((c) => c.stage === col.stage);
+            const rawSum = items.reduce((s, c) => s + c.monthlyValue, 0);
+            const weightedSum = Math.round(rawSum * col.weight);
+            const isOver = dragOverStage === col.stage;
+
+            return (
               <div
-                style={{ left: rcx, top: rcy }}
-                className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 flex h-[92px] w-[92px] flex-col items-center justify-center rounded-full bg-[rgba(10,10,16,0.85)] backdrop-blur-xl shadow-[0_0_45px_rgba(107,158,126,0.28)]"
+                key={col.stage}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOverStage(col.stage);
+                }}
+                onDragLeave={() => setDragOverStage((prev) => (prev === col.stage ? null : prev))}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const clientId = e.dataTransfer.getData('text/plain');
+                  if (clientId) {
+                    onUpdateClientStage(clientId, col.stage);
+                  }
+                  setDragOverStage(null);
+                }}
+                className={`rounded-[6px] border p-3 space-y-2.5 min-h-[320px] transition-colors ${
+                  isOver
+                    ? 'border-[var(--accent-primary)] bg-[var(--bg-elevated)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
+                }`}
               >
-                <Briefcase className="h-4 w-4 text-[var(--semantic-success)]" />
-                <span className="mt-1 font-mono text-[12px] font-semibold tabular-nums text-[var(--text-primary)]">
-                  {metrics.activeRetainers} Active
-                </span>
-              </div>
-
-              {/* Client Deal Orbs */}
-              {radarClients.map((client) => {
-                const pos = positions[client.id] ?? { x: rcx, y: rcy };
-                const ring = RADAR_RINGS.find((r) => r.stage === client.stage) ?? RADAR_RINGS[3];
-                const isOverdue = Boolean(client.nextActionDate && client.nextActionDate <= todayIso);
-
-                return (
-                  <div
-                    key={client.id}
-                    data-spatial-interactive="true"
-                    style={{ left: pos.x, top: pos.y }}
-                    onPointerDown={(event) => {
-                      event.stopPropagation();
-                      dragRef.current = {
-                        clientId: client.id,
-                        startX: event.clientX,
-                        startY: event.clientY,
-                        moved: false,
-                      };
-                    }}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      if (dragRef.current?.moved) return;
-                      setSelectedClientId(client.id);
-                    }}
-                    className="group absolute z-20 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center cursor-grab active:cursor-grabbing"
-                  >
-                    <div
-                      className="flex h-12 w-12 flex-col items-center justify-center rounded-full backdrop-blur-xl transition-transform group-hover:scale-115"
-                      style={{
-                        background: `radial-gradient(circle at 30% 30%, color-mix(in oklab, ${ring.color} 35%, transparent), rgba(12,12,18,0.9))`,
-                        boxShadow: isOverdue
-                          ? '0 0 22px rgba(184,107,94,0.45), inset 0 1px 0 rgba(255,248,238,0.2)'
-                          : '0 8px 22px rgba(0,0,0,0.72), inset 0 1px 0 rgba(255,248,238,0.16)',
-                      }}
-                    >
-                      <span className="font-mono text-[9.5px] font-semibold tabular-nums text-[var(--text-primary)]">
-                        {formatCurrency(client.monthlyValue, currencyCode, { compact: true })}
-                      </span>
-                    </div>
-                    <span className="mt-1 max-w-[140px] truncate rounded-full bg-[rgba(8,8,12,0.84)] px-2.5 py-0.5 text-[10.5px] font-medium text-[var(--text-primary)] backdrop-blur-md">
-                      {client.company}
+                <div className="border-b border-[var(--border-subtle)] pb-2.5 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-primary)]">
+                      {col.label}
+                    </span>
+                    <span className="font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
+                      {items.length}
                     </span>
                   </div>
-                );
-              })}
-            </div>
-          );
-        }}
-      </SpatialViewportStage>
+                  <div className="flex items-center justify-between font-mono text-[10px] tabular-nums text-[var(--text-faint)]">
+                    <span>Raw {formatCurrency(rawSum, currencyCode, { compact: true })}</span>
+                    <span>Wtd {formatCurrency(weightedSum, currencyCode, { compact: true })}</span>
+                  </div>
+                </div>
 
-      {/* Client Deal HUD Inspector */}
-      <GlassHudDrawer
+                {items.length === 0 ? (
+                  <div className="rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)] px-3 py-6 text-center text-[11.5px] text-[var(--text-faint)]">
+                    Drop deal here
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {items.map((client) => {
+                      const isDue = Boolean(
+                        client.nextActionDate && client.nextActionDate <= todayIso,
+                      );
+                      return (
+                        <div
+                          key={client.id}
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData('text/plain', client.id);
+                          }}
+                          onClick={() => setSelectedClientId(client.id)}
+                          className="rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)] p-3 hover:border-[var(--border-default)] hover:bg-[var(--bg-hover)] transition-colors cursor-grab active:cursor-grabbing"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                              {client.company}
+                            </p>
+                            <span className="font-mono text-[11.5px] font-semibold tabular-nums text-[var(--text-primary)] shrink-0">
+                              {formatCurrency(client.monthlyValue, currencyCode, { compact: true })}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
+                            {client.name} · {client.serviceType}
+                          </p>
+                          <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-1.5 font-mono text-[10px] tabular-nums">
+                            <span className="truncate text-[var(--text-secondary)]">
+                              {client.nextAction || 'Next step'}
+                            </span>
+                            <span
+                              className={
+                                isDue
+                                  ? 'text-[var(--semantic-danger)] shrink-0'
+                                  : 'text-[var(--text-faint)] shrink-0'
+                              }
+                            >
+                              {client.nextActionDate}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </section>
+      ) : (
+        <section className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse">
+              <thead>
+                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-sunken)]">
+                  <th className="py-2 pl-5 pr-3 text-left font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                    Company
+                  </th>
+                  <th className="px-3 py-2 text-left font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                    Stage
+                  </th>
+                  <th className="px-3 py-2 text-left font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                    Next Action
+                  </th>
+                  <th className="px-3 py-2 text-right font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                    Monthly
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {filteredClients
+                  .filter((c) => showArchived || c.stage !== 'completed')
+                  .map((client) => (
+                    <tr
+                      key={client.id}
+                      onClick={() => setSelectedClientId(client.id)}
+                      className="hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                    >
+                      <td className="py-2.5 pl-5 pr-3">
+                        <p className="text-[13px] font-medium text-[var(--text-primary)]">
+                          {client.company}
+                        </p>
+                        <p className="text-[11px] text-[var(--text-muted)]">
+                          {client.name} · {client.serviceType}
+                        </p>
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-[11px] uppercase text-[var(--text-secondary)]">
+                        {client.stage}
+                      </td>
+                      <td className="px-3 py-2.5 text-[12px] text-[var(--text-secondary)]">
+                        {client.nextAction} ({client.nextActionDate})
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono text-[12.5px] font-semibold tabular-nums text-[var(--text-primary)]">
+                        {formatCurrency(client.monthlyValue, currencyCode)}
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Archived / Completed Deals Section */}
+      {completedClients.length > 0 && (
+        <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+          <button
+            type="button"
+            onClick={() => setShowArchived((v) => !v)}
+            className="flex w-full items-center justify-between font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <span>Archived / Completed Accounts ({completedClients.length})</span>
+            <span>{showArchived ? 'Hide' : 'Show'}</span>
+          </button>
+          {showArchived && (
+            <div className="mt-3 divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)] pt-2">
+              {completedClients.map((client) => (
+                <button
+                  key={client.id}
+                  type="button"
+                  onClick={() => setSelectedClientId(client.id)}
+                  className="flex w-full items-center justify-between py-2 text-left text-[12.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <span>
+                    {client.company} ({client.name})
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {formatCurrency(client.monthlyValue, currencyCode)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Client Deal Inspector */}
+      <SlideOverDrawer
         open={Boolean(selectedClient)}
         onClose={() => setSelectedClientId(null)}
-        badge={selectedClient?.stage}
-        title={selectedClient?.company ?? ''}
-        subtitle={selectedClient ? `${selectedClient.name} · ${selectedClient.serviceType}` : undefined}
-        headerActions={
+        title={selectedClient?.company ?? 'Account'}
+        subtitle={
+          selectedClient ? `${selectedClient.name} · ${selectedClient.serviceType}` : undefined
+        }
+        footer={
           selectedClient ? (
             <button
               type="button"
@@ -390,10 +411,9 @@ export const AgencyOsView: React.FC<AgencyOsViewProps> = ({
                 onDeleteClient(selectedClient.id);
                 setSelectedClientId(null);
               }}
-              aria-label="Delete client"
-              className="grid h-8 w-8 place-items-center rounded-full bg-[var(--semantic-danger-soft)] text-[var(--semantic-danger)] cursor-pointer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-[4px] border border-[var(--border-default)] px-3 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              <Trash2 size={13} />
+              <Trash2 className="h-3.5 w-3.5" /> Delete Account
             </button>
           ) : null
         }
@@ -403,28 +423,28 @@ export const AgencyOsView: React.FC<AgencyOsViewProps> = ({
           return (
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-3">
-                <label className="space-y-1">
-                  <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                    Orbit Stage
+                <label className="space-y-1.5">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                    Pipeline Stage
                   </span>
                   <select
                     value={selectedClient.stage}
                     onChange={(e) =>
                       onUpdateClientStage(selectedClient.id, e.target.value as ClientStage)
                     }
-                    className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
+                    className="ui-input w-full px-3 py-2 text-[12.5px] bg-[var(--bg-floating)]"
                   >
-                    <option value="lead" className="bg-[#101014]">Lead</option>
-                    <option value="discovery" className="bg-[#101014]">Discovery</option>
-                    <option value="proposal" className="bg-[#101014]">Proposal</option>
-                    <option value="active" className="bg-[#101014]">Active Retainer</option>
-                    <option value="completed" className="bg-[#101014]">Completed</option>
+                    <option value="lead">Lead</option>
+                    <option value="discovery">Discovery</option>
+                    <option value="proposal">Proposal</option>
+                    <option value="active">Active Retainer</option>
+                    <option value="completed">Completed</option>
                   </select>
                 </label>
 
-                <label className="space-y-1">
-                  <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                    Monthly Value
+                <label className="space-y-1.5">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                    Monthly Value ({currencyCode})
                   </span>
                   <input
                     type="number"
@@ -434,27 +454,42 @@ export const AgencyOsView: React.FC<AgencyOsViewProps> = ({
                         monthlyValue: Math.max(0, Number(e.target.value) || 0),
                       })
                     }
-                    className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] outline-none"
+                    className="ui-input w-full px-3 py-2 font-mono text-[12.5px]"
                   />
                 </label>
               </div>
 
-              <label className="block space-y-1">
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                  Next Commitment
-                </span>
-                <input
-                  value={selectedClient.nextAction}
-                  onChange={(e) =>
-                    onUpdateClient(selectedClient.id, { nextAction: e.target.value })
-                  }
-                  className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3.5 py-2 text-[13px] text-[var(--text-primary)] outline-none"
-                />
-              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="space-y-1.5">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                    Next Action
+                  </span>
+                  <input
+                    value={selectedClient.nextAction}
+                    onChange={(e) =>
+                      onUpdateClient(selectedClient.id, { nextAction: e.target.value })
+                    }
+                    className="ui-input w-full px-3 py-2 text-[12.5px]"
+                  />
+                </label>
+                <label className="space-y-1.5">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                    Action Date
+                  </span>
+                  <input
+                    type="date"
+                    value={selectedClient.nextActionDate}
+                    onChange={(e) =>
+                      onUpdateClient(selectedClient.id, { nextActionDate: e.target.value })
+                    }
+                    className="ui-input w-full px-3 py-2 font-mono text-[12px]"
+                  />
+                </label>
+              </div>
 
               <button
                 type="button"
-                onClick={(e) => {
+                onClick={() => {
                   onAddTask({
                     id: makeSafeId('task'),
                     title: `${selectedClient.company}: ${selectedClient.nextAction || 'Follow up'}`,
@@ -466,61 +501,60 @@ export const AgencyOsView: React.FC<AgencyOsViewProps> = ({
                     clientId: selectedClient.id,
                     isExam: false,
                   });
-                  dispatchShockwaveFromElement(e.currentTarget, { tone: 'accent', count: 12 });
                 }}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--accent-primary)] py-2.5 font-mono text-[11px] font-semibold uppercase text-[var(--text-on-accent)] cursor-pointer"
+                className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-[4px] bg-[var(--accent-primary)] font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] cursor-pointer"
               >
-                <CalendarClock size={13} /> Spawn Follow-Up Task Orb
+                <CalendarClock className="h-3.5 w-3.5" /> Create Follow-Up Task
               </button>
 
               {clientTasks.length > 0 && (
-                <div className="space-y-1.5 pt-2">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-3">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                     Linked Deliverables
                   </p>
-                  {clientTasks.map((task) => (
-                    <button
-                      key={task.id}
-                      type="button"
-                      onClick={() => onToggleTask(task.id)}
-                      className="flex w-full items-center gap-2 rounded-xl bg-[rgba(255,248,238,0.04)] px-3 py-2 text-left text-[12.5px] cursor-pointer"
-                    >
-                      <Check
-                        size={13}
-                        className={
-                          task.status === 'done'
-                            ? 'text-[var(--semantic-success)]'
-                            : 'text-[var(--text-faint)]'
-                        }
-                      />
-                      <span
-                        className={
-                          task.status === 'done'
-                            ? 'line-through text-[var(--text-muted)]'
-                            : 'text-[var(--text-primary)]'
-                        }
+                  <div className="divide-y divide-[var(--border-subtle)] rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)]">
+                    {clientTasks.map((task) => (
+                      <button
+                        key={task.id}
+                        type="button"
+                        onClick={() => onToggleTask(task.id)}
+                        className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[12.5px] hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        {task.title}
-                      </span>
-                    </button>
-                  ))}
+                        <Check
+                          className={`h-3.5 w-3.5 ${
+                            task.status === 'done'
+                              ? 'text-[var(--semantic-success)]'
+                              : 'text-[var(--text-faint)]'
+                          }`}
+                        />
+                        <span
+                          className={
+                            task.status === 'done'
+                              ? 'line-through text-[var(--text-muted)]'
+                              : 'text-[var(--text-primary)]'
+                          }
+                        >
+                          {task.title}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
           );
         })()}
-      </GlassHudDrawer>
+      </SlideOverDrawer>
 
-      {/* Launch Lead Drawer */}
-      <GlassHudDrawer
+      {/* Add Lead Drawer */}
+      <SlideOverDrawer
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        badge="Pipeline Radar"
-        title="Launch Deal into Orbit"
+        title="New Agency Lead"
       >
         <form onSubmit={handleCreateClient} className="space-y-4">
-          <label className="block space-y-1">
-            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+          <label className="block space-y-1.5">
+            <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
               Company / Client
             </span>
             <input
@@ -528,29 +562,29 @@ export const AgencyOsView: React.FC<AgencyOsViewProps> = ({
               value={company}
               onChange={(e) => setCompany(e.target.value)}
               placeholder="Northstar Roasters..."
-              className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3.5 py-2.5 text-[13px] text-[var(--text-primary)] outline-none"
+              className="ui-input w-full px-3 py-2 text-[13px]"
             />
           </label>
           <div className="grid grid-cols-2 gap-3">
             <label className="space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                 Contact Name
               </span>
               <input
                 value={contactName}
                 onChange={(e) => setContactName(e.target.value)}
-                className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
+                className="ui-input w-full px-3 py-2 text-[12.5px]"
               />
             </label>
             <label className="space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                Monthly Value
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                Monthly Value ({currencyCode})
               </span>
               <input
                 type="number"
                 value={monthlyValue}
                 onChange={(e) => setMonthlyValue(e.target.value)}
-                className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] outline-none"
+                className="ui-input w-full px-3 py-2 font-mono text-[12.5px]"
               />
             </label>
           </div>
@@ -558,31 +592,31 @@ export const AgencyOsView: React.FC<AgencyOsViewProps> = ({
             value={serviceType}
             onChange={(e) => setServiceType(e.target.value)}
             placeholder="Service scope..."
-            className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3.5 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
+            className="ui-input w-full px-3 py-2 text-[12.5px]"
           />
           <div className="grid grid-cols-2 gap-3">
             <input
               value={nextAction}
               onChange={(e) => setNextAction(e.target.value)}
               placeholder="Next action..."
-              className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
+              className="ui-input w-full px-3 py-2 text-[12.5px]"
             />
             <input
               type="date"
               value={nextActionDate}
               onChange={(e) => setNextActionDate(e.target.value)}
-              className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3 py-2 font-mono text-[12px] text-[var(--text-primary)] outline-none"
+              className="ui-input w-full px-3 py-2 font-mono text-[12px]"
             />
           </div>
           <button
             type="submit"
             disabled={!company.trim()}
-            className="w-full rounded-full bg-[var(--accent-primary)] py-2.5 font-mono text-[11px] font-semibold uppercase text-[var(--text-on-accent)] disabled:opacity-40 cursor-pointer"
+            className="w-full h-9 rounded-[4px] bg-[var(--accent-primary)] font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] disabled:opacity-40 cursor-pointer"
           >
-            Place on Lead Rim
+            Add to Lead Pipeline
           </button>
         </form>
-      </GlassHudDrawer>
+      </SlideOverDrawer>
     </div>
   );
 };

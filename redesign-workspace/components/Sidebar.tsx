@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo } from 'react';
 import {
   BookOpen,
   Briefcase,
@@ -9,6 +9,8 @@ import {
   GraduationCap,
   Inbox,
   LayoutDashboard,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   RefreshCw,
   Search,
@@ -22,8 +24,8 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { CurrencyCode, OptionalModuleId, WorkspaceView } from '../types/os';
 import { isModuleEnabled } from '../utils/osLogic';
-import { EASE_SETTLE, isReducedMotionActive, SPRING_SNAPPY } from '../utils/motionConfig';
-import { getSidebarViewOrder } from '../utils/workspaceUiHelpers';
+import { EASE_SETTLE } from '../utils/motionConfig';
+import { formatPlatformShortcut, getSidebarViewOrder } from '../utils/workspaceUiHelpers';
 import { Avatar } from './DesignSystem';
 
 interface SidebarProps {
@@ -55,25 +57,29 @@ interface SidebarProps {
 interface NavItemConfig {
   id: WorkspaceView;
   label: string;
-  shortLabel: string;
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   moduleGate?: OptionalModuleId;
 }
 
 const NAV_ITEMS: NavItemConfig[] = [
-  { id: 'command', label: 'Overview', shortLabel: 'Core', icon: LayoutDashboard },
-  { id: 'inbox', label: 'Inbox', shortLabel: 'Inbox', icon: Inbox },
-  { id: 'projects', label: 'Projects & Goals', shortLabel: 'Solar', icon: FolderKanban },
-  { id: 'habits', label: 'Habits', shortLabel: 'Chains', icon: CheckSquare },
-  { id: 'health', label: 'Gym', shortLabel: 'Split', icon: Dumbbell },
-  { id: 'calendar', label: 'Calendar', shortLabel: 'Time', icon: Calendar },
-  { id: 'contacts', label: 'Personal CRM', shortLabel: 'Orbit', icon: Users },
-  { id: 'vault', label: 'Knowledge Vault', shortLabel: 'Nebula', icon: BookOpen },
-  { id: 'student', label: 'Academics', shortLabel: 'Study', icon: GraduationCap, moduleGate: 'academics' },
-  { id: 'agency', label: 'Agency CRM', shortLabel: 'Radar', icon: Briefcase, moduleGate: 'agency' },
-  { id: 'finance', label: 'Finance', shortLabel: 'River', icon: Wallet, moduleGate: 'finance' },
-  { id: 'reset', label: 'Review Studio', shortLabel: 'Review', icon: RefreshCw },
+  { id: 'command', label: 'Overview', icon: LayoutDashboard },
+  { id: 'inbox', label: 'Inbox', icon: Inbox },
+  { id: 'projects', label: 'Projects & Goals', icon: FolderKanban },
+  { id: 'habits', label: 'Habits', icon: CheckSquare },
+  { id: 'health', label: 'Gym', icon: Dumbbell },
+  { id: 'calendar', label: 'Calendar', icon: Calendar },
+  { id: 'contacts', label: 'Personal CRM', icon: Users },
+  { id: 'vault', label: 'Knowledge Vault', icon: BookOpen },
+  { id: 'student', label: 'Academics', icon: GraduationCap, moduleGate: 'academics' },
+  { id: 'agency', label: 'Agency CRM', icon: Briefcase, moduleGate: 'agency' },
+  { id: 'finance', label: 'Finance', icon: Wallet, moduleGate: 'finance' },
+  { id: 'reset', label: 'Review Studio', icon: RefreshCw },
 ];
+
+const WORKSPACE_IDS: WorkspaceView[] = ['projects', 'habits', 'health', 'calendar', 'contacts', 'vault'];
+const VIEWS_IDS: WorkspaceView[] = ['student', 'agency', 'finance', 'reset'];
+
+const RAIL_TRANSITION = { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const };
 
 export const Sidebar: React.FC<SidebarProps> = ({
   activeView,
@@ -87,217 +93,331 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onAuthAction,
   mobileOpen,
   onCloseMobile,
+  collapsed,
+  onToggleCollapse,
   onOpenDataModal,
   onOpenQuickCapture,
   onOpenCommandPalette,
   onOpenAssistant,
   favoriteViews,
 }) => {
-  const dockRef = useRef<HTMLDivElement | null>(null);
-  const [pointerX, setPointerX] = useState<number | null>(null);
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
-
-  const visibleItems = useMemo(() => {
+  const { groups, shortcutMap } = useMemo(() => {
     const orderedIds = getSidebarViewOrder(enabledModules, favoriteViews);
     const byId = new Map(NAV_ITEMS.map((item) => [item.id, item]));
-    return orderedIds
+    const sc = new Map<WorkspaceView, number>();
+    orderedIds.forEach((id, idx) => {
+      if (idx < 9) sc.set(id, idx + 1);
+    });
+
+    const isAllowed = (item: NavItemConfig | undefined): item is NavItemConfig =>
+      Boolean(item && (!item.moduleGate || isModuleEnabled(enabledModules, item.moduleGate)));
+
+    const favSet = new Set<WorkspaceView>(['command', 'inbox', ...favoriteViews]);
+    const favorites = orderedIds
+      .filter((id) => favSet.has(id))
       .map((id) => byId.get(id))
-      .filter((item): item is NavItemConfig => {
-        if (!item) return false;
-        if (item.moduleGate && !isModuleEnabled(enabledModules, item.moduleGate)) return false;
-        return true;
-      });
+      .filter(isAllowed);
+
+    const workspace = orderedIds
+      .filter((id) => !favSet.has(id) && WORKSPACE_IDS.includes(id))
+      .map((id) => byId.get(id))
+      .filter(isAllowed);
+
+    const views = orderedIds
+      .filter((id) => !favSet.has(id) && VIEWS_IDS.includes(id))
+      .map((id) => byId.get(id))
+      .filter(isAllowed);
+
+    return {
+      groups: [
+        { key: 'favorites', label: 'Favorites', items: favorites },
+        { key: 'workspace', label: 'Workspace', items: workspace },
+        { key: 'views', label: 'Views', items: views },
+      ].filter((g) => g.items.length > 0),
+      shortcutMap: sc,
+    };
   }, [enabledModules, favoriteViews]);
 
-  const computeDockScale = (element: HTMLButtonElement | null): number => {
-    if (pointerX === null || !element || isReducedMotionActive()) return 1;
-    const rect = element.getBoundingClientRect();
-    const center = rect.left + rect.width / 2;
-    const dist = Math.abs(pointerX - center);
-    if (dist > 110) return 1;
-    return 1 + Math.pow(1 - dist / 110, 1.8) * 0.34;
-  };
+  const getBadgeCount = (id: WorkspaceView) =>
+    id === 'inbox' ? inboxCount : id === 'command' ? todayPendingCount : 0;
 
-  const DockItemButton: React.FC<{ item: NavItemConfig }> = ({ item }) => {
-    const btnRef = useRef<HTMLButtonElement | null>(null);
+  const renderNavButton = (item: NavItemConfig, compact: boolean, onAfterSelect?: () => void) => {
     const Icon = item.icon;
     const active = activeView === item.id;
-    const badgeCount =
-      item.id === 'inbox'
-        ? inboxCount
-        : item.id === 'command'
-          ? todayPendingCount
-          : 0;
-    const scale = computeDockScale(btnRef.current);
+    const badge = getBadgeCount(item.id);
+    const hotkey = shortcutMap.get(item.id);
 
     return (
-      <div className="relative flex flex-col items-center">
-        <AnimatePresence>
-          {hoveredId === item.id && (
-            <motion.span
-              initial={{ opacity: 0, y: 6, scale: 0.92 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 4, scale: 0.94 }}
-              transition={{ duration: 0.14 }}
-              className="pointer-events-none absolute -top-9 z-50 whitespace-nowrap rounded-full bg-[rgba(14,14,20,0.92)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-primary)] backdrop-blur-xl shadow-[0_10px_24px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,248,238,0.1)]"
-            >
-              {item.label}
-            </motion.span>
-          )}
-        </AnimatePresence>
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => {
+          onSelectView(item.id);
+          onAfterSelect?.();
+        }}
+        title={compact ? `${item.label}${hotkey ? ` (${hotkey})` : ''}` : undefined}
+        aria-current={active ? 'page' : undefined}
+        aria-label={item.label}
+        className={`group relative flex w-full items-center ${
+          compact ? 'justify-center px-0 h-8' : 'justify-between px-2.5 h-8'
+        } rounded-[4px] text-[13px] transition-colors duration-150 cursor-pointer ${
+          active
+            ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
+            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+        }`}
+      >
+        {active && (
+          <motion.span
+            layoutId={compact ? 'oryn-rail-indicator-collapsed' : 'oryn-rail-indicator'}
+            transition={RAIL_TRANSITION}
+            aria-hidden="true"
+            className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r-[1px] bg-[var(--accent-primary)]"
+          />
+        )}
 
-        <motion.button
-          ref={btnRef}
-          type="button"
-          onClick={() => onSelectView(item.id)}
-          onMouseEnter={() => setHoveredId(item.id)}
-          onMouseLeave={() => setHoveredId((prev) => (prev === item.id ? null : prev))}
-          animate={{ scale, y: scale > 1.06 ? -(scale - 1) * 18 : 0 }}
-          transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-          aria-current={active ? 'page' : undefined}
-          aria-label={item.label}
-          className={`relative grid h-10 w-10 place-items-center rounded-full transition-colors cursor-pointer ${
-            active
-              ? 'text-[var(--text-primary)]'
-              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          {active && (
-            <motion.span
-              layoutId="oryn-dock-active-pill"
-              transition={SPRING_SNAPPY}
-              aria-hidden="true"
-              className="absolute inset-0 rounded-full bg-[rgba(200,155,110,0.16)] shadow-[0_0_24px_rgba(200,155,110,0.28),inset_0_1px_0_rgba(255,248,238,0.18)]"
-            />
-          )}
-          <Icon className="relative z-10 h-[17px] w-[17px]" strokeWidth={active ? 1.85 : 1.5} />
-          {badgeCount > 0 && (
-            <span className="absolute -right-0.5 -top-0.5 z-20 grid min-w-[16px] h-[16px] place-items-center rounded-full bg-[var(--accent-primary)] px-1 font-mono text-[9px] font-semibold tabular-nums text-[var(--text-on-accent)] shadow-[0_2px_8px_rgba(0,0,0,0.6)]">
-              {badgeCount > 99 ? '99' : badgeCount}
-            </span>
-          )}
-          {active && (
-            <span
-              aria-hidden="true"
-              className="absolute -bottom-1 h-1 w-1 rounded-full bg-[var(--accent-primary)] shadow-[0_0_8px_var(--accent-primary)]"
-            />
-          )}
-        </motion.button>
-      </div>
+        <span className={`flex items-center min-w-0 ${compact ? 'justify-center' : 'gap-2.5'}`}>
+          <Icon
+            className={`h-4 w-4 shrink-0 ${
+              active
+                ? 'text-[var(--text-primary)]'
+                : 'text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]'
+            }`}
+            strokeWidth={active ? 1.85 : 1.5}
+          />
+          {!compact && <span className="truncate">{item.label}</span>}
+        </span>
+
+        {!compact && (badge > 0 || hotkey !== undefined) && (
+          <span className="ml-2 flex items-center gap-1.5 shrink-0">
+            {badge > 0 && (
+              <span
+                data-num=""
+                className={`font-mono text-[10px] tabular-nums px-1.5 py-0.5 rounded-[4px] ${
+                  active
+                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                }`}
+              >
+                {badge > 99 ? '99+' : badge}
+              </span>
+            )}
+            {hotkey !== undefined && (
+              <kbd
+                data-shortcut=""
+                className="font-mono text-[10px] tabular-nums text-[var(--text-faint)] group-hover:text-[var(--text-muted)]"
+              >
+                {hotkey}
+              </kbd>
+            )}
+          </span>
+        )}
+      </button>
     );
   };
 
   return (
     <>
-      {/* Desktop Floating Glass Constellation Dock */}
-      <nav
-        ref={dockRef}
-        aria-label="Primary spatial dock"
-        onMouseMove={(event) => setPointerX(event.clientX)}
-        onMouseLeave={() => {
-          setPointerX(null);
-          setHoveredId(null);
-        }}
-        className="fixed bottom-4 left-1/2 z-40 hidden lg:flex -translate-x-1/2 items-center gap-1 rounded-full bg-[rgba(10,10,15,0.74)] px-3 py-1.5 backdrop-blur-2xl shadow-[0_26px_70px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,248,238,0.09)]"
+      {/* Fixed Architectural Left Rail (Desktop) */}
+      <aside
+        aria-label="Primary workspace navigation"
+        className={`oryn-sidebar hidden lg:flex lg:flex-col lg:shrink-0 sticky top-0 h-dvh border-r border-[var(--border-subtle)] bg-[var(--bg-shell)] transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          collapsed ? 'w-[56px]' : 'w-[220px]'
+        }`}
       >
-        <button
-          type="button"
-          onClick={() => onSelectView('command')}
-          onMouseEnter={() => setHoveredId('brand')}
-          onMouseLeave={() => setHoveredId(null)}
-          aria-label="ORYN Core"
-          className="relative mr-1 grid h-9 w-9 place-items-center rounded-full bg-[rgba(255,248,238,0.07)] text-[var(--text-primary)] hover:bg-[rgba(255,248,238,0.12)] transition-colors cursor-pointer"
+        {/* Top Brand + Collapse Control */}
+        <div
+          className={`flex h-12 shrink-0 items-center border-b border-[var(--border-subtle)] ${
+            collapsed ? 'justify-center px-2' : 'justify-between px-3'
+          }`}
         >
-          <span className="font-mono text-[12px] font-bold tracking-[-0.04em]">O</span>
-        </button>
-
-        <div className="flex items-center gap-0.5">
-          {visibleItems.map((item) => (
-            <DockItemButton key={item.id} item={item} />
-          ))}
+          {!collapsed && (
+            <button
+              type="button"
+              onClick={() => onSelectView('command')}
+              className="flex items-center gap-2 text-left cursor-pointer group"
+            >
+              <span className="grid h-5 w-5 place-items-center rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-surface)] font-mono text-[11px] font-semibold text-[var(--text-primary)]">
+                O
+              </span>
+              <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-primary)]">
+                ORYN
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            title={
+              collapsed
+                ? `Expand rail (${formatPlatformShortcut('⌘\\')})`
+                : `Collapse rail (${formatPlatformShortcut('⌘\\')})`
+            }
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="grid h-7 w-7 place-items-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+          >
+            {collapsed ? (
+              <PanelLeftOpen className="h-3.5 w-3.5" strokeWidth={1.6} />
+            ) : (
+              <PanelLeftClose className="h-3.5 w-3.5" strokeWidth={1.6} />
+            )}
+          </button>
         </div>
 
-        <span aria-hidden="true" className="mx-1.5 h-5 w-px bg-[rgba(255,248,238,0.08)]" />
-
-        {/* Quick Spatial Actions */}
-        <div className="flex items-center gap-1">
+        {/* Search + Quick Capture Actions */}
+        <div className={`shrink-0 border-b border-[var(--border-subtle)] ${collapsed ? 'p-2 space-y-1' : 'p-2.5 space-y-1.5'}`}>
           {onOpenCommandPalette && (
             <button
               type="button"
               onClick={onOpenCommandPalette}
-              title="Search or command (⌘K)"
-              aria-label="Search or run a command"
-              className="grid h-9 w-9 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[rgba(255,248,238,0.08)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              title={`Search or run command (${formatPlatformShortcut('⌘K')})`}
+              aria-label="Search or run command"
+              className={`flex w-full items-center ${
+                collapsed ? 'justify-center h-8' : 'justify-between px-2.5 h-8'
+              } rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[12px] text-[var(--text-muted)] hover:border-[var(--border-default)] hover:text-[var(--text-primary)] transition-colors cursor-pointer`}
             >
-              <Search className="h-4 w-4" strokeWidth={1.6} />
+              <span className="flex items-center gap-2 min-w-0">
+                <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                {!collapsed && <span className="truncate">Search</span>}
+              </span>
+              {!collapsed && (
+                <kbd data-shortcut="" className="font-mono text-[10px] text-[var(--text-faint)]">
+                  {formatPlatformShortcut('⌘K')}
+                </kbd>
+              )}
             </button>
           )}
-          {onOpenAssistant && (
+
+          <div className={`flex ${collapsed ? 'flex-col gap-1' : 'items-center gap-1.5'}`}>
             <button
               type="button"
-              onClick={onOpenAssistant}
-              title="ORYN Assistant (A)"
-              aria-label="Open ORYN Assistant"
-              className="grid h-9 w-9 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[rgba(255,248,238,0.08)] hover:text-[var(--accent-primary)] transition-colors cursor-pointer"
+              onClick={onOpenQuickCapture}
+              title="New entry (C)"
+              aria-label="Create new entry"
+              className={`flex items-center justify-center ${
+                collapsed ? 'w-full h-8' : 'flex-1 h-8 gap-1.5 px-2.5'
+              } rounded-[4px] bg-[var(--accent-primary)] text-[var(--text-on-accent)] text-[12px] font-medium hover:bg-[var(--accent-primary-hover)] transition-colors cursor-pointer whitespace-nowrap`}
             >
-              <Sparkles className="h-4 w-4" strokeWidth={1.6} />
+              <Plus className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+              {!collapsed && <span>New</span>}
+              {!collapsed && (
+                <kbd data-shortcut="" className="ml-auto font-mono text-[10px] opacity-70">
+                  C
+                </kbd>
+              )}
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onOpenQuickCapture}
-            title="Spawn new entry (C)"
-            aria-label="New entry"
-            className="grid h-9 w-9 place-items-center rounded-full bg-[var(--accent-primary)] text-[var(--text-on-accent)] shadow-[0_0_20px_rgba(200,155,110,0.42)] hover:bg-[var(--accent-primary-hover)] transition-colors cursor-pointer"
-          >
-            <Plus className="h-4 w-4" strokeWidth={2.2} />
-          </button>
-          <button
-            type="button"
-            onClick={onOpenDataModal}
-            title="Workspace data & modules"
-            aria-label="Open workspace data & modules"
-            className="grid h-9 w-9 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[rgba(255,248,238,0.08)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-          >
-            <SlidersHorizontal className="h-4 w-4" strokeWidth={1.6} />
-          </button>
+            {onOpenAssistant && (
+              <button
+                type="button"
+                onClick={onOpenAssistant}
+                title="ORYN Assistant (A)"
+                aria-label="Open Assistant"
+                className={`grid place-items-center ${
+                  collapsed ? 'w-full h-8' : 'h-8 w-8 shrink-0'
+                } rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-[var(--text-primary)] transition-colors cursor-pointer`}
+              >
+                <Sparkles className="h-3.5 w-3.5" strokeWidth={1.6} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Grouped Navigation Sections */}
+        <nav className={`flex-1 overflow-y-auto no-scrollbar ${collapsed ? 'p-2 space-y-3' : 'px-2.5 py-3 space-y-4'}`}>
+          {groups.map((group) => (
+            <div key={group.key} className="space-y-0.5">
+              {!collapsed && (
+                <div className="px-2.5 pb-1">
+                  <span className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-faint)]">
+                    {group.label}
+                  </span>
+                </div>
+              )}
+              <div className="space-y-0.5">
+                {group.items.map((item) => renderNavButton(item, collapsed))}
+              </div>
+            </div>
+          ))}
+        </nav>
+
+        {/* Architectural Footer: Settings, Modules/Data & Account Sync */}
+        <div className={`shrink-0 border-t border-[var(--border-subtle)] ${collapsed ? 'p-2 space-y-1' : 'p-2.5 space-y-1'}`}>
           <button
             type="button"
             onClick={() => onSelectView('settings')}
-            title="Settings"
+            title={`Settings (${formatPlatformShortcut('⌘,')})`}
             aria-label="Settings"
             aria-current={activeView === 'settings' ? 'page' : undefined}
-            className={`grid h-9 w-9 place-items-center rounded-full transition-colors cursor-pointer ${
+            className={`relative flex w-full items-center ${
+              collapsed ? 'justify-center h-8' : 'justify-between px-2.5 h-8'
+            } rounded-[4px] text-[12.5px] transition-colors cursor-pointer ${
               activeView === 'settings'
-                ? 'bg-[rgba(200,155,110,0.18)] text-[var(--accent-primary)]'
-                : 'text-[var(--text-muted)] hover:bg-[rgba(255,248,238,0.08)] hover:text-[var(--text-primary)]'
+                ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
+                : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <Settings className="h-4 w-4" strokeWidth={1.6} />
+            {activeView === 'settings' && (
+              <span
+                aria-hidden="true"
+                className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r-[1px] bg-[var(--accent-primary)]"
+              />
+            )}
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Settings className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+              {!collapsed && <span className="truncate">Settings</span>}
+            </span>
+            {!collapsed && (
+              <kbd data-shortcut="" className="font-mono text-[10px] text-[var(--text-faint)]">
+                {formatPlatformShortcut('⌘,')}
+              </kbd>
+            )}
           </button>
+
+          <button
+            type="button"
+            onClick={onOpenDataModal}
+            title="Modules & Data"
+            aria-label="Open workspace modules and data controls"
+            className={`flex w-full items-center ${
+              collapsed ? 'justify-center h-8' : 'gap-2.5 px-2.5 h-8'
+            } rounded-[4px] text-[12.5px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+            {!collapsed && <span className="truncate">Data & Modules</span>}
+          </button>
+
           <button
             type="button"
             onClick={onAuthAction}
-            title={
-              userEmail
-                ? `${displayName} (${userEmail}) — Sign out`
-                : 'Local mode — Sign in to sync'
-            }
-            aria-label={userEmail ? 'Account & sync options' : 'Sign in to sync'}
-            className="relative grid h-9 w-9 place-items-center rounded-full hover:bg-[rgba(255,248,238,0.08)] transition-colors cursor-pointer"
+            title={userEmail ? `${displayName} (${userEmail})` : 'Local mode · Sign in to sync'}
+            aria-label={userEmail ? 'Account and sync' : 'Sign in to sync'}
+            className={`mt-1 flex w-full items-center ${
+              collapsed ? 'justify-center h-9' : 'gap-2.5 px-2 py-1.5'
+            } rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-default)] transition-colors cursor-pointer`}
           >
-            <Avatar name={displayName} size="sm" />
-            {isSyncing && (
-              <span
-                aria-hidden="true"
-                className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[var(--accent-primary)] animate-ping"
-              />
+            <div className="relative shrink-0">
+              <Avatar name={displayName} size="sm" />
+              {isSyncing && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[var(--accent-primary)]"
+                />
+              )}
+            </div>
+            {!collapsed && (
+              <div className="min-w-0 flex-1 text-left">
+                <p className="truncate text-[12px] font-medium text-[var(--text-primary)] leading-tight">
+                  {displayName}
+                </p>
+                <p className="truncate font-mono text-[10px] text-[var(--text-muted)] leading-tight">
+                  {userEmail ? (isSyncing ? 'Syncing' : 'Synced') : 'Local · Sign in'}
+                </p>
+              </div>
             )}
           </button>
         </div>
-      </nav>
+      </aside>
 
-      {/* Mobile & Tablet Glass Constellation Drawer */}
+      {/* Mobile & Tablet Architectural Drawer */}
       <AnimatePresence>
         {mobileOpen && (
           <div className="fixed inset-0 z-50 lg:hidden">
@@ -307,87 +427,61 @@ export const Sidebar: React.FC<SidebarProps> = ({
               exit={{ opacity: 0 }}
               transition={{ duration: 0.16 }}
               onClick={onCloseMobile}
-              className="fixed inset-0 bg-[rgba(4,4,8,0.72)] backdrop-blur-sm"
+              className="fixed inset-0 bg-[var(--bg-backdrop)]"
             />
             <motion.aside
               role="dialog"
               aria-modal="true"
-              aria-label="Workspace constellation navigation"
+              aria-label="Workspace navigation"
               initial={{ x: '-100%' }}
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
-              transition={{ duration: 0.24, ease: EASE_SETTLE }}
-              className="fixed inset-y-0 left-0 z-10 flex w-[280px] max-w-[85vw] flex-col bg-[rgba(10,10,15,0.92)] p-4 backdrop-blur-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)]"
+              transition={{ duration: 0.22, ease: EASE_SETTLE }}
+              className="fixed inset-y-0 left-0 z-10 flex w-[264px] max-w-[85vw] flex-col border-r border-[var(--border-default)] bg-[var(--bg-shell)] p-3.5"
             >
-              <div className="flex items-center justify-between pb-4">
-                <div className="flex items-center gap-2.5">
-                  <span className="grid h-8 w-8 place-items-center rounded-full bg-[rgba(255,248,238,0.08)] font-mono text-[12px] font-bold text-[var(--text-primary)]">
+              <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
+                <div className="flex items-center gap-2">
+                  <span className="grid h-6 w-6 place-items-center rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-surface)] font-mono text-[11px] font-semibold text-[var(--text-primary)]">
                     O
                   </span>
-                  <div>
-                    <p className="text-[13px] font-semibold text-[var(--text-primary)]">ORYN OS</p>
-                    <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
-                      Spatial Mode
-                    </p>
-                  </div>
+                  <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-primary)]">
+                    ORYN
+                  </span>
                 </div>
                 <button
                   type="button"
                   onClick={onCloseMobile}
                   aria-label="Close navigation"
-                  className="grid h-8 w-8 place-items-center rounded-full bg-[rgba(255,248,238,0.06)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  className="grid h-7 w-7 place-items-center rounded-[4px] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto space-y-1">
-                {visibleItems.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeView === item.id;
-                  const badge =
-                    item.id === 'inbox'
-                      ? inboxCount
-                      : item.id === 'command'
-                        ? todayPendingCount
-                        : 0;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        onSelectView(item.id);
-                        onCloseMobile();
-                      }}
-                      className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-[13px] transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[rgba(200,155,110,0.16)] text-[var(--text-primary)]'
-                          : 'text-[var(--text-muted)] hover:bg-[rgba(255,248,238,0.05)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <Icon className="h-4 w-4" strokeWidth={1.6} />
-                        <span>{item.label}</span>
+              <div className="flex-1 overflow-y-auto py-3 space-y-4">
+                {groups.map((group) => (
+                  <div key={group.key} className="space-y-0.5">
+                    <div className="px-2.5 pb-1">
+                      <span className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-faint)]">
+                        {group.label}
                       </span>
-                      {badge > 0 && (
-                        <span className="rounded-full bg-[rgba(255,248,238,0.1)] px-2 py-0.5 font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
-                          {badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
+                    </div>
+                    <div className="space-y-0.5">
+                      {group.items.map((item) => renderNavButton(item, false, onCloseMobile))}
+                    </div>
+                  </div>
+                ))}
               </div>
 
-              <div className="mt-4 space-y-2 pt-3 border-t border-[rgba(255,248,238,0.06)]">
-                <div className="flex items-center gap-2">
+              <div className="pt-3 border-t border-[var(--border-subtle)] space-y-1.5">
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => {
                       onSelectView('settings');
                       onCloseMobile();
                     }}
-                    className="flex flex-1 items-center gap-2 rounded-xl bg-[rgba(255,248,238,0.05)] px-3 py-2 text-[12px] text-[var(--text-secondary)] cursor-pointer"
+                    className="flex flex-1 items-center gap-2 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2 text-[12px] text-[var(--text-secondary)] cursor-pointer"
                   >
                     <Settings className="h-3.5 w-3.5" /> Settings
                   </button>
@@ -397,7 +491,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       onOpenDataModal();
                       onCloseMobile();
                     }}
-                    className="flex flex-1 items-center gap-2 rounded-xl bg-[rgba(255,248,238,0.05)] px-3 py-2 text-[12px] text-[var(--text-secondary)] cursor-pointer"
+                    className="flex flex-1 items-center gap-2 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2 text-[12px] text-[var(--text-secondary)] cursor-pointer"
                   >
                     <SlidersHorizontal className="h-3.5 w-3.5" /> Modules
                   </button>
@@ -405,14 +499,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <button
                   type="button"
                   onClick={onAuthAction}
-                  className="flex w-full items-center gap-2.5 rounded-xl bg-[rgba(255,248,238,0.05)] px-3 py-2 text-left cursor-pointer"
+                  className="flex w-full items-center gap-2.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2 text-left cursor-pointer"
                 >
                   <Avatar name={displayName} size="sm" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[12.5px] font-medium text-[var(--text-primary)]">
                       {displayName}
                     </p>
-                    <p className="truncate text-[10.5px] text-[var(--text-muted)]">
+                    <p className="truncate font-mono text-[10px] text-[var(--text-muted)]">
                       {userEmail ?? 'Local workspace · Sign in'}
                     </p>
                   </div>

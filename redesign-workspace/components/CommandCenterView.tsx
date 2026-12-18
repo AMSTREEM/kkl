@@ -1,16 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  Clock,
   Flame,
-  Link2,
   Pause,
   Pencil,
   Play,
   Plus,
   RotateCcw,
-  Sparkles,
-  Target,
-  Timer,
   Trash2,
 } from 'lucide-react';
 import {
@@ -29,23 +26,18 @@ import {
   addDaysIso,
   calculateDailyMomentum,
   calculateDailyProgress,
+  getWeekDaysIso,
   isModuleEnabled,
   makeSafeId,
   toLocalIsoDate,
 } from '../utils/osLogic';
 import { getTimeOfDayGreeting } from '../utils/commandCenterOverview';
 import { DEFAULT_PREFERENCES, readPreferences, WorkspacePreferences } from '../utils/preferences';
+import { buildWeeklyPlannerItems, readPlannerOverrides } from '../utils/weeklyPlanner';
+import { readScopedScratchpad, writeScopedScratchpad } from '../utils/workspaceUiHelpers';
 import { QuickCaptureTab } from './QuickCaptureModal';
 import { CommandCenterSchedulePanel } from './CommandCenterSchedulePanel';
-import {
-  dispatchShockwave,
-  dispatchShockwaveFromElement,
-  GlassHudDrawer,
-  PhysicsBodySeed,
-  RadialActionRing,
-  SpatialViewportStage,
-  useSpatialPhysics,
-} from './SpatialPhysicsEngine';
+import { SlideOverDrawer } from './DesignSystem';
 
 interface CommandCenterViewProps {
   data: WorkspaceData;
@@ -70,29 +62,41 @@ interface CommandCenterViewProps {
   onOpenDataModal?: () => void;
 }
 
-const DOMAIN_COLOR: Record<DomainType, string> = {
-  life: 'var(--entity-life)',
-  student: 'var(--entity-student)',
-  agency: 'var(--entity-agency)',
-};
-
-const PRIORITY_RING_RADIUS: Record<TaskPriority, number> = {
-  now: 148,
-  high: 215,
-  normal: 278,
-  quick: 326,
-};
-
 const DOMAIN_AREA: Record<DomainType, string> = {
   life: 'personal_dev',
   student: 'studies',
   agency: 'business_agency',
 };
 
+const DOMAIN_LABEL: Record<DomainType, string> = {
+  life: 'Personal',
+  student: 'Study',
+  agency: 'Agency',
+};
+
+const PRIORITY_LABEL: Record<TaskPriority, string> = {
+  now: 'NOW',
+  high: 'HIGH',
+  normal: 'STD',
+  quick: 'QUICK',
+};
+
 function formatTimerClock(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = seconds % 60;
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function formatMinuteClock(totalMinutes: number, timeFormat: '12h' | '24h' = '24h'): string {
+  const clamped = Math.max(0, Math.min(24 * 60, Math.round(totalMinutes)));
+  const h = Math.floor(clamped / 60) % 24;
+  const m = clamped % 60;
+  if (timeFormat === '24h') {
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const displayH = h % 12 || 12;
+  return `${displayH}:${String(m).padStart(2, '0')} ${suffix}`;
 }
 
 export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
@@ -121,64 +125,58 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
 
   const [selectedDate, setSelectedDate] = useState(todayIso);
   const [domainFilter, setDomainFilter] = useState<'all' | DomainType>('all');
-  const [showCompletedOrbs, setShowCompletedOrbs] = useState(false);
+  const [showCompleted, setShowCompleted] = useState(false);
 
-  // Singularity Plasma Focus Timer state
+  // Executive Focus Timer state
   const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
   const [focusDurationMin, setFocusDurationMin] = useState(resolvedPrefs.focusMinutes || 25);
   const [secondsLeft, setSecondsLeft] = useState((resolvedPrefs.focusMinutes || 25) * 60);
   const [timerRunning, setTimerRunning] = useState(false);
-  const [coreHovered, setCoreHovered] = useState(false);
 
-  // Radial Ring + Glass HUD Inspector
-  const [radialState, setRadialState] = useState<{
-    taskId: string;
-    x: number;
-    y: number;
-  } | null>(null);
+  // Interactive 24h Strip scrub state
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const [scrubMinutes, setScrubMinutes] = useState<number | null>(null);
+  const [nowMinutes, setNowMinutes] = useState(() => {
+    const d = new Date();
+    return d.getHours() * 60 + d.getMinutes();
+  });
+
+  // Slide-over Inspector & Add Priority Drawer
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
-  const [spawnerOpen, setSpawnerOpen] = useState(false);
+  const [composerOpen, setComposerOpen] = useState(false);
 
-  // Draft Task Form (for Glass HUD)
+  // Inline / Drawer Create Task form
   const [newTitle, setNewTitle] = useState('');
   const [newDomain, setNewDomain] = useState<DomainType>('life');
   const [newPriority, setNewPriority] = useState<TaskPriority>('now');
   const [newDuration, setNewDuration] = useState('45');
 
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const [stageDims, setStageDims] = useState({ width: 1080, height: 610 });
+  // Persisted Daily Scratchpad
+  const [scratchpadState, setScratchpadState] = useState(() => ({
+    scope: storageScope,
+    value: readScopedScratchpad(storageScope),
+  }));
+  const scratchpad =
+    scratchpadState.scope === storageScope
+      ? scratchpadState.value
+      : readScopedScratchpad(storageScope);
+  const setScratchpad = (next: string) =>
+    setScratchpadState({ scope: storageScope, value: next });
 
   useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    const update = () => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 120) {
-        setStageDims({
-          width: Math.round(rect.width),
-          height: Math.max(560, Math.round(rect.height)),
-        });
-      }
-    };
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
+    const clockTimer = window.setInterval(() => {
+      const d = new Date();
+      setNowMinutes(d.getHours() * 60 + d.getMinutes());
+    }, 60_000);
+    return () => window.clearInterval(clockTimer);
   }, []);
 
-  // Countdown tick
   useEffect(() => {
     if (!timerRunning) return;
     const timer = window.setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
           setTimerRunning(false);
-          dispatchShockwave({
-            x: window.innerWidth / 2,
-            y: window.innerHeight / 2.6,
-            tone: 'success',
-            count: 20,
-          });
           return 0;
         }
         return prev - 1;
@@ -193,7 +191,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
         if (task.domain === 'student' && !academicsEnabled) return false;
         if (task.domain === 'agency' && !agencyEnabled) return false;
         if (domainFilter !== 'all' && task.domain !== domainFilter) return false;
-        if (!showCompletedOrbs && task.status === 'done') return false;
+        if (!showCompleted && task.status === 'done') return false;
         if (task.dueDate && task.dueDate > addDaysIso(todayIso, 2) && task.priority !== 'now') {
           return false;
         }
@@ -201,11 +199,12 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
       })
       .slice()
       .sort((a, b) => {
+        if (a.status === 'done' && b.status !== 'done') return 1;
+        if (b.status === 'done' && a.status !== 'done') return -1;
         const order: Record<TaskPriority, number> = { now: 0, high: 1, normal: 2, quick: 3 };
         return order[a.priority] - order[b.priority];
-      })
-      .slice(0, 18);
-  }, [academicsEnabled, agencyEnabled, data.tasks, domainFilter, showCompletedOrbs, todayIso]);
+      });
+  }, [academicsEnabled, agencyEnabled, data.tasks, domainFilter, showCompleted, todayIso]);
 
   const focusTask = useMemo(
     () => data.tasks.find((task) => task.id === focusTaskId) ?? null,
@@ -215,11 +214,6 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
   const editingTask = useMemo(
     () => data.tasks.find((task) => task.id === editingTaskId) ?? null,
     [data.tasks, editingTaskId],
-  );
-
-  const radialTask = useMemo(
-    () => (radialState ? data.tasks.find((t) => t.id === radialState.taskId) ?? null : null),
-    [data.tasks, radialState],
   );
 
   const progress = useMemo(
@@ -232,89 +226,123 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
     [data.habits, data.tasks, selectedDate],
   );
 
-  const centerX = stageDims.width / 2;
-  const centerY = stageDims.height / 2;
-  const scaleFactor = Math.min(1, Math.max(0.66, stageDims.width / 960));
+  // Build real 24-hour blocks for the selected day from planner items
+  const dayTimeline = useMemo(() => {
+    const overrides = readPlannerOverrides(storageScope);
+    const weekDays = getWeekDaysIso(selectedDate, resolvedPrefs.weekStartsOn);
+    const plannerItems = buildWeeklyPlannerItems({
+      data,
+      weekDays,
+      enabledModules,
+      overrides,
+    }).filter((item) => item.date === selectedDate);
 
-  const bodySeeds: PhysicsBodySeed[] = useMemo(() => {
-    const byPriority: Record<TaskPriority, TaskItem[]> = {
-      now: [],
-      high: [],
-      normal: [],
-      quick: [],
-    };
-    activeTasks.forEach((task) => byPriority[task.priority].push(task));
+    let cursorMorning = 9 * 60;
+    let cursorAfternoon = 13 * 60 + 30;
+    let cursorEvening = 19 * 60;
 
-    return activeTasks.map((task, idx) => {
-      const bucket = byPriority[task.priority];
-      const bucketIdx = Math.max(0, bucket.findIndex((t) => t.id === task.id));
-      const baseRing = PRIORITY_RING_RADIUS[task.priority] * scaleFactor;
-      const angleOffset =
-        task.priority === 'now'
-          ? -Math.PI / 2
-          : task.priority === 'high'
-            ? -Math.PI / 4
-            : 0.4;
-      const angle = angleOffset + (bucketIdx / Math.max(1, bucket.length)) * Math.PI * 2;
-      const radius = task.priority === 'now' ? 30 : task.priority === 'high' ? 25 : 21;
+    const blocks: Array<{
+      id: string;
+      sourceId?: string;
+      title: string;
+      category: string;
+      startMin: number;
+      endMin: number;
+      completed: boolean;
+    }> = [];
 
-      return {
-        id: task.id,
-        anchorX: centerX + Math.cos(angle) * baseRing,
-        anchorY: centerY + Math.sin(angle) * (baseRing * 0.72),
-        radius,
-        orbitRadius: task.status === 'done' ? 4 : 9,
-        orbitSpeed: 0.42 + (idx % 4) * 0.11,
-        phase: idx * 1.15,
-        mass: task.priority === 'now' ? 1.25 : 1,
-      };
-    });
-  }, [activeTasks, centerX, centerY, scaleFactor]);
+    plannerItems
+      .slice()
+      .sort((a, b) => (a.startMinutes ?? 9999) - (b.startMinutes ?? 9999))
+      .forEach((item) => {
+        const dur = Math.max(25, Math.min(240, item.durationMin || 45));
+        let start = item.startMinutes;
+        if (typeof start !== 'number') {
+          if (item.period === 'morning' || item.period === 'all-day') {
+            start = cursorMorning;
+            cursorMorning += dur + 15;
+          } else if (item.period === 'afternoon') {
+            start = cursorAfternoon;
+            cursorAfternoon += dur + 15;
+          } else {
+            start = cursorEvening;
+            cursorEvening += dur + 15;
+          }
+        }
+        const clampedStart = Math.max(0, Math.min(23 * 60 + 30, start));
+        const clampedEnd = Math.min(24 * 60, clampedStart + dur);
+        blocks.push({
+          id: item.id,
+          sourceId: item.sourceId,
+          title: item.title,
+          category: item.scheduleCategory.toUpperCase(),
+          startMin: clampedStart,
+          endMin: clampedEnd,
+          completed: item.completed,
+        });
+      });
 
-  const { positions, setPointer, pinBody, releaseBody, impulseAll } = useSpatialPhysics({
-    bodies: bodySeeds,
-    width: stageDims.width,
-    height: stageDims.height,
-    attractCursor: true,
-    magneticRadius: 190,
-    magneticForce: 0.052,
-    springStiffness: 0.058,
-    damping: 0.85,
-  });
+    blocks.sort((a, b) => a.startMin - b.startMin);
 
-  const dragRef = useRef<{
-    taskId: string;
-    startClientX: number;
-    startClientY: number;
-    moved: boolean;
-    lastX: number;
-    lastY: number;
-    vx: number;
-    vy: number;
-  } | null>(null);
+    // Compute open deep-work windows between 08:00 and 21:00
+    const openWindows: Array<{ startMin: number; endMin: number; minutes: number }> = [];
+    let scan = 8 * 60;
+    const dayEnd = 21 * 60;
+    for (const blk of blocks) {
+      if (blk.endMin <= scan) continue;
+      if (blk.startMin > scan) {
+        const end = Math.min(dayEnd, blk.startMin);
+        if (end - scan >= 30) {
+          openWindows.push({ startMin: scan, endMin: end, minutes: end - scan });
+        }
+      }
+      scan = Math.max(scan, blk.endMin);
+      if (scan >= dayEnd) break;
+    }
+    if (dayEnd - scan >= 30) {
+      openWindows.push({ startMin: scan, endMin: dayEnd, minutes: dayEnd - scan });
+    }
 
-  const igniteSingularity = (task: TaskItem, clientX?: number, clientY?: number) => {
-    setFocusTaskId(task.id);
+    const totalScheduledMin = blocks.reduce((sum, b) => sum + (b.endMin - b.startMin), 0);
+    const totalFreeMin = openWindows.reduce((sum, w) => sum + w.minutes, 0);
+
+    return { blocks, openWindows, totalScheduledMin, totalFreeMin };
+  }, [data, enabledModules, resolvedPrefs.weekStartsOn, selectedDate, storageScope]);
+
+  const scrubbedBlock = useMemo(() => {
+    if (scrubMinutes === null) return null;
+    return (
+      dayTimeline.blocks.find((b) => scrubMinutes >= b.startMin && scrubMinutes <= b.endMin) ?? null
+    );
+  }, [dayTimeline.blocks, scrubMinutes]);
+
+  const scrubbedWindow = useMemo(() => {
+    if (scrubMinutes === null || scrubbedBlock) return null;
+    return (
+      dayTimeline.openWindows.find(
+        (w) => scrubMinutes >= w.startMin && scrubMinutes <= w.endMin,
+      ) ?? null
+    );
+  }, [dayTimeline.openWindows, scrubbedBlock, scrubMinutes]);
+
+  const startFocusSession = (task?: TaskItem | null, overrideMinutes?: number) => {
+    if (task) {
+      setFocusTaskId(task.id);
+      if (task.status === 'todo') {
+        onUpdateTask(task.id, { status: 'doing' });
+      }
+    }
     const mins =
-      task.durationMinutes && task.durationMinutes >= 5
+      overrideMinutes ??
+      (task?.durationMinutes && task.durationMinutes >= 5
         ? Math.min(90, task.durationMinutes)
-        : resolvedPrefs.focusMinutes || 25;
+        : resolvedPrefs.focusMinutes || 25);
     setFocusDurationMin(mins);
     setSecondsLeft(mins * 60);
     setTimerRunning(true);
-    if (task.status === 'todo') {
-      onUpdateTask(task.id, { status: 'doing' });
-    }
-    dispatchShockwave({
-      x: clientX ?? window.innerWidth / 2,
-      y: clientY ?? window.innerHeight / 2.4,
-      tone: 'accent',
-      count: 18,
-    });
-    impulseAll(centerX, centerY, 18);
   };
 
-  const handleCreateOrb = (event: React.FormEvent) => {
+  const handleCreateTask = (event: React.FormEvent) => {
     event.preventDefault();
     const title = newTitle.trim();
     if (!title) return;
@@ -330,13 +358,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
       isExam: false,
     });
     setNewTitle('');
-    setSpawnerOpen(false);
-    dispatchShockwave({
-      x: window.innerWidth / 2,
-      y: window.innerHeight / 2.5,
-      tone: 'accent',
-      count: 12,
-    });
+    setComposerOpen(false);
   };
 
   const goodHabits = useMemo(
@@ -345,461 +367,516 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
   );
 
   const greeting = getTimeOfDayGreeting(new Date().getHours(), displayName);
+  const timerPercent =
+    focusDurationMin > 0
+      ? Math.max(0, Math.min(100, ((focusDurationMin * 60 - secondsLeft) / (focusDurationMin * 60)) * 100))
+      : 0;
 
   return (
     <div className="oryn-module oryn-module--today space-y-6">
-      {/* Gravitational Singularity Stage */}
-      <div ref={stageRef} className="w-full">
-        <SpatialViewportStage
-          minHeight={600}
-          enablePanZoom={false}
-          ariaLabel="Gravitational Singularity Overview"
-          topLeftHud={
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="rounded-2xl bg-[rgba(10,10,15,0.68)] px-4 py-2.5 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,248,238,0.07)]">
-                <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-[var(--accent-primary)]">
-                  00 / SINGULARITY
-                </p>
-                <h1 className="mt-0.5 text-[16px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-                  {greeting}
-                </h1>
-              </div>
+      {/* 1. Monochrome Executive Header + Focus Session Control */}
+      <section className="flex flex-col gap-4 border-b border-[var(--border-subtle)] pb-5 lg:flex-row lg:items-end lg:justify-between">
+        <div className="space-y-1">
+          <p className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--text-muted)]">
+            Overview · {selectedDate}
+          </p>
+          <h1 className="text-[22px] font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
+            {greeting}
+          </h1>
+        </div>
 
-              <div className="hidden sm:flex items-center gap-4 rounded-2xl bg-[rgba(10,10,15,0.58)] px-4 py-2.5 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,248,238,0.06)] font-mono text-[11px] tabular-nums">
-                <div>
-                  <span className="block text-[9px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
-                    Momentum
-                  </span>
-                  <span className="text-[14px] font-semibold text-[var(--text-primary)]">
-                    {progress.overallPercent}%
-                  </span>
-                </div>
-                <div>
-                  <span className="block text-[9px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
-                    Tasks
-                  </span>
-                  <span className="text-[14px] font-semibold text-[var(--text-primary)]">
-                    {progress.tasksCompletedToday}/{progress.tasksTotalToday}
-                  </span>
-                </div>
-                <div>
-                  <span className="block text-[9px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
-                    Streak
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-[14px] font-semibold text-[var(--accent-primary)]">
-                    <Flame className="h-3.5 w-3.5" />
-                    {momentum.streakDays}d
-                  </span>
-                </div>
-              </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Domain Segmented Filter */}
+          <div className="inline-flex items-center rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
+            {(
+              ['all', 'life', ...(academicsEnabled ? ['student'] : []), ...(agencyEnabled ? ['agency'] : [])] as Array<
+                'all' | DomainType
+              >
+            ).map((dom) => (
+              <button
+                key={dom}
+                type="button"
+                onClick={() => setDomainFilter(dom)}
+                className={`h-7 rounded-[3px] px-2.5 text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  domainFilter === dom
+                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {dom === 'all' ? 'All' : DOMAIN_LABEL[dom]}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setComposerOpen(true)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-[4px] bg-[var(--accent-primary)] px-3 text-[12.5px] font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+            Add Priority
+          </button>
+        </div>
+      </section>
+
+      {/* 2. Uniform KPI Telemetry Strip + Live Focus Timer */}
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:col-span-7">
+          <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+            <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+              Momentum
+            </span>
+            <p data-num="" className="mt-1 font-mono text-[22px] font-semibold tabular-nums text-[var(--text-primary)]">
+              {progress.overallPercent}%
+            </p>
+          </div>
+          <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+            <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+              Tasks Today
+            </span>
+            <p data-num="" className="mt-1 font-mono text-[22px] font-semibold tabular-nums text-[var(--text-primary)]">
+              {progress.tasksCompletedToday}/{progress.tasksTotalToday}
+            </p>
+          </div>
+          <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+            <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+              Streak
+            </span>
+            <p data-num="" className="mt-1 flex items-center gap-1.5 font-mono text-[22px] font-semibold tabular-nums text-[var(--text-primary)]">
+              <Flame className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.6} />
+              {momentum.streakDays}d
+            </p>
+          </div>
+          <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+            <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+              Open Capacity
+            </span>
+            <p data-num="" className="mt-1 font-mono text-[22px] font-semibold tabular-nums text-[var(--text-primary)]">
+              {(dayTimeline.totalFreeMin / 60).toFixed(1)}h
+            </p>
+          </div>
+        </div>
+
+        {/* Precision Focus Timer Control */}
+        <div className="flex flex-col justify-between rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 lg:col-span-5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                Focus Session
+              </span>
+              <p className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                {focusTask ? focusTask.title : 'Deep Work Block'}
+              </p>
             </div>
-          }
-          topRightHud={
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center rounded-full bg-[rgba(10,10,15,0.68)] p-1 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,248,238,0.06)]">
-                {(['all', 'life', ...(academicsEnabled ? ['student'] : []), ...(agencyEnabled ? ['agency'] : [])] as Array<
-                  'all' | DomainType
-                >).map((dom) => (
+            <div className="flex items-center gap-2 shrink-0">
+              <span
+                data-num=""
+                className="font-mono text-[22px] font-semibold tabular-nums tracking-[-0.02em] text-[var(--text-primary)]"
+              >
+                {formatTimerClock(secondsLeft)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setTimerRunning((r) => !r)}
+                aria-label={timerRunning ? 'Pause focus timer' : 'Start focus timer'}
+                className="grid h-7 w-7 place-items-center rounded-[4px] bg-[var(--accent-primary)] text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] transition-colors cursor-pointer"
+              >
+                {timerRunning ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTimerRunning(false);
+                  setSecondsLeft(focusDurationMin * 60);
+                }}
+                aria-label="Reset focus timer"
+                className="grid h-7 w-7 place-items-center rounded-[4px] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-2.5 space-y-1.5">
+            <div className="h-[2px] w-full overflow-hidden bg-[var(--border-subtle)]">
+              <div
+                className="h-full bg-[var(--accent-primary)] transition-[width] duration-300"
+                style={{ width: `${timerPercent}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1">
+                {[15, 25, 45, 60].map((m) => (
                   <button
-                    key={dom}
+                    key={m}
                     type="button"
-                    onClick={() => setDomainFilter(dom)}
-                    className={`rounded-full px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.08em] transition-colors cursor-pointer ${
-                      domainFilter === dom
-                        ? 'bg-[rgba(200,155,110,0.2)] text-[var(--text-primary)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    onClick={() => {
+                      setFocusDurationMin(m);
+                      setSecondsLeft(m * 60);
+                      setTimerRunning(false);
+                    }}
+                    className={`rounded-[3px] px-1.5 py-0.5 font-mono text-[10px] tabular-nums transition-colors cursor-pointer ${
+                      focusDurationMin === m
+                        ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                        : 'text-[var(--text-faint)] hover:text-[var(--text-secondary)]'
                     }`}
                   >
-                    {dom === 'all' ? 'All' : dom}
+                    {m}m
                   </button>
                 ))}
               </div>
+              {focusTask && (
+                <button
+                  type="button"
+                  onClick={() => setFocusTaskId(null)}
+                  className="font-mono text-[10px] text-[var(--text-faint)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  Clear task
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
 
-              <button
-                type="button"
-                onClick={() => setShowCompletedOrbs((v) => !v)}
-                className={`rounded-full px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] backdrop-blur-xl transition-colors cursor-pointer ${
-                  showCompletedOrbs
-                    ? 'bg-[rgba(107,158,126,0.22)] text-[var(--semantic-success)]'
-                    : 'bg-[rgba(10,10,15,0.68)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+      {/* 3. Full-Width Interactive 24-Hour Scrubbable Focus & Allocation Strip */}
+      <section
+        aria-label="24-hour focus allocation strip"
+        className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Clock className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.6} />
+            <h2 className="text-[13px] font-semibold text-[var(--text-primary)]">
+              24h Focus Allocation
+            </h2>
+            <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+              · {Math.round(dayTimeline.totalScheduledMin)}m allocated · {dayTimeline.openWindows.length} open windows
+            </span>
+          </div>
+
+          <div className="font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
+            {scrubMinutes !== null ? (
+              scrubbedBlock ? (
+                <span>
+                  {formatMinuteClock(scrubMinutes, resolvedPrefs.timeFormat)} ·{' '}
+                  <strong className="text-[var(--text-primary)]">{scrubbedBlock.title}</strong> ({scrubbedBlock.endMin - scrubbedBlock.startMin}m)
+                </span>
+              ) : scrubbedWindow ? (
+                <span>
+                  {formatMinuteClock(scrubMinutes, resolvedPrefs.timeFormat)} · Open window{' '}
+                  <strong className="text-[var(--text-primary)]">{scrubbedWindow.minutes}m</strong> (click to focus)
+                </span>
+              ) : (
+                <span>{formatMinuteClock(scrubMinutes, resolvedPrefs.timeFormat)} · Off-hours</span>
+              )
+            ) : (
+              <span className="text-[var(--text-faint)]">Scrub timeline to inspect capacity</span>
+            )}
+          </div>
+        </div>
+
+        {/* 24h Scrubbable Horizontal Track */}
+        <div
+          ref={stripRef}
+          onPointerMove={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            setScrubMinutes(Math.round(pct * 24 * 60));
+          }}
+          onPointerLeave={() => setScrubMinutes(null)}
+          onClick={() => {
+            if (scrubbedBlock?.sourceId) {
+              const matched = data.tasks.find((t) => t.id === scrubbedBlock.sourceId);
+              if (matched) startFocusSession(matched);
+              return;
+            }
+            if (scrubbedWindow) {
+              startFocusSession(null, Math.min(60, Math.max(15, scrubbedWindow.minutes)));
+            }
+          }}
+          className="relative h-12 w-full rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)] overflow-hidden cursor-crosshair select-none"
+        >
+          {/* Hour Grid Hairlines */}
+          {[0, 3, 6, 9, 12, 15, 18, 21].map((hr) => (
+            <div
+              key={hr}
+              style={{ left: `${(hr / 24) * 100}%` }}
+              className="pointer-events-none absolute inset-y-0 w-px bg-[var(--border-subtle)]"
+            />
+          ))}
+
+          {/* Open Deep-Work Windows */}
+          {dayTimeline.openWindows.map((win, idx) => (
+            <div
+              key={`win-${idx}`}
+              style={{
+                left: `${(win.startMin / (24 * 60)) * 100}%`,
+                width: `${(win.minutes / (24 * 60)) * 100}%`,
+              }}
+              title={`Open window ${formatMinuteClock(win.startMin, resolvedPrefs.timeFormat)}–${formatMinuteClock(win.endMin, resolvedPrefs.timeFormat)} (${win.minutes}m)`}
+              className="pointer-events-none absolute inset-y-2 bg-[rgba(243,240,234,0.03)] border-y border-[var(--border-subtle)]"
+            />
+          ))}
+
+          {/* Allocated Blocks */}
+          {dayTimeline.blocks.map((blk) => {
+            const left = (blk.startMin / (24 * 60)) * 100;
+            const width = Math.max(1.2, ((blk.endMin - blk.startMin) / (24 * 60)) * 100);
+            return (
+              <div
+                key={blk.id}
+                style={{ left: `${left}%`, width: `${width}%` }}
+                title={`${blk.title} (${formatMinuteClock(blk.startMin, resolvedPrefs.timeFormat)}–${formatMinuteClock(blk.endMin, resolvedPrefs.timeFormat)})`}
+                className={`absolute inset-y-1.5 rounded-[3px] border px-1.5 flex items-center overflow-hidden transition-colors ${
+                  blk.completed
+                    ? 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-faint)]'
+                    : 'border-[var(--border-strong)] bg-[var(--bg-active)] text-[var(--text-primary)]'
                 }`}
               >
-                {showCompletedOrbs ? 'Showing Done' : 'Active Orbs'}
-              </button>
+                <span className="truncate font-mono text-[10px] font-medium">{blk.title}</span>
+              </div>
+            );
+          })}
 
+          {/* Live Current-Time Hairline */}
+          {selectedDate === todayIso && (
+            <div
+              aria-hidden="true"
+              style={{ left: `${(nowMinutes / (24 * 60)) * 100}%` }}
+              className="pointer-events-none absolute inset-y-0 z-10 w-[1.5px] bg-[var(--accent-primary)]"
+            >
+              <span className="absolute -left-[2.5px] top-0 h-1.5 w-1.5 rounded-full bg-[var(--accent-primary)]" />
+            </div>
+          )}
+
+          {/* Hover Scrub Hairline */}
+          {scrubMinutes !== null && (
+            <div
+              aria-hidden="true"
+              style={{ left: `${(scrubMinutes / (24 * 60)) * 100}%` }}
+              className="pointer-events-none absolute inset-y-0 z-20 w-px bg-[var(--text-secondary)]"
+            />
+          )}
+        </div>
+
+        {/* Scale Ticks */}
+        <div className="flex items-center justify-between font-mono text-[10px] tabular-nums text-[var(--text-faint)]">
+          <span>00:00</span>
+          <span>06:00</span>
+          <span>12:00</span>
+          <span>18:00</span>
+          <span>24:00</span>
+        </div>
+      </section>
+
+      {/* 4. Editorial Priorities Queue + Daily Habits & Scratchpad */}
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Priorities List */}
+        <div className="lg:col-span-8 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3">
+            <div className="flex items-center gap-2">
+              <h2 className="text-[13.5px] font-semibold text-[var(--text-primary)]">Priorities</h2>
+              <span data-num="" className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                {activeTasks.length}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setSpawnerOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-3.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] shadow-[0_0_24px_rgba(200,155,110,0.45)] hover:bg-[var(--accent-primary-hover)] transition-colors cursor-pointer"
+                onClick={() => setShowCompleted((v) => !v)}
+                className="rounded-[4px] border border-[var(--border-subtle)] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
-                <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
-                Spawn Orb
+                {showCompleted ? 'Hide Done' : 'Show Done'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setComposerOpen(true)}
+                className="inline-flex h-6 items-center gap-1 rounded-[4px] border border-[var(--border-subtle)] px-2 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                <Plus className="h-3 w-3" /> New
               </button>
             </div>
-          }
-          bottomHud={
-            goodHabits.length > 0 ? (
-              <div className="flex flex-wrap items-center justify-center gap-2 rounded-full bg-[rgba(10,10,15,0.72)] px-3.5 py-1.5 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,248,238,0.07)]">
-                <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
-                  Habits
-                </span>
-                {goodHabits.slice(0, 6).map((habit) => {
+          </div>
+
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {isLoading && activeTasks.length === 0 ? (
+              <div className="p-6 text-[13px] text-[var(--text-muted)]">Syncing priorities…</div>
+            ) : activeTasks.length === 0 ? (
+              <div className="p-8 text-center">
+                <p className="text-[13px] text-[var(--text-muted)]">
+                  Queue is clear for {selectedDate}.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setComposerOpen(true)}
+                  className="mt-2 inline-flex items-center gap-1 rounded-[4px] border border-[var(--border-default)] px-3 py-1.5 text-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Priority
+                </button>
+              </div>
+            ) : (
+              activeTasks.slice(0, 14).map((task) => {
+                const isDone = task.status === 'done';
+                const isFocused = focusTaskId === task.id;
+                return (
+                  <div
+                    key={task.id}
+                    className={`group flex items-center justify-between gap-3 px-5 py-2.5 transition-colors hover:bg-[var(--bg-hover)] ${
+                      isFocused ? 'bg-[var(--bg-elevated)]' : ''
+                    }`}
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isDone}
+                        aria-label={isDone ? `Mark ${task.title} incomplete` : `Mark ${task.title} complete`}
+                        onClick={() => onToggleTask(task.id)}
+                        className={`grid h-4 w-4 shrink-0 place-items-center rounded-[4px] border transition-colors cursor-pointer ${
+                          isDone
+                            ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
+                            : 'border-[var(--border-strong)] text-transparent hover:border-[var(--text-primary)]'
+                        }`}
+                      >
+                        <Check className="h-2.5 w-2.5" strokeWidth={2.6} />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setEditingTaskId(task.id)}
+                        className={`min-w-0 flex-1 truncate text-left text-[13.5px] font-medium cursor-pointer ${
+                          isDone ? 'line-through text-[var(--text-muted)]' : 'text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {task.title}
+                      </button>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="hidden sm:inline font-mono text-[10px] uppercase text-[var(--text-faint)]">
+                        {DOMAIN_LABEL[task.domain]}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onCycleTaskPriority(task.id)}
+                        title="Cycle priority"
+                        className={`rounded-[3px] border px-1.5 py-0.5 font-mono text-[10px] tabular-nums transition-colors cursor-pointer ${
+                          task.priority === 'now'
+                            ? 'border-[var(--border-strong)] bg-[var(--bg-active)] text-[var(--text-primary)]'
+                            : 'border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {PRIORITY_LABEL[task.priority]}
+                      </button>
+                      {task.durationMinutes && (
+                        <span data-num="" className="hidden md:inline font-mono text-[10.5px] tabular-nums text-[var(--text-faint)]">
+                          {task.durationMinutes}m
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => startFocusSession(task)}
+                        title="Focus on task"
+                        aria-label={`Focus on ${task.title}`}
+                        className="grid h-6 w-6 place-items-center rounded-[4px] text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)] transition-opacity cursor-pointer"
+                      >
+                        <Play className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingTaskId(task.id)}
+                        aria-label={`Inspect ${task.title}`}
+                        className="grid h-6 w-6 place-items-center rounded-[4px] text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)] transition-opacity cursor-pointer"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Right Stack: Daily Protocol Habits + Scratchpad */}
+        <div className="lg:col-span-4 space-y-4">
+          <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
+              <h2 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                Daily Habits
+              </h2>
+              <button
+                type="button"
+                onClick={() => onNavigate('habits')}
+                className="font-mono text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                Matrix →
+              </button>
+            </div>
+            <div className="divide-y divide-[var(--border-subtle)]">
+              {goodHabits.length === 0 ? (
+                <p className="px-4 py-5 text-[12px] text-[var(--text-muted)]">No active habits configured.</p>
+              ) : (
+                goodHabits.slice(0, 6).map((habit) => {
                   const done = habit.completedDates.includes(todayIso);
                   return (
                     <button
                       key={habit.id}
                       type="button"
-                      onClick={(event) => {
-                        onToggleHabitToday(habit.id);
-                        if (!done) {
-                          dispatchShockwaveFromElement(event.currentTarget, {
-                            tone: 'success',
-                            count: 10,
-                          });
-                        }
-                      }}
-                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] transition-all cursor-pointer ${
-                        done
-                          ? 'bg-[rgba(107,158,126,0.2)] text-[var(--semantic-success)] shadow-[0_0_16px_rgba(107,158,126,0.22)]'
-                          : 'bg-[rgba(255,248,238,0.05)] text-[var(--text-secondary)] hover:bg-[rgba(255,248,238,0.1)]'
-                      }`}
+                      onClick={() => onToggleHabitToday(habit.id)}
+                      className="flex w-full items-center justify-between gap-2.5 px-4 py-2 text-left hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                     >
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          done
-                            ? 'bg-[var(--semantic-success)] shadow-[0_0_8px_var(--semantic-success)]'
-                            : 'bg-[var(--text-faint)]'
-                        }`}
-                      />
-                      <span className="max-w-[120px] truncate">{habit.title}</span>
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className={`grid h-3.5 w-3.5 shrink-0 place-items-center rounded-[3px] border ${
+                            done
+                              ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
+                              : 'border-[var(--border-strong)] text-transparent'
+                          }`}
+                        >
+                          <Check className="h-2.5 w-2.5" strokeWidth={2.5} />
+                        </span>
+                        <span
+                          className={`truncate text-[12.5px] ${
+                            done ? 'line-through text-[var(--text-muted)]' : 'text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {habit.title}
+                        </span>
+                      </span>
+                      <span className="font-mono text-[10px] uppercase text-[var(--text-faint)] shrink-0">
+                        {done ? 'Done' : 'Open'}
+                      </span>
                     </button>
                   );
-                })}
-              </div>
-            ) : null
-          }
-        >
-          {({ width, height }) => {
-            const cx = width / 2;
-            const cy = height / 2;
-            const totalFocusSec = Math.max(60, focusDurationMin * 60);
-            const focusRatio = 1 - secondsLeft / totalFocusSec;
+                })
+              )}
+            </div>
+          </div>
 
-            return (
-              <div
-                className="relative h-full w-full"
-                style={{ minHeight: height }}
-                onPointerMove={(event) => {
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  const localX = event.clientX - rect.left;
-                  const localY = event.clientY - rect.top;
-                  setPointer(localX, localY, true);
+          <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+            <div className="border-b border-[var(--border-subtle)] px-4 py-2.5">
+              <span className="font-mono text-[10px] font-medium uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                Executive Scratchpad
+              </span>
+            </div>
+            <textarea
+              value={scratchpad}
+              onChange={(e) => {
+                const next = e.target.value;
+                setScratchpad(next);
+                writeScopedScratchpad(storageScope, next);
+              }}
+              rows={4}
+              placeholder="Fast notes, blockers, next action..."
+              className="w-full resize-none bg-transparent px-4 py-3 text-[12.5px] leading-relaxed text-[var(--text-primary)] outline-none placeholder:text-[var(--text-faint)]"
+            />
+          </div>
+        </div>
+      </section>
 
-                  if (dragRef.current) {
-                    const d = dragRef.current;
-                    const distFromStart = Math.hypot(
-                      event.clientX - d.startClientX,
-                      event.clientY - d.startClientY,
-                    );
-                    if (distFromStart > 5) d.moved = true;
-                    d.vx = localX - d.lastX;
-                    d.vy = localY - d.lastY;
-                    d.lastX = localX;
-                    d.lastY = localY;
-                    pinBody(d.taskId, localX, localY);
-                    setCoreHovered(Math.hypot(localX - cx, localY - cy) < 96);
-                  }
-                }}
-                onPointerLeave={() => {
-                  setPointer(cx, cy, false);
-                }}
-                onPointerUp={(event) => {
-                  const activeDrag = dragRef.current;
-                  if (!activeDrag) return;
-                  dragRef.current = null;
-                  setCoreHovered(false);
-
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  const localX = event.clientX - rect.left;
-                  const localY = event.clientY - rect.top;
-                  const droppedTask = activeTasks.find((t) => t.id === activeDrag.taskId);
-
-                  if (
-                    activeDrag.moved &&
-                    droppedTask &&
-                    Math.hypot(localX - cx, localY - cy) < 96
-                  ) {
-                    igniteSingularity(droppedTask, event.clientX, event.clientY);
-                    releaseBody(activeDrag.taskId, 0, 0);
-                    return;
-                  }
-
-                  releaseBody(activeDrag.taskId, activeDrag.vx * 0.4, activeDrag.vy * 0.4);
-                }}
-              >
-                {/* SVG Gravitational Rings & Filaments */}
-                <svg
-                  className="pointer-events-none absolute inset-0 h-full w-full"
-                  viewBox={`0 0 ${width} ${height}`}
-                  aria-hidden="true"
-                >
-                  <defs>
-                    <radialGradient id="oryn-core-plasma" cx="50%" cy="50%" r="50%">
-                      <stop offset="0%" stopColor="var(--accent-primary)" stopOpacity="0.42" />
-                      <stop offset="55%" stopColor="var(--accent-primary)" stopOpacity="0.10" />
-                      <stop offset="100%" stopColor="var(--accent-primary)" stopOpacity="0" />
-                    </radialGradient>
-                  </defs>
-
-                  <circle cx={cx} cy={cy} r={190 * scaleFactor} fill="url(#oryn-core-plasma)" />
-
-                  {/* Concentric Orbital Well Rings */}
-                  {[148, 215, 278].map((ringR, idx) => (
-                    <ellipse
-                      key={ringR}
-                      cx={cx}
-                      cy={cy}
-                      rx={ringR * scaleFactor}
-                      ry={ringR * scaleFactor * 0.72}
-                      fill="none"
-                      stroke="rgba(255, 248, 238, 0.055)"
-                      strokeWidth={idx === 0 ? 1.1 : 0.8}
-                      strokeDasharray={idx === 0 ? '4 6' : '2 10'}
-                    />
-                  ))}
-
-                  {/* Gravity Filaments connecting Orbs -> Singularity */}
-                  {activeTasks.map((task) => {
-                    const pos = positions[task.id];
-                    if (!pos) return null;
-                    const isFocus = focusTaskId === task.id;
-                    const color = DOMAIN_COLOR[task.domain];
-                    const midX = (cx + pos.x) / 2;
-                    const midY = (cy + pos.y) / 2 - 14;
-                    return (
-                      <path
-                        key={`fil-${task.id}`}
-                        d={`M ${cx} ${cy} Q ${midX} ${midY} ${pos.x} ${pos.y}`}
-                        fill="none"
-                        stroke={isFocus ? 'var(--accent-primary)' : color}
-                        strokeOpacity={isFocus ? 0.65 : task.status === 'done' ? 0.08 : 0.24}
-                        strokeWidth={isFocus ? 1.8 : 1}
-                        className={isFocus || task.priority === 'now' ? 'oryn-filament-flow' : undefined}
-                      />
-                    );
-                  })}
-                </svg>
-
-                {/* Central Breathing Focus Singularity */}
-                <div
-                  data-spatial-interactive="true"
-                  style={{ left: cx, top: cy }}
-                  className="absolute z-10 -translate-x-1/2 -translate-y-1/2"
-                >
-                  <div
-                    className={`relative flex h-[176px] w-[176px] flex-col items-center justify-center rounded-full bg-[rgba(10,10,16,0.82)] backdrop-blur-2xl transition-all duration-300 ${
-                      coreHovered
-                        ? 'scale-110 shadow-[0_0_80px_rgba(200,155,110,0.55),inset_0_0_32px_rgba(200,155,110,0.28)]'
-                        : timerRunning
-                          ? 'shadow-[0_0_64px_rgba(200,155,110,0.36),inset_0_1px_0_rgba(255,248,238,0.14)]'
-                          : 'shadow-[0_0_46px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,248,238,0.09)]'
-                    }`}
-                  >
-                    {/* Animated Plasma Ring */}
-                    <svg
-                      viewBox="0 0 180 180"
-                      className={`pointer-events-none absolute inset-0 h-full w-full -rotate-90 ${
-                        timerRunning ? 'oryn-plasma-ring' : 'oryn-orb-breathe'
-                      }`}
-                    >
-                      <circle
-                        cx="90"
-                        cy="90"
-                        r="82"
-                        fill="none"
-                        stroke="rgba(255,248,238,0.08)"
-                        strokeWidth="2.5"
-                      />
-                      <circle
-                        cx="90"
-                        cy="90"
-                        r="82"
-                        fill="none"
-                        stroke="var(--accent-primary)"
-                        strokeWidth="3"
-                        strokeLinecap="round"
-                        strokeDasharray={2 * Math.PI * 82}
-                        strokeDashoffset={
-                          2 * Math.PI * 82 * (1 - (timerRunning || focusTask ? focusRatio : progress.overallPercent / 100))
-                        }
-                      />
-                    </svg>
-
-                    <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-[var(--accent-primary)]">
-                      {coreHovered
-                        ? 'DROP TO IGNITE'
-                        : timerRunning
-                          ? 'PLASMA FOCUS'
-                          : focusTask
-                            ? 'LOCKED TARGET'
-                            : 'FOCUS CORE'}
-                    </span>
-
-                    <p
-                      data-num=""
-                      className="mt-1 font-mono text-[28px] font-semibold leading-none tracking-[-0.04em] tabular-nums text-[var(--text-primary)]"
-                    >
-                      {formatTimerClock(secondsLeft)}
-                    </p>
-
-                    <p className="mt-1 max-w-[132px] truncate text-center text-[11px] text-[var(--text-muted)]">
-                      {focusTask ? focusTask.title : 'Drag any orb here'}
-                    </p>
-
-                    <div className="mt-2.5 flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setTimerRunning((r) => !r)}
-                        aria-label={timerRunning ? 'Pause plasma timer' : 'Start plasma timer'}
-                        className="grid h-7 w-7 place-items-center rounded-full bg-[var(--accent-primary)] text-[var(--text-on-accent)] shadow-[0_0_16px_rgba(200,155,110,0.45)] hover:bg-[var(--accent-primary-hover)] cursor-pointer"
-                      >
-                        {timerRunning ? <Pause size={12} /> : <Play size={12} className="ml-0.5" />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTimerRunning(false);
-                          setSecondsLeft(focusDurationMin * 60);
-                        }}
-                        aria-label="Reset timer"
-                        className="grid h-7 w-7 place-items-center rounded-full bg-[rgba(255,248,238,0.06)] text-[var(--text-muted)] hover:bg-[rgba(255,248,238,0.12)] hover:text-[var(--text-primary)] cursor-pointer"
-                      >
-                        <RotateCcw size={11} />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Orbiting Priority Task Orbs */}
-                {activeTasks.map((task) => {
-                  const pos = positions[task.id] ?? { x: cx, y: cy };
-                  const isDone = task.status === 'done';
-                  const isFocused = focusTaskId === task.id;
-                  const domainColor = DOMAIN_COLOR[task.domain];
-                  const orbSize =
-                    task.priority === 'now' ? 68 : task.priority === 'high' ? 58 : 50;
-
-                  return (
-                    <div
-                      key={task.id}
-                      data-spatial-interactive="true"
-                      style={{
-                        left: pos.x,
-                        top: pos.y,
-                        width: orbSize,
-                        height: orbSize,
-                      }}
-                      onPointerDown={(event) => {
-                        event.stopPropagation();
-                        dragRef.current = {
-                          taskId: task.id,
-                          startClientX: event.clientX,
-                          startClientY: event.clientY,
-                          moved: false,
-                          lastX: pos.x,
-                          lastY: pos.y,
-                          vx: 0,
-                          vy: 0,
-                        };
-                      }}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        if (dragRef.current?.moved) return;
-                        const rect = event.currentTarget.getBoundingClientRect();
-                        setRadialState({
-                          taskId: task.id,
-                          x: rect.left + rect.width / 2,
-                          y: rect.top + rect.height / 2,
-                        });
-                      }}
-                      onDoubleClick={(event) => {
-                        event.stopPropagation();
-                        onToggleTask(task.id);
-                        dispatchShockwaveFromElement(event.currentTarget, {
-                          tone: isDone ? 'neutral' : 'success',
-                          count: 16,
-                        });
-                      }}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter') {
-                          const rect = event.currentTarget.getBoundingClientRect();
-                          setRadialState({
-                            taskId: task.id,
-                            x: rect.left + rect.width / 2,
-                            y: rect.top + rect.height / 2,
-                          });
-                        }
-                      }}
-                      aria-label={`${task.title} (${task.priority}) — Click for radial menu, double-click to complete, drag into core to focus`}
-                      className={`group/orb absolute z-20 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center justify-center rounded-full backdrop-blur-xl transition-transform hover:scale-110 cursor-grab active:cursor-grabbing ${
-                        isDone ? 'opacity-45' : ''
-                      }`}
-                    >
-                      <div
-                        className="relative grid h-full w-full place-items-center rounded-full transition-shadow"
-                        style={{
-                          background: isFocused
-                            ? 'radial-gradient(circle at 32% 28%, rgba(200,155,110,0.45), rgba(14,14,22,0.88) 72%)'
-                            : `radial-gradient(circle at 32% 28%, color-mix(in oklab, ${domainColor} 28%, transparent), rgba(12,12,18,0.86) 76%)`,
-                          boxShadow: isFocused
-                            ? '0 0 32px rgba(200,155,110,0.52), inset 0 1px 0 rgba(255,248,238,0.22)'
-                            : `0 10px 26px rgba(0,0,0,0.7), inset 0 1px 0 rgba(255,248,238,0.14)`,
-                        }}
-                      >
-                        {isDone ? (
-                          <Check className="h-4 w-4 text-[var(--semantic-success)]" strokeWidth={2.4} />
-                        ) : task.priority === 'now' ? (
-                          <Sparkles className="h-3.5 w-3.5" style={{ color: domainColor }} />
-                        ) : (
-                          <span
-                            className="h-2.5 w-2.5 rounded-full"
-                            style={{
-                              backgroundColor: domainColor,
-                              boxShadow: `0 0 12px ${domainColor}`,
-                            }}
-                          />
-                        )}
-                      </div>
-
-                      <span
-                        className={`pointer-events-none mt-1.5 max-w-[136px] truncate rounded-full bg-[rgba(8,8,12,0.78)] px-2 py-0.5 text-center text-[10.5px] font-medium backdrop-blur-md ${
-                          isDone
-                            ? 'line-through text-[var(--text-faint)]'
-                            : 'text-[var(--text-primary)]'
-                        }`}
-                      >
-                        {task.title}
-                      </span>
-                    </div>
-                  );
-                })}
-
-                {!isLoading && activeTasks.length === 0 && (
-                  <div className="pointer-events-none absolute inset-x-0 bottom-20 text-center">
-                    <p className="text-[12.5px] text-[var(--text-muted)]">
-                      Space is clear. Click <strong className="text-[var(--accent-primary)]">Spawn Orb</strong> to place an active priority into orbit.
-                    </p>
-                  </div>
-                )}
-              </div>
-            );
-          }}
-        </SpatialViewportStage>
-      </div>
-
-      {/* Borderless 7-Day Horizon Stream */}
+      {/* 5. 7-Day Architectural Schedule Matrix */}
       <CommandCenterSchedulePanel
         data={data}
         enabledModules={enabledModules}
@@ -814,121 +891,73 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
         onAddTask={onAddTask}
       />
 
-      {/* Radial Quick-Action Ring */}
-      <RadialActionRing
-        open={Boolean(radialState && radialTask)}
-        x={radialState?.x ?? 0}
-        y={radialState?.y ?? 0}
-        title={radialTask?.title}
-        subtitle={radialTask ? `${radialTask.priority} · ${radialTask.domain}` : undefined}
-        onClose={() => setRadialState(null)}
-        actions={
-          radialTask
-            ? [
-                {
-                  id: 'complete',
-                  label: radialTask.status === 'done' ? 'Reopen' : 'Complete',
-                  icon: <Check className="h-4 w-4" />,
-                  tone: 'success',
-                  onSelect: () => {
-                    onToggleTask(radialTask.id);
-                    if (radialState) {
-                      dispatchShockwave({
-                        x: radialState.x,
-                        y: radialState.y,
-                        tone: radialTask.status === 'done' ? 'neutral' : 'success',
-                        count: 16,
-                      });
-                    }
-                  },
-                },
-                {
-                  id: 'focus',
-                  label: 'Focus Core',
-                  icon: <Timer className="h-4 w-4" />,
-                  tone: 'accent',
-                  onSelect: () => igniteSingularity(radialTask, radialState?.x, radialState?.y),
-                },
-                {
-                  id: 'edit',
-                  label: 'Inspect',
-                  icon: <Pencil className="h-4 w-4" />,
-                  onSelect: () => setEditingTaskId(radialTask.id),
-                },
-                {
-                  id: 'priority',
-                  label: 'Boost',
-                  icon: <Target className="h-4 w-4" />,
-                  onSelect: () => onCycleTaskPriority(radialTask.id),
-                },
-                {
-                  id: 'link',
-                  label: 'Tomorrow',
-                  icon: <Link2 className="h-4 w-4" />,
-                  onSelect: () => onRescheduleTask(radialTask.id, addDaysIso(todayIso, 1)),
-                },
-              ]
-            : []
-        }
-      />
-
-      {/* Glass HUD Task Inspector */}
-      <GlassHudDrawer
+      {/* Slide-Over Task Inspector */}
+      <SlideOverDrawer
         open={Boolean(editingTask)}
         onClose={() => setEditingTaskId(null)}
-        badge="Orb Telemetry"
-        title={editingTask?.title ?? 'Task Orb'}
+        title={editingTask?.title ?? 'Task Inspector'}
         subtitle={editingTask ? `Due ${editingTask.dueDate || 'Unscheduled'}` : undefined}
-        headerActions={
+        footer={
           editingTask ? (
-            <button
-              type="button"
-              onClick={() => {
-                onDeleteTask(editingTask.id);
-                setEditingTaskId(null);
-              }}
-              aria-label="Delete orb"
-              className="grid h-8 w-8 place-items-center rounded-full bg-[var(--semantic-danger-soft)] text-[var(--semantic-danger)] hover:opacity-90 cursor-pointer"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteTask(editingTask.id);
+                  setEditingTaskId(null);
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-[4px] border border-[var(--border-default)] px-3 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Delete
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  startFocusSession(editingTask);
+                  setEditingTaskId(null);
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-[4px] bg-[var(--accent-primary)] px-3.5 text-[12px] font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] cursor-pointer"
+              >
+                <Play className="h-3.5 w-3.5" /> Start Focus
+              </button>
+            </>
           ) : null
         }
       >
         {editingTask && (
           <div className="space-y-4">
             <label className="block space-y-1.5">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                 Title
               </span>
               <input
                 value={editingTask.title}
                 onChange={(event) => onUpdateTask(editingTask.id, { title: event.target.value })}
-                className="w-full rounded-xl bg-[rgba(255,248,238,0.05)] px-3.5 py-2.5 text-[13.5px] text-[var(--text-primary)] outline-none"
+                className="ui-input w-full px-3 py-2 text-[13.5px]"
               />
             </label>
 
             <div className="grid grid-cols-2 gap-3">
               <label className="block space-y-1.5">
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                  Priority Orbit
+                <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                  Priority
                 </span>
                 <select
                   value={editingTask.priority}
                   onChange={(event) =>
                     onUpdateTask(editingTask.id, { priority: event.target.value as TaskPriority })
                   }
-                  className="w-full rounded-xl bg-[rgba(255,248,238,0.05)] px-3 py-2 text-[13px] text-[var(--text-primary)] outline-none"
+                  className="ui-input w-full px-3 py-2 text-[13px] bg-[var(--bg-floating)]"
                 >
-                  <option value="now" className="bg-[#101014]">Now (Inner Core)</option>
-                  <option value="high" className="bg-[#101014]">High</option>
-                  <option value="normal" className="bg-[#101014]">Normal</option>
-                  <option value="low" className="bg-[#101014]">Low (Outer)</option>
+                  <option value="now">Now</option>
+                  <option value="high">High</option>
+                  <option value="normal">Normal</option>
+                  <option value="quick">Quick</option>
                 </select>
               </label>
 
               <label className="block space-y-1.5">
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                   Status
                 </span>
                 <select
@@ -936,30 +965,30 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
                   onChange={(event) =>
                     onUpdateTask(editingTask.id, { status: event.target.value as TaskStatus })
                   }
-                  className="w-full rounded-xl bg-[rgba(255,248,238,0.05)] px-3 py-2 text-[13px] text-[var(--text-primary)] outline-none"
+                  className="ui-input w-full px-3 py-2 text-[13px] bg-[var(--bg-floating)]"
                 >
-                  <option value="todo" className="bg-[#101014]">Todo</option>
-                  <option value="doing" className="bg-[#101014]">In Progress</option>
-                  <option value="done" className="bg-[#101014]">Completed</option>
+                  <option value="todo">Todo</option>
+                  <option value="doing">In Progress</option>
+                  <option value="done">Completed</option>
                 </select>
               </label>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <label className="block space-y-1.5">
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                   Due Date
                 </span>
                 <input
                   type="date"
                   value={editingTask.dueDate || ''}
                   onChange={(event) => onRescheduleTask(editingTask.id, event.target.value)}
-                  className="w-full rounded-xl bg-[rgba(255,248,238,0.05)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] outline-none"
+                  className="ui-input w-full px-3 py-2 font-mono text-[12.5px]"
                 />
               </label>
 
               <label className="block space-y-1.5">
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                   Duration (min)
                 </span>
                 <input
@@ -972,81 +1001,69 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
                       durationMinutes: Math.max(5, Number(event.target.value) || 30),
                     })
                   }
-                  className="w-full rounded-xl bg-[rgba(255,248,238,0.05)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] outline-none"
+                  className="ui-input w-full px-3 py-2 font-mono text-[12.5px]"
                 />
               </label>
             </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                igniteSingularity(editingTask);
-                setEditingTaskId(null);
-              }}
-              className="w-full rounded-full bg-[var(--accent-primary)] py-2.5 font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] cursor-pointer"
-            >
-              Ignite in Focus Singularity
-            </button>
           </div>
         )}
-      </GlassHudDrawer>
+      </SlideOverDrawer>
 
-      {/* Spawn Orb Drawer */}
-      <GlassHudDrawer
-        open={spawnerOpen}
-        onClose={() => setSpawnerOpen(false)}
-        badge="Gravitational Injector"
-        title="Spawn Priority Orb"
-        subtitle="Launches directly into today's orbital field"
+      {/* Slide-Over Add Priority Drawer */}
+      <SlideOverDrawer
+        open={composerOpen}
+        onClose={() => setComposerOpen(false)}
+        title="Add Priority"
+        subtitle={`Scheduled for ${selectedDate}`}
       >
-        <form onSubmit={handleCreateOrb} className="space-y-4">
+        <form onSubmit={handleCreateTask} className="space-y-4">
           <label className="block space-y-1.5">
-            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-              Orb Directive
+            <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+              Title
             </span>
             <input
               autoFocus
               value={newTitle}
               onChange={(event) => setNewTitle(event.target.value)}
               placeholder="Ship proposal, deep study block, review..."
-              className="w-full rounded-xl bg-[rgba(255,248,238,0.05)] px-3.5 py-2.5 text-[13.5px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-faint)]"
+              className="ui-input w-full px-3 py-2 text-[13.5px]"
             />
           </label>
 
           <div className="grid grid-cols-3 gap-2.5">
             <label className="block space-y-1.5">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                 Domain
               </span>
               <select
                 value={newDomain}
                 onChange={(event) => setNewDomain(event.target.value as DomainType)}
-                className="w-full rounded-xl bg-[rgba(255,248,238,0.05)] px-2.5 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
+                className="ui-input w-full px-2.5 py-2 text-[12.5px] bg-[var(--bg-floating)]"
               >
-                <option value="life" className="bg-[#101014]">Personal</option>
-                {academicsEnabled && <option value="student" className="bg-[#101014]">Study</option>}
-                {agencyEnabled && <option value="agency" className="bg-[#101014]">Agency</option>}
+                <option value="life">Personal</option>
+                {academicsEnabled && <option value="student">Study</option>}
+                {agencyEnabled && <option value="agency">Agency</option>}
               </select>
             </label>
 
             <label className="block space-y-1.5">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                Orbit
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                Priority
               </span>
               <select
                 value={newPriority}
                 onChange={(event) => setNewPriority(event.target.value as TaskPriority)}
-                className="w-full rounded-xl bg-[rgba(255,248,238,0.05)] px-2.5 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
+                className="ui-input w-full px-2.5 py-2 text-[12.5px] bg-[var(--bg-floating)]"
               >
-                <option value="now" className="bg-[#101014]">Now</option>
-                <option value="high" className="bg-[#101014]">High</option>
-                <option value="normal" className="bg-[#101014]">Normal</option>
-                <option value="low" className="bg-[#101014]">Low</option>
+                <option value="now">Now</option>
+                <option value="high">High</option>
+                <option value="normal">Normal</option>
+                <option value="quick">Quick</option>
               </select>
             </label>
 
             <label className="block space-y-1.5">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                 Min
               </span>
               <input
@@ -1055,7 +1072,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
                 max={180}
                 value={newDuration}
                 onChange={(event) => setNewDuration(event.target.value)}
-                className="w-full rounded-xl bg-[rgba(255,248,238,0.05)] px-2.5 py-2 font-mono text-[12.5px] text-[var(--text-primary)] outline-none"
+                className="ui-input w-full px-2.5 py-2 font-mono text-[12.5px]"
               />
             </label>
           </div>
@@ -1063,12 +1080,12 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
           <button
             type="submit"
             disabled={!newTitle.trim()}
-            className="w-full rounded-full bg-[var(--accent-primary)] py-2.5 font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--text-on-accent)] disabled:opacity-40 cursor-pointer"
+            className="w-full h-9 rounded-[4px] bg-[var(--accent-primary)] font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] disabled:opacity-40 cursor-pointer"
           >
-            Launch into Orbit
+            Create Priority
           </button>
         </form>
-      </GlassHudDrawer>
+      </SlideOverDrawer>
     </div>
   );
 };

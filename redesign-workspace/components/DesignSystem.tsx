@@ -1919,9 +1919,9 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="flex h-full w-full max-w-lg flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-lg)]"
+        className="flex h-full w-full max-w-[500px] flex-col border-l border-[var(--border-default)] bg-[var(--bg-floating)] text-[var(--text-primary)] shadow-[var(--shadow-lg)]"
       >
-        <header className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-6 py-5">
+        <header className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-6 py-4">
           <div className="flex min-w-0 items-start gap-3">
             {icon && (
               <span
@@ -1953,7 +1953,7 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>
 
         {footer && (
-          <footer className="flex items-center justify-between gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-sunken)]/60 px-6 py-3.5">
+          <footer className="flex items-center justify-between gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-sunken)] px-6 py-3.5">
             {footer}
           </footer>
         )}
@@ -1961,4 +1961,18 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
     </div>
   );
 };
+
+export const SlideOverDrawer: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  subtitle?: string;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+}> = ({ open, onClose, title, subtitle, children, footer }) => (
+  <InspectorDrawer open={open} onClose={onClose} title={title} subtitle={subtitle} footer={footer}>
+    {children}
+  </InspectorDrawer>
+);
+
 

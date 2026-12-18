@@ -1,27 +1,21 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
   BookOpen,
   CheckSquare,
+  ExternalLink,
   FolderKanban,
   Inbox,
+  Network,
   Plus,
   Search,
-  Sparkles,
   Star,
   Trash2,
 } from 'lucide-react';
 import { LIFE_AREAS } from '../data/seedData';
 import { ProjectOrGoal, TaskItem, VaultEntry, VaultKind } from '../types/os';
 import { makeSafeId, toLocalIsoDate } from '../utils/osLogic';
-import {
-  dispatchShockwave,
-  dispatchShockwaveFromElement,
-  GlassHudDrawer,
-  PhysicsBodySeed,
-  SpatialViewportStage,
-  useSpatialPhysics,
-} from './SpatialPhysicsEngine';
+import { HeroMetricsRow, SlideOverDrawer, ViewHeader } from './DesignSystem';
 
 interface InboxViewProps {
   entries: VaultEntry[];
@@ -42,73 +36,70 @@ export const InboxView: React.FC<InboxViewProps> = ({
 }) => {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
-  const [topic, setTopic] = useState('Ideas');
+  const [topic, setTopic] = useState('Inbox');
   const [areaId, setAreaId] = useState('personal_dev');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [hoveredWell, setHoveredWell] = useState<string | null>(null);
+  const [showBodyDraft, setShowBodyDraft] = useState(false);
 
   const inboxItems = useMemo(
     () => entries.filter((e) => e.kind === 'inbox'),
     [entries],
   );
+
   const selectedEntry = useMemo(
-    () => inboxItems.find((e) => e.id === selectedId) ?? null,
+    () => inboxItems.find((e) => e.id === selectedId) ?? inboxItems[0] ?? null,
     [inboxItems, selectedId],
   );
 
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const [dims, setDims] = useState({ width: 1060, height: 560 });
-
+  // J / K keyboard triage navigation when not inside form controls
   useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    const measure = () => {
-      const r = el.getBoundingClientRect();
-      if (r.width > 120) {
-        setDims({ width: Math.round(r.width), height: Math.max(540, Math.round(r.height)) });
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (inboxItems.length === 0) return;
+
+      const currentIdx = selectedEntry
+        ? inboxItems.findIndex((item) => item.id === selectedEntry.id)
+        : 0;
+
+      if (event.key === 'j' || event.key === 'ArrowDown') {
+        event.preventDefault();
+        const nextIdx = Math.min(inboxItems.length - 1, currentIdx + 1);
+        setSelectedId(inboxItems[nextIdx].id);
+      } else if (event.key === 'k' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const prevIdx = Math.max(0, currentIdx - 1);
+        setSelectedId(inboxItems[prevIdx].id);
+      } else if (selectedEntry && (event.key === 't' || event.key === 'T')) {
+        event.preventDefault();
+        onPromoteToTask(selectedEntry);
+      } else if (selectedEntry && (event.key === 'p' || event.key === 'P')) {
+        event.preventDefault();
+        onPromoteToProject(selectedEntry);
+      } else if (selectedEntry && (event.key === 'n' || event.key === 'N')) {
+        event.preventDefault();
+        onMoveToVault(selectedEntry.id, 'note');
       }
     };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const bodySeeds: PhysicsBodySeed[] = useMemo(() => {
-    const cx = dims.width / 2;
-    const cy = dims.height * 0.44;
-    return inboxItems.slice(0, 20).map((item, idx) => {
-      const angle = (idx / Math.max(1, Math.min(20, inboxItems.length))) * Math.PI * 2;
-      const rx = Math.min(340, dims.width * 0.34);
-      const ry = Math.min(165, dims.height * 0.28);
-      return {
-        id: item.id,
-        anchorX: cx + Math.cos(angle) * rx,
-        anchorY: cy + Math.sin(angle) * ry,
-        radius: 34,
-        orbitRadius: 11,
-        orbitSpeed: 0.45 + (idx % 4) * 0.14,
-        phase: idx * 1.3,
-      };
-    });
-  }, [dims.height, dims.width, inboxItems]);
-
-  const { positions, setPointer } = useSpatialPhysics({
-    bodies: bodySeeds,
-    width: dims.width,
-    height: dims.height,
-    attractCursor: true,
-    magneticRadius: 180,
-    magneticForce: 0.045,
-  });
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [inboxItems, onMoveToVault, onPromoteToProject, onPromoteToTask, selectedEntry]);
 
   const handleCapture = (event: React.FormEvent) => {
     event.preventDefault();
     const clean = title.trim();
     if (!clean) return;
+    const newId = makeSafeId('vault');
     onAddVault({
-      id: makeSafeId('vault'),
+      id: newId,
       kind: 'inbox',
       title: clean,
       body: body.trim(),
@@ -120,228 +111,254 @@ export const InboxView: React.FC<InboxViewProps> = ({
     });
     setTitle('');
     setBody('');
-    dispatchShockwave({
-      x: window.innerWidth / 2,
-      y: window.innerHeight / 3,
-      tone: 'accent',
-      count: 14,
-    });
+    setShowBodyDraft(false);
+    setSelectedId(newId);
   };
 
-  const triageEntry = (entry: VaultEntry, target: 'task' | 'project' | 'note' | 'resource' | 'delete', el?: HTMLElement | null) => {
-    dispatchShockwaveFromElement(el, {
-      tone: target === 'delete' ? 'danger' : 'success',
-      count: 16,
-    });
+  const triageEntry = (
+    entry: VaultEntry,
+    target: 'task' | 'project' | 'note' | 'resource' | 'delete',
+  ) => {
+    const idx = inboxItems.findIndex((item) => item.id === entry.id);
+    const fallbackNext = inboxItems[idx + 1]?.id ?? inboxItems[idx - 1]?.id ?? null;
+
     if (target === 'task') onPromoteToTask(entry);
     else if (target === 'project') onPromoteToProject(entry);
     else if (target === 'note') onMoveToVault(entry.id, 'note');
     else if (target === 'resource') onMoveToVault(entry.id, 'resource');
     else if (target === 'delete') onDeleteVault(entry.id);
-    setSelectedId(null);
+
+    setSelectedId(fallbackNext);
   };
 
+  const areaNameOf = (id: string) =>
+    LIFE_AREAS.find((area) => area.id === id)?.name ?? 'General';
+
   return (
-    <div ref={stageRef} className="oryn-module oryn-module--inbox space-y-5">
-      {/* Floating Comet Capture Bar */}
+    <div className="oryn-module oryn-module--inbox space-y-6">
+      <ViewHeader
+        entity="accent"
+        icon={<Inbox className="h-5 w-5" strokeWidth={1.6} />}
+        title="Inbox"
+        subtitle="Rapid capture queue and keyboard-first triage into tasks, projects, or the knowledge vault."
+        rightSlot={
+          <div className="flex items-center gap-2 font-mono text-[10.5px] text-[var(--text-muted)]">
+            <span className="rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 tabular-nums">
+              {inboxItems.length} waiting
+            </span>
+            <span className="hidden sm:inline text-[var(--text-faint)]">
+              J / K navigate · T task · P project · N note
+            </span>
+          </div>
+        }
+      />
+
+      {/* Quick Capture Bar */}
       <form
         onSubmit={handleCapture}
-        className="mx-auto flex max-w-[820px] flex-wrap items-center gap-2 rounded-full bg-[rgba(12,12,18,0.74)] px-4 py-2 backdrop-blur-2xl shadow-[0_20px_50px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,248,238,0.08)]"
+        className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 space-y-2.5"
       >
-        <Inbox className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
-        <input
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
-          placeholder="Launch raw thought, link, or idea into the comet belt..."
-          className="min-w-[180px] flex-1 bg-transparent py-1 text-[13px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-faint)]"
-        />
-        <input
-          value={topic}
-          onChange={(event) => setTopic(event.target.value)}
-          placeholder="Topic"
-          className="w-24 rounded-full bg-[rgba(255,248,238,0.05)] px-3 py-1 font-mono text-[10.5px] text-[var(--text-secondary)] outline-none"
-        />
-        <select
-          value={areaId}
-          onChange={(event) => setAreaId(event.target.value)}
-          className="rounded-full bg-[rgba(255,248,238,0.05)] px-2.5 py-1 font-mono text-[10.5px] text-[var(--text-secondary)] outline-none cursor-pointer"
-        >
-          {LIFE_AREAS.map((area) => (
-            <option key={area.id} value={area.id} className="bg-[#101014]">
-              {area.name}
-            </option>
-          ))}
-        </select>
-        <button
-          type="submit"
-          disabled={!title.trim()}
-          className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-primary)] px-3.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] disabled:opacity-40 cursor-pointer"
-        >
-          <Plus size={12} /> Capture
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder="Capture a raw thought, task seed, link, or follow-up..."
+            className="ui-input min-w-[220px] flex-1 px-3 py-1.5 text-[13px]"
+          />
+          <input
+            value={topic}
+            onChange={(event) => setTopic(event.target.value)}
+            placeholder="Topic"
+            className="ui-input w-28 px-2.5 py-1.5 font-mono text-[11px]"
+          />
+          <select
+            value={areaId}
+            onChange={(event) => setAreaId(event.target.value)}
+            className="ui-input px-2.5 py-1.5 font-mono text-[11px] bg-[var(--bg-sunken)] cursor-pointer"
+          >
+            {LIFE_AREAS.map((area) => (
+              <option key={area.id} value={area.id}>
+                {area.name}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => setShowBodyDraft((prev) => !prev)}
+            className="h-8 rounded-[4px] border border-[var(--border-subtle)] px-2.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            {showBodyDraft ? 'Hide Notes' : '+ Details'}
+          </button>
+          <button
+            type="submit"
+            disabled={!title.trim()}
+            className="inline-flex h-8 items-center gap-1.5 rounded-[4px] bg-[var(--accent-primary)] px-3.5 text-[12px] font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] disabled:opacity-40 cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="h-3.5 w-3.5" strokeWidth={2} /> Capture
+          </button>
+        </div>
+
+        {showBodyDraft && (
+          <textarea
+            rows={2}
+            value={body}
+            onChange={(event) => setBody(event.target.value)}
+            placeholder="Optional context, source URL, or notes..."
+            className="ui-input w-full px-3 py-2 text-[12.5px]"
+          />
+        )}
       </form>
 
-      {/* Zero-Gravity Comet Field & Absorption Wells */}
-      <SpatialViewportStage
-        minHeight={560}
-        enablePanZoom={false}
-        ariaLabel="Inbox Thought Comet Field"
-        topLeftHud={
-          <div className="rounded-2xl bg-[rgba(10,10,15,0.68)] px-4 py-2 backdrop-blur-xl">
-            <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-[var(--accent-primary)]">
-              01 / COMET INBOX
-            </p>
-            <p className="text-[13px] font-semibold text-[var(--text-primary)]">
-              {inboxItems.length} floating {inboxItems.length === 1 ? 'comet' : 'comets'}
-            </p>
-          </div>
-        }
-        bottomHud={
-          <div className="flex flex-wrap items-center justify-center gap-2.5">
-            {[
-              { id: 'task', label: 'Promote → Task', icon: <CheckSquare size={13} />, tone: 'var(--accent-primary)' },
-              { id: 'project', label: 'Promote → Project', icon: <FolderKanban size={13} />, tone: 'var(--entity-life)' },
-              { id: 'note', label: 'Absorb → Vault Note', icon: <BookOpen size={13} />, tone: 'var(--semantic-success)' },
-              { id: 'delete', label: 'Dissolve', icon: <Trash2 size={13} />, tone: 'var(--semantic-danger)' },
-            ].map((well) => (
-              <div
-                key={well.id}
-                onDragOver={(event) => {
-                  event.preventDefault();
-                  setHoveredWell(well.id);
-                }}
-                onDragLeave={() => setHoveredWell((prev) => (prev === well.id ? null : prev))}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  const id = event.dataTransfer.getData('text/plain') || draggingId;
-                  const entry = inboxItems.find((e) => e.id === id);
-                  if (entry) {
-                    triageEntry(
-                      entry,
-                      well.id as 'task' | 'project' | 'note' | 'delete',
-                      event.currentTarget,
-                    );
-                  }
-                  setHoveredWell(null);
-                  setDraggingId(null);
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 font-mono text-[10px] uppercase tracking-[0.08em] backdrop-blur-xl transition-all ${
-                  hoveredWell === well.id
-                    ? 'scale-110 bg-[rgba(200,155,110,0.28)] text-[var(--text-primary)] shadow-[0_0_28px_rgba(200,155,110,0.45)]'
-                    : 'bg-[rgba(12,12,18,0.72)] text-[var(--text-secondary)]'
-                }`}
-                style={{
-                  boxShadow:
-                    hoveredWell === well.id
-                      ? `0 0 28px ${well.tone}`
-                      : 'inset 0 1px 0 rgba(255,248,238,0.07)',
-                }}
-              >
-                <span style={{ color: well.tone }}>{well.icon}</span>
-                <span>{well.label}</span>
-              </div>
-            ))}
-          </div>
-        }
+      {/* Split-Pane Triage Reader */}
+      <section
+        aria-label="Inbox split-pane triage reader"
+        className="grid grid-cols-1 lg:grid-cols-12 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden min-h-[460px]"
       >
-        {({ width, height }) => (
-          <div
-            className="relative h-full w-full"
-            style={{ minHeight: height }}
-            onPointerMove={(event) => {
-              const r = event.currentTarget.getBoundingClientRect();
-              setPointer(event.clientX - r.left, event.clientY - r.top, true);
-            }}
-            onPointerLeave={() => setPointer(width / 2, height / 2, false)}
-          >
-            {inboxItems.map((entry) => {
-              const pos = positions[entry.id] ?? { x: width / 2, y: height / 2 };
-              return (
-                <div
-                  key={entry.id}
-                  data-spatial-interactive="true"
-                  draggable
-                  onDragStart={(event) => {
-                    setDraggingId(entry.id);
-                    event.dataTransfer.setData('text/plain', entry.id);
-                  }}
-                  onDragEnd={() => {
-                    setDraggingId(null);
-                    setHoveredWell(null);
-                  }}
-                  onClick={() => setSelectedId(entry.id)}
-                  style={{ left: pos.x, top: pos.y }}
-                  className={`absolute z-20 -translate-x-1/2 -translate-y-1/2 flex max-w-[190px] items-center gap-2 rounded-full bg-[rgba(14,14,22,0.82)] px-3.5 py-2 backdrop-blur-xl shadow-[0_12px_28px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,248,238,0.12)] hover:scale-105 transition-transform cursor-grab active:cursor-grabbing ${
-                    draggingId === entry.id ? 'opacity-40' : ''
-                  }`}
-                >
-                  <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-primary)] shadow-[0_0_10px_var(--accent-primary)]" />
-                  <span className="truncate text-[12px] font-medium text-[var(--text-primary)]">
-                    {entry.title}
+        {/* Left Queue */}
+        <div className="lg:col-span-5 border-b lg:border-b-0 lg:border-r border-[var(--border-subtle)] flex flex-col">
+          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sunken)] px-4 py-2.5">
+            <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+              Capture Queue
+            </span>
+            <span className="font-mono text-[10px] tabular-nums text-[var(--text-faint)]">
+              {inboxItems.length} items
+            </span>
+          </div>
+
+          {inboxItems.length === 0 ? (
+            <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+              <p className="text-[13px] font-medium text-[var(--text-primary)]">Inbox clear</p>
+              <p className="mt-1 text-[12px] text-[var(--text-muted)]">
+                Capture anything above to stage it for triage.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--border-subtle)] overflow-y-auto max-h-[540px]">
+              {inboxItems.map((entry) => {
+                const isSelected = selectedEntry?.id === entry.id;
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => setSelectedId(entry.id)}
+                    className={`flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[var(--bg-active)] border-l-2 border-l-[var(--accent-primary)]'
+                        : 'hover:bg-[var(--bg-hover)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                        {entry.title}
+                      </span>
+                      <span className="font-mono text-[10px] tabular-nums text-[var(--text-faint)] shrink-0">
+                        {entry.createdDate}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                      <span>{entry.topic || 'General'}</span>
+                      <span>·</span>
+                      <span>{areaNameOf(entry.areaId)}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Right Triage Reader */}
+        <div className="lg:col-span-7 flex flex-col justify-between p-6">
+          {!selectedEntry ? (
+            <div className="flex flex-1 flex-col items-center justify-center text-center py-12">
+              <p className="text-[13px] text-[var(--text-muted)]">
+                Select an inbox item on the left to inspect and triage it.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              <div className="space-y-2 border-b border-[var(--border-subtle)] pb-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                    {selectedEntry.topic || 'General'} · {areaNameOf(selectedEntry.areaId)}
+                  </span>
+                  <span className="font-mono text-[11px] tabular-nums text-[var(--text-faint)]">
+                    Captured {selectedEntry.createdDate}
                   </span>
                 </div>
-              );
-            })}
-
-            {inboxItems.length === 0 && (
-              <div className="pointer-events-none absolute inset-0 grid place-items-center">
-                <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-faint)]">
-                  Comet belt clear · Capture above
-                </p>
+                <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+                  {selectedEntry.title}
+                </h2>
               </div>
-            )}
-          </div>
-        )}
-      </SpatialViewportStage>
 
-      {/* Glass HUD Triage Inspector */}
-      <GlassHudDrawer
-        open={Boolean(selectedEntry)}
-        onClose={() => setSelectedId(null)}
-        badge={selectedEntry ? `Comet · ${selectedEntry.topic || 'General'}` : undefined}
-        title={selectedEntry?.title ?? ''}
-        subtitle={selectedEntry?.createdDate}
-      >
-        {selectedEntry && (
-          <div className="space-y-4">
-            {selectedEntry.body && (
-              <p className="rounded-xl bg-[rgba(255,248,238,0.04)] p-3.5 text-[13px] leading-relaxed text-[var(--text-secondary)]">
-                {selectedEntry.body}
-              </p>
-            )}
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={(e) => triageEntry(selectedEntry, 'task', e.currentTarget)}
-                className="rounded-full bg-[var(--accent-primary)] py-2 font-mono text-[10.5px] font-semibold uppercase text-[var(--text-on-accent)] cursor-pointer"
-              >
-                → Task Orb
-              </button>
-              <button
-                type="button"
-                onClick={(e) => triageEntry(selectedEntry, 'project', e.currentTarget)}
-                className="rounded-full bg-[rgba(255,248,238,0.09)] py-2 font-mono text-[10.5px] uppercase text-[var(--text-primary)] cursor-pointer"
-              >
-                → Project Sun
-              </button>
-              <button
-                type="button"
-                onClick={(e) => triageEntry(selectedEntry, 'note', e.currentTarget)}
-                className="rounded-full bg-[rgba(107,158,126,0.2)] py-2 font-mono text-[10.5px] uppercase text-[var(--semantic-success)] cursor-pointer"
-              >
-                → Vault Note
-              </button>
-              <button
-                type="button"
-                onClick={(e) => triageEntry(selectedEntry, 'delete', e.currentTarget)}
-                className="rounded-full bg-[var(--semantic-danger-soft)] py-2 font-mono text-[10.5px] uppercase text-[var(--semantic-danger)] cursor-pointer"
-              >
-                Dissolve
-              </button>
+              <div className="min-h-[140px] rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)] p-4">
+                {selectedEntry.body ? (
+                  <p className="whitespace-pre-wrap text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
+                    {selectedEntry.body}
+                  </p>
+                ) : (
+                  <p className="text-[12.5px] text-[var(--text-faint)]">
+                    No extended notes attached to this capture.
+                  </p>
+                )}
+                {selectedEntry.url && (
+                  <a
+                    href={selectedEntry.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-3 inline-flex items-center gap-1 font-mono text-[11px] text-[var(--accent-primary)] hover:underline"
+                  >
+                    {selectedEntry.url} <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
+
+              <div className="space-y-2.5 pt-2 border-t border-[var(--border-subtle)]">
+                <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                  Triage Actions
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => triageEntry(selectedEntry, 'task')}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-[4px] bg-[var(--accent-primary)] px-3 text-[12px] font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] transition-colors cursor-pointer"
+                  >
+                    <CheckSquare className="h-3.5 w-3.5" /> Promote → Task
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => triageEntry(selectedEntry, 'project')}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                  >
+                    <FolderKanban className="h-3.5 w-3.5" /> Promote → Project
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => triageEntry(selectedEntry, 'note')}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" /> Save → Vault Note
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => triageEntry(selectedEntry, 'resource')}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] px-3 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                  >
+                    Save → Resource
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => triageEntry(selectedEntry, 'delete')}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] px-3 text-[12px] text-[var(--text-muted)] hover:border-[var(--semantic-danger)] hover:text-[var(--semantic-danger)] transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Discard
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        )}
-      </GlassHudDrawer>
+          )}
+        </div>
+      </section>
     </div>
   );
 };
@@ -355,57 +372,54 @@ interface VaultViewProps {
   onDeleteVault: (entryId: string) => void;
 }
 
-const VAULT_CLUSTER_META: Array<{ kind: VaultKind; label: string; color: string }> = [
-  { kind: 'note', label: 'Notes', color: 'var(--accent-primary)' },
-  { kind: 'idea', label: 'Ideas', color: 'var(--entity-life)' },
-  { kind: 'resource', label: 'Resources', color: 'var(--entity-student)' },
-  { kind: 'book', label: 'Books', color: 'var(--entity-agency)' },
-  { kind: 'journal', label: 'Journal', color: 'var(--entity-finance)' },
+const VAULT_CLUSTER_META: Array<{ kind: VaultKind; label: string }> = [
+  { kind: 'note', label: 'Notes' },
+  { kind: 'idea', label: 'Ideas' },
+  { kind: 'resource', label: 'Resources' },
+  { kind: 'book', label: 'Books' },
+  { kind: 'journal', label: 'Journal' },
 ];
 
 export const VaultView: React.FC<VaultViewProps> = ({
   entries,
+  projects,
   onAddVault,
   onUpdateVault,
   onToggleFavorite,
   onDeleteVault,
 }) => {
   const [search, setSearch] = useState('');
-  const [activeCluster, setActiveCluster] = useState<'all' | VaultKind>('all');
+  const [activeCluster, setActiveCluster] = useState<'all' | 'favorites' | VaultKind>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [draggingCometId, setDraggingCometId] = useState<string | null>(null);
-  const [hoverClusterKind, setHoverClusterKind] = useState<VaultKind | null>(null);
 
   // Create draft
   const [draftTitle, setDraftTitle] = useState('');
   const [draftKind, setDraftKind] = useState<VaultKind>('note');
   const [draftTopic, setDraftTopic] = useState('Strategy');
+  const [draftAreaId, setDraftAreaId] = useState('personal_dev');
+  const [draftUrl, setDraftUrl] = useState('');
   const [draftBody, setDraftBody] = useState('');
 
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const [dims, setDims] = useState({ width: 1100, height: 660 });
-
-  useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    const measure = () => {
-      const r = el.getBoundingClientRect();
-      if (r.width > 120) {
-        setDims({ width: Math.round(r.width), height: Math.max(640, Math.round(r.height)) });
-      }
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+  const allKnowledgeNotes = useMemo(
+    () =>
+      entries.filter(
+        (e) => e.kind !== 'inbox' && e.kind !== 'contact' && e.kind !== 'health',
+      ),
+    [entries],
+  );
 
   const vaultNotes = useMemo(
     () =>
-      entries.filter((e) => {
-        if (e.kind === 'inbox' || e.kind === 'contact' || e.kind === 'health') return false;
-        if (activeCluster !== 'all' && e.kind !== activeCluster) return false;
+      allKnowledgeNotes.filter((e) => {
+        if (activeCluster === 'favorites' && !e.favorite) return false;
+        if (
+          activeCluster !== 'all' &&
+          activeCluster !== 'favorites' &&
+          e.kind !== activeCluster
+        ) {
+          return false;
+        }
         if (
           search.trim() &&
           !(e.title + ' ' + e.body + ' ' + e.topic)
@@ -416,494 +430,442 @@ export const VaultView: React.FC<VaultViewProps> = ({
         }
         return true;
       }),
-    [activeCluster, entries, search],
-  );
-
-  const inboxComets = useMemo(
-    () => entries.filter((e) => e.kind === 'inbox').slice(0, 8),
-    [entries],
+    [activeCluster, allKnowledgeNotes, search],
   );
 
   const selectedNote = useMemo(
-    () => entries.find((e) => e.id === selectedId) ?? null,
-    [entries, selectedId],
+    () => vaultNotes.find((e) => e.id === selectedId) ?? vaultNotes[0] ?? null,
+    [selectedId, vaultNotes],
   );
 
-  // Compute cluster centers + note node anchors
-  const { bodySeeds, clusterCenters } = useMemo(() => {
-    const cx = dims.width / 2;
-    const cy = dims.height / 2;
-    const centers = new Map<VaultKind, { x: number; y: number; color: string; label: string }>();
-    const rx = Math.min(310, dims.width * 0.29);
-    const ry = Math.min(185, dims.height * 0.27);
-
-    VAULT_CLUSTER_META.forEach((meta, idx) => {
-      const angle = -Math.PI / 2 + (idx / VAULT_CLUSTER_META.length) * Math.PI * 2;
-      centers.set(meta.kind, {
-        x: cx + Math.cos(angle) * rx,
-        y: cy + Math.sin(angle) * ry,
-        color: meta.color,
-        label: meta.label,
-      });
-    });
-
-    const seeds: PhysicsBodySeed[] = vaultNotes.slice(0, 26).map((note, idx) => {
-      const cluster = centers.get(note.kind) ?? { x: cx, y: cy };
-      const siblings = vaultNotes.filter((n) => n.kind === note.kind);
-      const sIdx = Math.max(0, siblings.findIndex((n) => n.id === note.id));
-      const angle = (sIdx / Math.max(1, siblings.length)) * Math.PI * 2 + idx * 0.2;
-      const dist = 58 + (sIdx % 3) * 26;
-      return {
-        id: note.id,
-        anchorX: cluster.x + Math.cos(angle) * dist,
-        anchorY: cluster.y + Math.sin(angle) * (dist * 0.8),
-        radius: note.favorite ? 28 : 22,
-        orbitRadius: 9,
-        orbitSpeed: 0.36 + (idx % 5) * 0.08,
-        phase: idx * 1.1,
-      };
-    });
-
-    return { bodySeeds: seeds, clusterCenters: centers };
-  }, [dims.height, dims.width, vaultNotes]);
-
-  const { positions, setPointer } = useSpatialPhysics({
-    bodies: bodySeeds,
-    width: dims.width,
-    height: dims.height,
-    attractCursor: true,
-    magneticRadius: 165,
-    magneticForce: 0.04,
-  });
-
-  const handleAbsorbComet = (entryId: string, kind: VaultKind, el?: HTMLElement | null) => {
-    onUpdateVault(entryId, { kind, status: 'active' });
-    dispatchShockwaveFromElement(el, { tone: 'accent', count: 18 });
-    setDraggingCometId(null);
-    setHoverClusterKind(null);
-  };
+  // Compute connected backlinks (same topic or same life area, excluding self)
+  const backlinks = useMemo(() => {
+    if (!selectedNote) return { relatedNotes: [] as VaultEntry[], relatedProjects: [] as ProjectOrGoal[] };
+    const topicLower = selectedNote.topic.trim().toLowerCase();
+    const relatedNotes = allKnowledgeNotes
+      .filter(
+        (n) =>
+          n.id !== selectedNote.id &&
+          ((topicLower && n.topic.trim().toLowerCase() === topicLower) ||
+            (selectedNote.areaId && n.areaId === selectedNote.areaId)),
+      )
+      .slice(0, 5);
+    const relatedProjects = projects
+      .filter((p) => selectedNote.areaId && p.areaId === selectedNote.areaId && p.status !== 'completed')
+      .slice(0, 3);
+    return { relatedNotes, relatedProjects };
+  }, [allKnowledgeNotes, projects, selectedNote]);
 
   const handleCreateNote = (event: React.FormEvent) => {
     event.preventDefault();
     const clean = draftTitle.trim();
     if (!clean) return;
+    const newId = makeSafeId('vault');
     onAddVault({
-      id: makeSafeId('vault'),
+      id: newId,
       kind: draftKind,
       title: clean,
       body: draftBody.trim(),
       topic: draftTopic.trim() || 'General',
-      areaId: 'knowledge',
+      url: draftUrl.trim() || undefined,
+      areaId: draftAreaId,
       favorite: false,
       status: 'active',
       createdDate: toLocalIsoDate(),
     });
     setDraftTitle('');
     setDraftBody('');
+    setDraftUrl('');
     setCreateOpen(false);
-    dispatchShockwave({
-      x: window.innerWidth / 2,
-      y: window.innerHeight / 2.4,
-      tone: 'accent',
-      count: 14,
-    });
+    setSelectedId(newId);
   };
 
+  const favoritesCount = useMemo(
+    () => allKnowledgeNotes.filter((n) => n.favorite).length,
+    [allKnowledgeNotes],
+  );
+
   return (
-    <div ref={stageRef} className="oryn-module oryn-module--vault">
-      <SpatialViewportStage
-        minHeight={660}
-        enablePanZoom
-        ariaLabel="Zero-Gravity Thought Nebula"
-        topLeftHud={
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="rounded-2xl bg-[rgba(10,10,15,0.68)] px-4 py-2.5 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,248,238,0.07)]">
-              <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-[var(--accent-primary)]">
-                05 / THOUGHT NEBULA
-              </p>
-              <h1 className="mt-0.5 text-[16px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-                Zero-Gravity Knowledge Vault
-              </h1>
-            </div>
-
-            <div className="flex items-center gap-2 rounded-full bg-[rgba(10,10,15,0.68)] px-3.5 py-1.5 backdrop-blur-xl">
-              <Search className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search nebula..."
-                className="w-32 sm:w-44 bg-transparent text-[12px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-faint)]"
-              />
-            </div>
-          </div>
-        }
-        topRightHud={
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="hidden md:inline-flex rounded-full bg-[rgba(10,10,15,0.68)] p-1 backdrop-blur-xl">
-              <button
-                type="button"
-                onClick={() => setActiveCluster('all')}
-                className={`rounded-full px-2.5 py-1 font-mono text-[10px] uppercase cursor-pointer ${
-                  activeCluster === 'all'
-                    ? 'bg-[rgba(200,155,110,0.2)] text-[var(--text-primary)]'
-                    : 'text-[var(--text-muted)]'
-                }`}
-              >
-                All
-              </button>
-              {VAULT_CLUSTER_META.map((c) => (
-                <button
-                  key={c.kind}
-                  type="button"
-                  onClick={() => setActiveCluster(c.kind)}
-                  className={`rounded-full px-2.5 py-1 font-mono text-[10px] uppercase cursor-pointer ${
-                    activeCluster === c.kind
-                      ? 'bg-[rgba(200,155,110,0.2)] text-[var(--text-primary)]'
-                      : 'text-[var(--text-muted)]'
-                  }`}
-                >
-                  {c.label}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-3.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] cursor-pointer"
-            >
-              <Plus size={13} /> New Thought
-            </button>
-          </div>
-        }
-        bottomHud={
-          inboxComets.length > 0 ? (
-            <div className="flex flex-wrap items-center justify-center gap-2 rounded-2xl bg-[rgba(10,10,15,0.74)] px-4 py-2 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,248,238,0.08)]">
-              <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-[var(--accent-primary)]">
-                Drag Inbox Comets into Clusters
-              </span>
-              {inboxComets.map((comet) => (
-                <div
-                  key={comet.id}
-                  draggable
-                  onDragStart={(event) => {
-                    setDraggingCometId(comet.id);
-                    event.dataTransfer.setData('text/plain', comet.id);
-                  }}
-                  onDragEnd={() => {
-                    setDraggingCometId(null);
-                    setHoverClusterKind(null);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-[rgba(200,155,110,0.16)] px-2.5 py-1 text-[11px] text-[var(--text-primary)] cursor-grab active:cursor-grabbing"
-                >
-                  <Sparkles className="h-3 w-3 text-[var(--accent-primary)]" />
-                  <span className="max-w-[130px] truncate">{comet.title}</span>
-                </div>
-              ))}
-            </div>
-          ) : null
-        }
-      >
-        {({ width, height }) => (
-          <div
-            className="relative h-full w-full"
-            style={{ minHeight: height }}
-            onPointerMove={(event) => {
-              const r = event.currentTarget.getBoundingClientRect();
-              setPointer(event.clientX - r.left, event.clientY - r.top, true);
-            }}
-            onPointerLeave={() => setPointer(width / 2, height / 2, false)}
+    <div className="oryn-module oryn-module--vault space-y-6">
+      <ViewHeader
+        entity="vault"
+        icon={<BookOpen className="h-5 w-5" strokeWidth={1.6} />}
+        title="Knowledge Vault"
+        subtitle="Split-pane editorial knowledge base, topic taxonomy, and solid-line project backlinks."
+        rightSlot={
+          <button
+            type="button"
+            onClick={() => setCreateOpen(true)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-[4px] bg-[var(--accent-primary)] px-3 text-[12.5px] font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] transition-colors cursor-pointer whitespace-nowrap"
           >
-            {/* Nebula SVG Filaments connecting same-topic notes */}
-            <svg
-              className="pointer-events-none absolute inset-0 h-full w-full"
-              viewBox={`0 0 ${width} ${height}`}
-              aria-hidden="true"
+            <Plus className="h-3.5 w-3.5" strokeWidth={2} /> New Entry
+          </button>
+        }
+      />
+
+      <HeroMetricsRow
+        items={[
+          { label: 'Entries', value: allKnowledgeNotes.length },
+          { label: 'Favorites', value: favoritesCount },
+          {
+            label: 'Topics',
+            value: new Set(allKnowledgeNotes.map((n) => n.topic.trim()).filter(Boolean)).size,
+          },
+          {
+            label: 'Inbox Waiting',
+            value: entries.filter((e) => e.kind === 'inbox').length,
+          },
+        ]}
+      />
+
+      {/* Filter & Search Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
+          {(
+            [
+              { id: 'all', label: 'All' },
+              { id: 'favorites', label: 'Favorites' },
+              ...VAULT_CLUSTER_META.map((c) => ({ id: c.kind, label: c.label })),
+            ] as Array<{ id: 'all' | 'favorites' | VaultKind; label: string }>
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveCluster(tab.id)}
+              className={`h-7 rounded-[3px] px-2.5 font-mono text-[10px] uppercase tracking-[0.06em] transition-colors cursor-pointer ${
+                activeCluster === tab.id
+                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
             >
-              {vaultNotes.map((note, idx) => {
-                const pos = positions[note.id];
-                const cluster = clusterCenters.get(note.kind);
-                if (!pos || !cluster) return null;
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="relative flex items-center">
+          <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search notes, topics..."
+            className="ui-input h-8 w-56 pl-8 pr-3 text-[12px]"
+          />
+        </div>
+      </div>
+
+      {/* Split-Pane Editorial Reader */}
+      <section
+        aria-label="Knowledge vault editorial reader"
+        className="grid grid-cols-1 lg:grid-cols-12 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden min-h-[540px]"
+      >
+        {/* Left Navigation Index */}
+        <div className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-[var(--border-subtle)] flex flex-col">
+          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sunken)] px-4 py-2.5">
+            <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+              Index
+            </span>
+            <span className="font-mono text-[10px] tabular-nums text-[var(--text-faint)]">
+              {vaultNotes.length} matching
+            </span>
+          </div>
+
+          {vaultNotes.length === 0 ? (
+            <div className="p-8 text-center text-[12.5px] text-[var(--text-muted)]">
+              No vault entries match this filter.
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--border-subtle)] overflow-y-auto max-h-[600px]">
+              {vaultNotes.map((note) => {
+                const isSelected = selectedNote?.id === note.id;
                 return (
-                  <g key={`nb-${note.id}`}>
-                    <line
-                      x1={cluster.x}
-                      y1={cluster.y}
-                      x2={pos.x}
-                      y2={pos.y}
-                      stroke={cluster.color}
-                      strokeOpacity={0.22}
-                      strokeWidth={1}
-                    />
-                    {idx > 0 && vaultNotes[idx - 1].topic === note.topic && positions[vaultNotes[idx - 1].id] && (
-                      <line
-                        x1={positions[vaultNotes[idx - 1].id].x}
-                        y1={positions[vaultNotes[idx - 1].id].y}
-                        x2={pos.x}
-                        y2={pos.y}
-                        stroke="rgba(255,248,238,0.16)"
-                        strokeDasharray="3 6"
-                      />
-                    )}
-                  </g>
+                  <button
+                    key={note.id}
+                    type="button"
+                    onClick={() => setSelectedId(note.id)}
+                    className={`flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[var(--bg-active)] border-l-2 border-l-[var(--accent-primary)]'
+                        : 'hover:bg-[var(--bg-hover)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                        {note.title}
+                      </span>
+                      {note.favorite && (
+                        <Star className="h-3 w-3 shrink-0 fill-current text-[var(--accent-primary)]" />
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-faint)]">
+                      <span className="truncate">
+                        {note.kind} · {note.topic}
+                      </span>
+                      <span className="tabular-nums shrink-0">{note.createdDate}</span>
+                    </div>
+                  </button>
                 );
               })}
-            </svg>
+            </div>
+          )}
+        </div>
 
-            {/* Gravity Cluster Wells (Drop targets for Inbox Comets) */}
-            {VAULT_CLUSTER_META.map((meta) => {
-              const center = clusterCenters.get(meta.kind);
-              if (!center) return null;
-              const isDropHover = hoverClusterKind === meta.kind;
-              return (
-                <div
-                  key={meta.kind}
-                  data-spatial-interactive="true"
-                  onDragOver={(event) => {
-                    event.preventDefault();
-                    setHoverClusterKind(meta.kind);
-                  }}
-                  onDragLeave={() => setHoverClusterKind((prev) => (prev === meta.kind ? null : prev))}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    const cometId = event.dataTransfer.getData('text/plain') || draggingCometId;
-                    if (cometId) handleAbsorbComet(cometId, meta.kind, event.currentTarget);
-                  }}
-                  style={{ left: center.x, top: center.y }}
-                  className={`absolute z-10 -translate-x-1/2 -translate-y-1/2 flex h-24 w-24 flex-col items-center justify-center rounded-full transition-all ${
-                    isDropHover ? 'scale-125' : ''
-                  }`}
-                >
-                  <div
-                    className="grid h-14 w-14 place-items-center rounded-full backdrop-blur-xl"
-                    style={{
-                      background: `radial-gradient(circle, color-mix(in oklab, ${meta.color} 28%, transparent), rgba(10,10,16,0.75))`,
-                      boxShadow: isDropHover
-                        ? `0 0 42px ${meta.color}`
-                        : `0 0 24px color-mix(in oklab, ${meta.color} 22%, transparent)`,
-                    }}
-                  >
-                    <span className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.12em] text-[var(--text-primary)]">
-                      {meta.label}
-                    </span>
+        {/* Right Live Editor + Solid-Line Backlink Tree */}
+        <div className="lg:col-span-8 flex flex-col divide-y divide-[var(--border-subtle)]">
+          {!selectedNote ? (
+            <div className="flex flex-1 flex-col items-center justify-center p-10 text-center">
+              <p className="text-[13px] text-[var(--text-muted)]">
+                Select an entry on the left or create a new knowledge record.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                    <span>{selectedNote.kind}</span>
+                    <span>·</span>
+                    <span>Created {selectedNote.createdDate}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onToggleFavorite(selectedNote.id)}
+                      aria-label="Toggle favorite"
+                      className={`grid h-7 w-7 place-items-center rounded-[4px] border border-[var(--border-subtle)] cursor-pointer ${
+                        selectedNote.favorite
+                          ? 'bg-[var(--bg-active)] text-[var(--accent-primary)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <Star className={`h-3.5 w-3.5 ${selectedNote.favorite ? 'fill-current' : ''}`} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDeleteVault(selectedNote.id);
+                        setSelectedId(null);
+                      }}
+                      aria-label="Delete entry"
+                      className="grid h-7 w-7 place-items-center rounded-[4px] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:border-[var(--semantic-danger)] hover:text-[var(--semantic-danger)] cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
-              );
-            })}
 
-            {/* Floating Thought Stars */}
-            {vaultNotes.map((note) => {
-              const pos = positions[note.id];
-              if (!pos) return null;
-              const cluster = clusterCenters.get(note.kind);
-              const color = cluster?.color ?? 'var(--accent-primary)';
-
-              return (
-                <button
-                  key={note.id}
-                  type="button"
-                  data-spatial-interactive="true"
-                  onClick={() => setSelectedId(note.id)}
-                  style={{ left: pos.x, top: pos.y }}
-                  className="group absolute z-20 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center cursor-pointer"
-                >
-                  <span
-                    className="grid h-9 w-9 place-items-center rounded-full backdrop-blur-xl transition-transform group-hover:scale-125"
-                    style={{
-                      background: `radial-gradient(circle at 30% 30%, color-mix(in oklab, ${color} 35%, transparent), rgba(12,12,18,0.88))`,
-                      boxShadow: `0 8px 20px rgba(0,0,0,0.72), inset 0 1px 0 rgba(255,248,238,0.16)`,
-                    }}
-                  >
-                    {note.favorite ? (
-                      <Star className="h-3.5 w-3.5 fill-current" style={{ color }} />
-                    ) : (
-                      <span
-                        className="h-2 w-2 rounded-full"
-                        style={{ backgroundColor: color, boxShadow: `0 0 10px ${color}` }}
-                      />
-                    )}
-                  </span>
-                  <span className="mt-1 max-w-[130px] truncate rounded-full bg-[rgba(8,8,12,0.82)] px-2 py-0.5 text-[10.5px] text-[var(--text-primary)] backdrop-blur-md">
-                    {note.title}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </SpatialViewportStage>
-
-      {/* Distraction-Free Floating Glass Note Editor */}
-      <GlassHudDrawer
-        open={Boolean(selectedNote)}
-        onClose={() => setSelectedId(null)}
-        badge={selectedNote ? `${selectedNote.kind} · ${selectedNote.topic}` : undefined}
-        title={selectedNote?.title ?? ''}
-        widthClassName="max-w-[520px]"
-        headerActions={
-          selectedNote ? (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => onToggleFavorite(selectedNote.id)}
-                aria-label="Toggle favorite"
-                className={`grid h-8 w-8 place-items-center rounded-full bg-[rgba(255,248,238,0.06)] cursor-pointer ${
-                  selectedNote.favorite ? 'text-[var(--accent-primary)]' : 'text-[var(--text-muted)]'
-                }`}
-              >
-                <Star className={`h-3.5 w-3.5 ${selectedNote.favorite ? 'fill-current' : ''}`} />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onDeleteVault(selectedNote.id);
-                  setSelectedId(null);
-                }}
-                aria-label="Delete note"
-                className="grid h-8 w-8 place-items-center rounded-full bg-[var(--semantic-danger-soft)] text-[var(--semantic-danger)] cursor-pointer"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ) : null
-        }
-      >
-        {selectedNote && (
-          <div className="space-y-4">
-            <label className="block space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                Title
-              </span>
-              <input
-                value={selectedNote.title}
-                onChange={(event) => onUpdateVault(selectedNote.id, { title: event.target.value })}
-                className="w-full rounded-xl bg-[rgba(255,248,238,0.05)] px-3.5 py-2.5 text-[14px] font-medium text-[var(--text-primary)] outline-none"
-              />
-            </label>
-
-            <div className="grid grid-cols-2 gap-3">
-              <label className="space-y-1">
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                  Cluster
-                </span>
-                <select
-                  value={selectedNote.kind}
-                  onChange={(event) =>
-                    onUpdateVault(selectedNote.id, { kind: event.target.value as VaultKind })
-                  }
-                  className="w-full rounded-xl bg-[rgba(255,248,238,0.05)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
-                >
-                  {VAULT_CLUSTER_META.map((c) => (
-                    <option key={c.kind} value={c.kind} className="bg-[#101014]">{c.label}</option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="space-y-1">
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                  Topic Gravity
-                </span>
                 <input
-                  value={selectedNote.topic}
-                  onChange={(event) => onUpdateVault(selectedNote.id, { topic: event.target.value })}
-                  className="w-full rounded-xl bg-[rgba(255,248,238,0.05)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
+                  value={selectedNote.title}
+                  onChange={(event) => onUpdateVault(selectedNote.id, { title: event.target.value })}
+                  className="w-full border-b border-transparent bg-transparent pb-1 text-[19px] font-semibold tracking-[-0.02em] text-[var(--text-primary)] outline-none focus:border-[var(--border-default)]"
                 />
-              </label>
-            </div>
 
-            <label className="block space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                Thought Markdown
-              </span>
-              <textarea
-                rows={10}
-                value={selectedNote.body}
-                onChange={(event) => onUpdateVault(selectedNote.id, { body: event.target.value })}
-                placeholder="Write freely in open obsidian glass..."
-                className="w-full rounded-2xl bg-[rgba(255,248,238,0.04)] p-4 text-[13.5px] leading-relaxed text-[var(--text-primary)] outline-none"
-              />
-            </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <select
+                    value={selectedNote.kind}
+                    onChange={(event) =>
+                      onUpdateVault(selectedNote.id, { kind: event.target.value as VaultKind })
+                    }
+                    className="ui-input px-2.5 py-1.5 font-mono text-[11px] bg-[var(--bg-sunken)] cursor-pointer"
+                  >
+                    {VAULT_CLUSTER_META.map((c) => (
+                      <option key={c.kind} value={c.kind}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    value={selectedNote.topic}
+                    onChange={(event) => onUpdateVault(selectedNote.id, { topic: event.target.value })}
+                    placeholder="Topic"
+                    className="ui-input px-2.5 py-1.5 font-mono text-[11px]"
+                  />
+                  <select
+                    value={selectedNote.areaId}
+                    onChange={(event) => onUpdateVault(selectedNote.id, { areaId: event.target.value })}
+                    className="ui-input px-2.5 py-1.5 font-mono text-[11px] bg-[var(--bg-sunken)] cursor-pointer"
+                  >
+                    {LIFE_AREAS.map((area) => (
+                      <option key={area.id} value={area.id}>
+                        {area.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-            {selectedNote.url && (
-              <a
-                href={selectedNote.url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--accent-primary)] hover:underline"
-              >
-                Open Source Link <ArrowUpRight className="h-3.5 w-3.5" />
-              </a>
-            )}
-          </div>
-        )}
-      </GlassHudDrawer>
+                <textarea
+                  rows={11}
+                  value={selectedNote.body}
+                  onChange={(event) => onUpdateVault(selectedNote.id, { body: event.target.value })}
+                  placeholder="Write structured notes, synthesis, or reference summaries..."
+                  className="ui-input w-full p-3.5 text-[13.5px] leading-relaxed"
+                />
 
-      {/* New Thought Drawer */}
-      <GlassHudDrawer
+                {selectedNote.url && (
+                  <a
+                    href={selectedNote.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[var(--accent-primary)] hover:underline"
+                  >
+                    Open Source URL <ArrowUpRight className="h-3.5 w-3.5" />
+                  </a>
+                )}
+              </div>
+
+              {/* Solid-Line Backlink Tree */}
+              <div className="bg-[var(--bg-sunken)] px-5 py-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                    <Network className="h-3.5 w-3.5" /> Backlink Context Tree
+                  </span>
+                  <span className="font-mono text-[10px] tabular-nums text-[var(--text-faint)]">
+                    {backlinks.relatedNotes.length} notes · {backlinks.relatedProjects.length} projects
+                  </span>
+                </div>
+
+                {backlinks.relatedNotes.length === 0 && backlinks.relatedProjects.length === 0 ? (
+                  <p className="text-[12px] text-[var(--text-faint)]">
+                    No matching topic or area backlinks yet.
+                  </p>
+                ) : (
+                  <div className="relative pl-4">
+                    {/* Solid 1px vertical stem */}
+                    <div className="absolute left-1.5 top-2 bottom-2 w-px bg-[var(--border-default)]" />
+                    <div className="space-y-1.5">
+                      {backlinks.relatedProjects.map((proj) => (
+                        <div key={proj.id} className="relative flex items-center gap-2 text-[12px]">
+                          <span className="absolute -left-2.5 top-1/2 h-px w-2.5 bg-[var(--border-default)]" />
+                          <span className="font-mono text-[9.5px] uppercase text-[var(--text-muted)]">
+                            Project
+                          </span>
+                          <span className="truncate font-medium text-[var(--text-primary)]">
+                            {proj.title}
+                          </span>
+                        </div>
+                      ))}
+                      {backlinks.relatedNotes.map((rel) => (
+                        <button
+                          key={rel.id}
+                          type="button"
+                          onClick={() => setSelectedId(rel.id)}
+                          className="relative flex w-full items-center gap-2 text-left text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                        >
+                          <span className="absolute -left-2.5 top-1/2 h-px w-2.5 bg-[var(--border-default)]" />
+                          <span className="font-mono text-[9.5px] uppercase text-[var(--text-faint)]">
+                            {rel.kind}
+                          </span>
+                          <span className="truncate hover:underline">{rel.title}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </section>
+
+      {/* New Knowledge Entry Drawer */}
+      <SlideOverDrawer
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        badge="Nebula Seed"
-        title="Release New Thought"
+        title="New Knowledge Entry"
       >
         <form onSubmit={handleCreateNote} className="space-y-4">
           <label className="block space-y-1.5">
-            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+            <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
               Title
             </span>
             <input
               autoFocus
               value={draftTitle}
               onChange={(event) => setDraftTitle(event.target.value)}
-              placeholder="Mental model, synthesis, book highlight..."
-              className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3.5 py-2.5 text-[13.5px] text-[var(--text-primary)] outline-none"
+              placeholder="Mental model, architecture synthesis, book highlight..."
+              className="ui-input w-full px-3 py-2 text-[13.5px]"
             />
           </label>
-          <div className="grid grid-cols-2 gap-3">
+
+          <div className="grid grid-cols-3 gap-2.5">
             <label className="space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                Cluster
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                Type
               </span>
               <select
                 value={draftKind}
                 onChange={(event) => setDraftKind(event.target.value as VaultKind)}
-                className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
+                className="ui-input w-full px-2.5 py-2 text-[12px] bg-[var(--bg-floating)]"
               >
                 {VAULT_CLUSTER_META.map((c) => (
-                  <option key={c.kind} value={c.kind} className="bg-[#101014]">{c.label}</option>
+                  <option key={c.kind} value={c.kind}>
+                    {c.label}
+                  </option>
                 ))}
               </select>
             </label>
             <label className="space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                 Topic
               </span>
               <input
                 value={draftTopic}
                 onChange={(event) => setDraftTopic(event.target.value)}
-                className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
+                className="ui-input w-full px-2.5 py-2 text-[12px]"
               />
             </label>
+            <label className="space-y-1">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                Area
+              </span>
+              <select
+                value={draftAreaId}
+                onChange={(event) => setDraftAreaId(event.target.value)}
+                className="ui-input w-full px-2.5 py-2 text-[12px] bg-[var(--bg-floating)]"
+              >
+                {LIFE_AREAS.map((area) => (
+                  <option key={area.id} value={area.id}>
+                    {area.name}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
-          <label className="block space-y-1">
-            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+
+          <label className="block space-y-1.5">
+            <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+              Source URL (optional)
+            </span>
+            <input
+              value={draftUrl}
+              onChange={(event) => setDraftUrl(event.target.value)}
+              placeholder="https://..."
+              className="ui-input w-full px-3 py-2 font-mono text-[12px]"
+            />
+          </label>
+
+          <label className="block space-y-1.5">
+            <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
               Body
             </span>
             <textarea
-              rows={6}
+              rows={7}
               value={draftBody}
               onChange={(event) => setDraftBody(event.target.value)}
-              className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] p-3 text-[13px] text-[var(--text-primary)] outline-none"
+              className="ui-input w-full p-3 text-[13px]"
             />
           </label>
+
           <button
             type="submit"
             disabled={!draftTitle.trim()}
-            className="w-full rounded-full bg-[var(--accent-primary)] py-2.5 font-mono text-[11px] font-semibold uppercase text-[var(--text-on-accent)] disabled:opacity-40 cursor-pointer"
+            className="w-full h-9 rounded-[4px] bg-[var(--accent-primary)] font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] disabled:opacity-40 cursor-pointer"
           >
-            Release into Nebula
+            Save to Vault
           </button>
         </form>
-      </GlassHudDrawer>
+      </SlideOverDrawer>
     </div>
   );
 };

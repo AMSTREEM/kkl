@@ -456,7 +456,7 @@ export const PerformanceStudio: React.FC<PerformanceStudioProps> = ({
                 data={analytics.activitySeries}
                 margin={{ top: 8, right: 6, left: -18, bottom: 0 }}
               >
-                <CartesianGrid strokeDasharray="3 4" vertical={false} stroke="var(--border-subtle)" />
+                <CartesianGrid vertical={false} stroke="var(--border-subtle)" />
                 <XAxis
                   dataKey="label"
                   tick={{ fill: 'var(--text-muted)', fontSize: 10, fontFamily: 'var(--font-mono)' }}

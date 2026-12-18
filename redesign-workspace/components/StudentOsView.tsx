@@ -1,37 +1,18 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Check,
   Clock,
   Flame,
   GraduationCap,
-  Pencil,
   Plus,
   Search,
-  Sparkles,
   Trash2,
-  TrendingUp,
 } from 'lucide-react';
-import { motion } from 'motion/react';
 import { GpaScale, StudentCourse, TaskItem } from '../types/os';
-import {
-  calculateGPA,
-  computeCourseRingSegments,
-  makeSafeId,
-  toLocalIsoDate,
-} from '../utils/osLogic';
+import { calculateGPA, makeSafeId, toLocalIsoDate } from '../utils/osLogic';
 import { DEFAULT_PREFERENCES, WorkspacePreferences } from '../utils/preferences';
+import { HeroMetricsRow, SlideOverDrawer, ViewHeader } from './DesignSystem';
 import { FocusPomodoroWidget } from './FocusPomodoroWidget';
-import { AcademicTrajectoryChart } from './VisualCharts';
-import {
-  dispatchShockwave,
-  dispatchShockwaveFromElement,
-  GlassHudDrawer,
-  PhysicsBodySeed,
-  RadialActionRing,
-  RadialRingAction,
-  SpatialViewportStage,
-  useSpatialPhysics,
-} from './SpatialPhysicsEngine';
 
 interface StudentOsViewProps {
   courses: StudentCourse[];
@@ -60,48 +41,6 @@ const GRADE_OPTIONS_4: { letter: string; points: number }[] = [
   { letter: 'C / 2.0', points: 2.0 },
 ];
 
-const SEGMENT_COLORS = [
-  'var(--entity-student)',
-  'var(--accent-primary)',
-  'var(--entity-agency)',
-  'var(--entity-life)',
-  'var(--semantic-success)',
-];
-
-function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
-  const rad = ((angleDeg - 90) * Math.PI) / 180;
-  return {
-    x: cx + r * Math.cos(rad),
-    y: cy + r * Math.sin(rad),
-  };
-}
-
-function describeArc(
-  cx: number,
-  cy: number,
-  r: number,
-  startAngle: number,
-  endAngle: number,
-): string {
-  const safeEnd = endAngle - startAngle >= 359.9 ? startAngle + 359.5 : endAngle;
-  const start = polarToCartesian(cx, cy, r, safeEnd);
-  const end = polarToCartesian(cx, cy, r, startAngle);
-  const largeArcFlag = safeEnd - startAngle <= 180 ? '0' : '1';
-  return [
-    'M',
-    start.x.toFixed(2),
-    start.y.toFixed(2),
-    'A',
-    r,
-    r,
-    0,
-    largeArcFlag,
-    0,
-    end.x.toFixed(2),
-    end.y.toFixed(2),
-  ].join(' ');
-}
-
 export const StudentOsView: React.FC<StudentOsViewProps> = ({
   courses,
   tasks,
@@ -120,27 +59,16 @@ export const StudentOsView: React.FC<StudentOsViewProps> = ({
 }) => {
   const todayIso = useMemo(() => toLocalIsoDate(), []);
   const gpa = useMemo(() => calculateGPA(courses, gpaScale), [courses, gpaScale]);
-  const ringSegments = useMemo(
-    () => computeCourseRingSegments(courses, gpaScale),
-    [courses, gpaScale],
-  );
 
-  const [hoveredCourseId, setHoveredCourseId] = useState<string | null>(null);
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [radialTarget, setRadialTarget] = useState<{
-    kind: 'task' | 'course';
-    id: string;
-    x: number;
-    y: number;
-  } | null>(null);
   const [focusDrawerOpen, setFocusDrawerOpen] = useState(false);
-  const [trajectoryDrawerOpen, setTrajectoryDrawerOpen] = useState(false);
   const [createCourseOpen, setCreateCourseOpen] = useState(false);
   const [createTaskOpen, setCreateTaskOpen] = useState(false);
   const [taskFilter, setTaskFilter] = useState<'open' | 'exams' | 'overdue' | 'all'>('open');
   const [searchQuery, setSearchQuery] = useState('');
   const [targetGradeByCourse, setTargetGradeByCourse] = useState<Record<string, number>>({});
+  const [hoveredCourseIdx, setHoveredCourseIdx] = useState<number | null>(null);
 
   // New Course form
   const [code, setCode] = useState('');
@@ -157,13 +85,6 @@ export const StudentOsView: React.FC<StudentOsViewProps> = ({
   const [taskDue, setTaskDue] = useState(todayIso);
   const [isExam, setIsExam] = useState(false);
 
-  // Edit Course state inside drawer
-  const [editingCourse, setEditingCourse] = useState(false);
-  const [editCourseName, setEditCourseName] = useState('');
-  const [editCourseInstructor, setEditCourseInstructor] = useState('');
-  const [editCourseSchedule, setEditCourseSchedule] = useState('');
-  const [editCourseCredits, setEditCourseCredits] = useState('3');
-
   // Edit Task state inside drawer
   const [editTaskTitle, setEditTaskTitle] = useState('');
   const [editTaskDue, setEditTaskDue] = useState(todayIso);
@@ -179,113 +100,20 @@ export const StudentOsView: React.FC<StudentOsViewProps> = ({
     [openStudentTasks, todayIso],
   );
 
-  const visibleOrbitTasks = useMemo(() => {
+  const visibleTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return studentTasks
-      .filter((t) => {
-        if (taskFilter === 'open' && t.status === 'done') return false;
-        if (taskFilter === 'exams' && (!t.isExam || t.status === 'done')) return false;
-        if (taskFilter === 'overdue' && (t.status === 'done' || t.dueDate >= todayIso)) return false;
-        if (q) {
-          const course = courses.find((c) => c.id === t.courseId);
-          const hay = `${t.title} ${course?.code ?? ''} ${course?.name ?? ''}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      })
-      .slice(0, 18);
+    return studentTasks.filter((t) => {
+      if (taskFilter === 'open' && t.status === 'done') return false;
+      if (taskFilter === 'exams' && (!t.isExam || t.status === 'done')) return false;
+      if (taskFilter === 'overdue' && (t.status === 'done' || t.dueDate >= todayIso)) return false;
+      if (q) {
+        const course = courses.find((c) => c.id === t.courseId);
+        const hay = `${t.title} ${course?.code ?? ''} ${course?.name ?? ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
   }, [courses, searchQuery, studentTasks, taskFilter, todayIso]);
-
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const [dims, setDims] = useState({ width: 1080, height: 660 });
-
-  useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    const measure = () => {
-      const r = el.getBoundingClientRect();
-      if (r.width > 120) {
-        setDims({ width: Math.round(r.width), height: Math.max(650, Math.round(r.height)) });
-      }
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const scale = Math.min(1, Math.max(0.65, dims.width / 880));
-  const cx = dims.width / 2;
-  const cy = dims.height / 2 + 12;
-
-  const bodySeeds: PhysicsBodySeed[] = useMemo(() => {
-    const seeds: PhysicsBodySeed[] = [];
-    const courseOrbitR = 178 * scale;
-    const taskOrbitR = 266 * scale;
-
-    const coursePositions = new Map<string, { x: number; y: number; angle: number }>();
-
-    courses.forEach((course, idx) => {
-      const angle = -Math.PI / 2 + (idx / Math.max(1, courses.length)) * Math.PI * 2;
-      const x = cx + Math.cos(angle) * courseOrbitR;
-      const y = cy + Math.sin(angle) * (courseOrbitR * 0.84);
-      coursePositions.set(course.id, { x, y, angle });
-      seeds.push({
-        id: `course:${course.id}`,
-        anchorX: x,
-        anchorY: y,
-        radius: 26 + Math.min(10, course.credits * 2.5),
-        orbitRadius: 7,
-        orbitSpeed: 0.42 + (idx % 4) * 0.08,
-        phase: idx * 1.4,
-        mass: 1.5,
-      });
-    });
-
-    visibleOrbitTasks.forEach((task, idx) => {
-      const parent = task.courseId ? coursePositions.get(task.courseId) : undefined;
-      if (parent) {
-        const siblings = visibleOrbitTasks.filter((t) => t.courseId === task.courseId);
-        const sIdx = Math.max(0, siblings.findIndex((t) => t.id === task.id));
-        const spread = siblings.length > 1 ? ((sIdx / (siblings.length - 1)) - 0.5) * 0.95 : 0;
-        const angle = parent.angle + spread;
-        const dist = 76 * scale + (sIdx % 2) * 26;
-        seeds.push({
-          id: `task:${task.id}`,
-          anchorX: parent.x + Math.cos(angle) * dist,
-          anchorY: parent.y + Math.sin(angle) * dist,
-          radius: 17,
-          orbitRadius: 9,
-          orbitSpeed: 0.65 + (idx % 5) * 0.12,
-          phase: idx * 1.15,
-          mass: 0.85,
-        });
-      } else {
-        const angle = -Math.PI / 3 + (idx / Math.max(1, visibleOrbitTasks.length)) * Math.PI * 2;
-        seeds.push({
-          id: `task:${task.id}`,
-          anchorX: cx + Math.cos(angle) * taskOrbitR,
-          anchorY: cy + Math.sin(angle) * (taskOrbitR * 0.82),
-          radius: 17,
-          orbitRadius: 10,
-          orbitSpeed: 0.58 + (idx % 4) * 0.1,
-          phase: idx * 1.3,
-          mass: 0.85,
-        });
-      }
-    });
-
-    return seeds;
-  }, [courses, cx, cy, scale, visibleOrbitTasks]);
-
-  const { positions, setPointer, impulseAll } = useSpatialPhysics({
-    bodies: bodySeeds,
-    width: dims.width,
-    height: dims.height,
-    attractCursor: true,
-    magneticRadius: 165,
-    magneticForce: 0.036,
-  });
 
   const selectedCourse = useMemo(
     () => courses.find((c) => c.id === selectedCourseId) ?? null,
@@ -295,16 +123,6 @@ export const StudentOsView: React.FC<StudentOsViewProps> = ({
     () => studentTasks.find((t) => t.id === selectedTaskId) ?? null,
     [selectedTaskId, studentTasks],
   );
-
-  const openCourseInspector = (course: StudentCourse) => {
-    setSelectedTaskId(null);
-    setSelectedCourseId(course.id);
-    setEditingCourse(false);
-    setEditCourseName(course.name);
-    setEditCourseInstructor(course.instructor);
-    setEditCourseSchedule(course.schedule);
-    setEditCourseCredits(String(course.credits));
-  };
 
   const openTaskInspector = (task: TaskItem) => {
     setSelectedCourseId(null);
@@ -337,12 +155,6 @@ export const StudentOsView: React.FC<StudentOsViewProps> = ({
     setName('');
     setInstructor('');
     setCreateCourseOpen(false);
-    dispatchShockwave({
-      x: window.innerWidth / 2,
-      y: window.innerHeight / 2.2,
-      tone: 'accent',
-      count: 14,
-    });
   };
 
   const handleCreateStudentTask = (e: React.FormEvent) => {
@@ -362,563 +174,494 @@ export const StudentOsView: React.FC<StudentOsViewProps> = ({
     setTaskTitle('');
     setIsExam(false);
     setCreateTaskOpen(false);
-    dispatchShockwave({
-      x: window.innerWidth / 2,
-      y: window.innerHeight / 2.2,
-      tone: 'accent',
-      count: 12,
-    });
   };
 
-  const radialActions: RadialRingAction[] = useMemo(() => {
-    if (!radialTarget) return [];
-    if (radialTarget.kind === 'task') {
-      const task = studentTasks.find((t) => t.id === radialTarget.id);
-      if (!task) return [];
-      const done = task.status === 'done';
-      return [
-        {
-          id: 'complete',
-          label: done ? 'Reopen' : 'Complete',
-          icon: <Check size={14} />,
-          tone: 'success',
-          onSelect: () => {
-            onToggleTask(task.id);
-            dispatchShockwave({ x: radialTarget.x, y: radialTarget.y, tone: 'success', count: 16 });
-            impulseAll(cx, cy, 10);
-          },
-        },
-        {
-          id: 'progress',
-          label: task.status === 'doing' ? 'Pause' : 'Start',
-          icon: <Clock size={14} />,
-          tone: 'accent',
-          onSelect: () =>
-            onUpdateTask(task.id, { status: task.status === 'doing' ? 'todo' : 'doing' }),
-        },
-        {
-          id: 'inspect',
-          label: 'Inspect',
-          icon: <Pencil size={14} />,
-          onSelect: () => openTaskInspector(task),
-        },
-      ];
-    }
+  const totalCredits = courses.reduce((s, c) => s + c.credits, 0);
+  const projectedGpa =
+    courses.length > 0
+      ? courses.reduce(
+          (sum, c) => sum + (targetGradeByCourse[c.id] ?? c.gradePoints) * c.credits,
+          0,
+        ) / Math.max(1, totalCredits)
+      : gpa.gpa;
 
-    const course = courses.find((c) => c.id === radialTarget.id);
-    if (!course) return [];
-    return [
-      {
-        id: 'inspect-course',
-        label: 'Inspect',
-        icon: <GraduationCap size={14} />,
-        tone: 'accent',
-        onSelect: () => openCourseInspector(course),
-      },
-      {
-        id: 'add-work',
-        label: '+ Deliverable',
-        icon: <Plus size={14} />,
-        onSelect: () => {
-          setTaskCourseId(course.id);
-          setCreateTaskOpen(true);
-        },
-      },
-      {
-        id: 'focus',
-        label: 'Focus Block',
-        icon: <Sparkles size={14} />,
-        tone: 'success',
-        onSelect: () => setFocusDrawerOpen(true),
-      },
-    ];
-  }, [courses, cx, cy, impulseAll, onToggleTask, onUpdateTask, radialTarget, studentTasks]);
+  // Solid-line Cumulative GPA Spline across courses
+  const splineW = 520;
+  const splineH = 132;
+  const padX = 24;
+  const padY = 16;
+  const maxScale = gpaScale === '4.0' ? 4.0 : 5.0;
+  const splinePoints = useMemo(() => {
+    if (courses.length === 0) return [];
+    let cumPts = 0;
+    let cumCr = 0;
+    let projCumPts = 0;
+    return courses.map((course, idx) => {
+      cumPts += course.gradePoints * course.credits;
+      projCumPts += (targetGradeByCourse[course.id] ?? course.gradePoints) * course.credits;
+      cumCr += course.credits;
+      const actual = cumPts / Math.max(1, cumCr);
+      const projected = projCumPts / Math.max(1, cumCr);
+      const x =
+        padX + (idx / Math.max(1, courses.length - 1)) * (splineW - padX * 2);
+      const yActual = padY + (1 - actual / maxScale) * (splineH - padY * 2);
+      const yProj = padY + (1 - projected / maxScale) * (splineH - padY * 2);
+      return {
+        code: course.code,
+        actual,
+        projected,
+        x,
+        yActual,
+        yProj,
+      };
+    });
+  }, [courses, maxScale, targetGradeByCourse]);
 
-  const normalizedGpaPercent = useMemo(() => {
-    if (gpaScale === '4.0') {
-      return Math.max(0, Math.min(100, Math.round((gpa.gpa / 4.0) * 100)));
-    }
-    return Math.max(0, Math.min(100, Math.round(((5.0 - gpa.gpa) / 4.0) * 100)));
-  }, [gpa.gpa, gpaScale]);
+  const toSplinePath = (pts: Array<{ x: number; y: number }>) =>
+    pts.length > 1
+      ? pts.reduce((acc, p, idx, arr) => {
+          if (idx === 0) return `M ${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+          const prev = arr[idx - 1];
+          const cx = ((prev.x + p.x) / 2).toFixed(1);
+          return `${acc} C ${cx} ${prev.y.toFixed(1)}, ${cx} ${p.y.toFixed(1)}, ${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+        }, '')
+      : '';
+
+  const actualPath = toSplinePath(splinePoints.map((p) => ({ x: p.x, y: p.yActual })));
+  const projPath = toSplinePath(splinePoints.map((p) => ({ x: p.x, y: p.yProj })));
 
   return (
-    <div ref={stageRef} className="oryn-module oryn-module--academics">
-      <SpatialViewportStage
-        minHeight={660}
-        enablePanZoom
-        ariaLabel="Orbital GPA Constellation"
-        topLeftHud={
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="rounded-2xl bg-[rgba(10,10,15,0.7)] px-4 py-2.5 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,248,238,0.07)]">
-              <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-[var(--entity-student)]">
-                09 / ACADEMIC ORBIT
-              </p>
-              <h1 className="mt-0.5 text-[16px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-                GPA &amp; Course Constellation
-              </h1>
-            </div>
-
-            <div className="hidden md:flex items-center gap-4 rounded-2xl bg-[rgba(10,10,15,0.62)] px-4 py-2.5 backdrop-blur-xl font-mono text-[11px] tabular-nums">
-              <div>
-                <span className="block text-[9px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
-                  Credits
-                </span>
-                <span className="text-[13px] font-semibold text-[var(--text-primary)]">
-                  {gpa.totalCredits} CR
-                </span>
-              </div>
-              <div>
-                <span className="block text-[9px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
-                  Open / Overdue
-                </span>
-                <span className="text-[13px] font-semibold">
-                  <span className="text-[var(--text-primary)]">{openStudentTasks.length}</span>
-                  {' · '}
-                  <span
-                    className={
-                      overdueStudentTasks.length > 0
-                        ? 'text-[var(--semantic-danger)]'
-                        : 'text-[var(--text-muted)]'
-                    }
-                  >
-                    {overdueStudentTasks.length}
-                  </span>
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={(e) => {
-                  onIncrementStudyStreak();
-                  dispatchShockwaveFromElement(e.currentTarget, { tone: 'accent', count: 10 });
-                }}
-                className="flex items-center gap-1.5 rounded-full bg-[rgba(255,248,238,0.05)] px-2.5 py-1 text-[11px] text-[var(--text-primary)] hover:bg-[rgba(255,248,238,0.1)] cursor-pointer"
-                title="Log +1 study continuity day"
-              >
-                <Flame size={12} className="text-[var(--accent-primary)]" />
-                <span>{studyStreak}d</span>
-                <span className="text-[var(--accent-primary)]">+1</span>
-              </button>
-            </div>
-          </div>
-        }
-        topRightHud={
+    <div className="oryn-module oryn-module--academics space-y-6">
+      <ViewHeader
+        entity="student"
+        icon={<GraduationCap className="h-5 w-5" strokeWidth={1.6} />}
+        title="Academics"
+        subtitle="Course ledger, credit-weighted grade projection, and exam/assignment deadlines."
+        rightSlot={
           <div className="flex flex-wrap items-center gap-2">
             <select
               aria-label="GPA Scale"
               value={gpaScale}
               onChange={(e) => onChangeGpaScale(e.target.value as GpaScale)}
-              className="rounded-full bg-[rgba(12,12,18,0.78)] px-3 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.06em] text-[var(--text-secondary)] backdrop-blur-xl outline-none cursor-pointer"
+              className="ui-input h-7 px-2 font-mono text-[10.5px] uppercase bg-[var(--bg-surface)] cursor-pointer"
             >
               <option value="4.0">4.0 Scale</option>
               <option value="5.0_ph">1.0–5.0 Scale</option>
             </select>
-            <button
-              type="button"
-              onClick={() => setTrajectoryDrawerOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[rgba(12,12,18,0.76)] px-3 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-secondary)] backdrop-blur-xl hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              <TrendingUp size={12} /> Trajectory
-            </button>
+
             <button
               type="button"
               onClick={() => setFocusDrawerOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[rgba(12,12,18,0.76)] px-3 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-secondary)] backdrop-blur-xl hover:text-[var(--text-primary)] cursor-pointer"
+              className="inline-flex h-7 items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             >
-              <Clock size={12} /> Focus Timer
+              <Clock className="h-3.5 w-3.5" /> Study Timer
             </button>
+
             <button
               type="button"
               onClick={() => setCreateTaskOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[rgba(12,12,18,0.76)] px-3 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-primary)] backdrop-blur-xl hover:bg-[rgba(255,248,238,0.1)] cursor-pointer"
+              className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              <Plus size={12} /> Deliverable
+              <Plus className="h-3.5 w-3.5" /> Deliverable
             </button>
+
             <button
               type="button"
               onClick={() => setCreateCourseOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-3.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] cursor-pointer"
+              className="inline-flex h-7 items-center gap-1 rounded-[4px] bg-[var(--accent-primary)] px-3 text-[12px] font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] cursor-pointer"
             >
-              <Plus size={12} /> Course
+              <Plus className="h-3.5 w-3.5" strokeWidth={2} /> Course
             </button>
           </div>
         }
-        bottomHud={
-          <div className="flex flex-wrap items-center justify-center gap-2 rounded-full bg-[rgba(10,10,15,0.76)] px-3 py-1.5 backdrop-blur-xl">
-            <div className="relative flex items-center">
-              <Search size={12} className="pointer-events-none absolute left-2 text-[var(--text-muted)]" />
-              <input
-                type="search"
-                aria-label="Search coursework"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filter orbit…"
-                className="w-28 sm:w-36 rounded-full bg-[rgba(255,248,238,0.05)] py-1 pl-7 pr-2.5 text-[11px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-faint)]"
-              />
-            </div>
-            {(['open', 'exams', 'overdue', 'all'] as const).map((mode) => (
+      />
+
+      <HeroMetricsRow
+        items={[
+          {
+            label: gpaScale === '4.0' ? 'Cumulative GPA' : 'Cumulative GWA',
+            value: (
+              <span data-testid="student-gpa-value">{gpa.gpa.toFixed(2)}</span>
+            ),
+            subtext: gpa.standingLabel,
+          },
+          {
+            label: 'Total Credits',
+            value: `${gpa.totalCredits}`,
+            subtext: `${courses.length} courses`,
+          },
+          {
+            label: 'Open / Overdue',
+            value: `${openStudentTasks.length} / ${overdueStudentTasks.length}`,
+          },
+          {
+            label: 'Study Streak',
+            value: (
               <button
-                key={mode}
                 type="button"
-                onClick={() => setTaskFilter(mode)}
-                className={`rounded-full px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.08em] cursor-pointer transition-colors ${
-                  taskFilter === mode
-                    ? 'bg-[rgba(255,248,238,0.14)] text-[var(--text-primary)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
+                onClick={onIncrementStudyStreak}
+                title="Increment study streak +1d"
+                className="inline-flex items-center gap-1.5 hover:opacity-80 cursor-pointer"
               >
-                {mode}
+                <Flame className="h-4 w-4 text-[var(--text-secondary)]" />
+                <span>{studyStreak}d</span>
+                <span className="font-mono text-[11px] text-[var(--text-muted)]">+1</span>
               </button>
-            ))}
+            ),
+          },
+        ]}
+      />
+
+      {/* Primary Split: Enrolled Courses Ledger + Interactive GPA Projection & Spline */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left: Enrolled Courses */}
+        <section
+          aria-label="Enrolled courses"
+          className="lg:col-span-6 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden"
+        >
+          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3">
+            <h2 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+              Courses ({courses.length})
+            </h2>
+            <span className="font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
+              {gpa.totalCredits} credits enrolled
+            </span>
           </div>
-        }
-      >
-        {({ width, height }) => {
-          const scx = width / 2;
-          const scy = height / 2 + 12;
 
-          return (
-            <div
-              className="relative h-full w-full"
-              style={{ minHeight: height }}
-              onPointerMove={(event) => {
-                const r = event.currentTarget.getBoundingClientRect();
-                setPointer(event.clientX - r.left, event.clientY - r.top, true);
-              }}
-              onPointerLeave={() => setPointer(scx, scy, false)}
-            >
-              {/* SVG Orbital Rings & Filaments */}
-              <svg
-                className="pointer-events-none absolute inset-0 h-full w-full"
-                viewBox={`0 0 ${width} ${height}`}
-                aria-hidden="true"
-              >
-                <ellipse
-                  cx={scx}
-                  cy={scy}
-                  rx={178 * scale}
-                  ry={178 * scale * 0.84}
-                  fill="none"
-                  stroke="rgba(255,248,238,0.07)"
-                  strokeDasharray="3 7"
-                />
-                <ellipse
-                  cx={scx}
-                  cy={scy}
-                  rx={266 * scale}
-                  ry={266 * scale * 0.82}
-                  fill="none"
-                  stroke="rgba(255,248,238,0.04)"
-                  strokeDasharray="2 9"
-                />
-
-                {courses.map((course, idx) => {
-                  const pos = positions[`course:${course.id}`];
-                  if (!pos) return null;
-                  const active =
-                    hoveredCourseId === course.id || selectedCourseId === course.id;
-                  const color = SEGMENT_COLORS[idx % SEGMENT_COLORS.length];
-                  return (
-                    <line
-                      key={`c-line-${course.id}`}
-                      x1={scx}
-                      y1={scy}
-                      x2={pos.x}
-                      y2={pos.y}
-                      stroke={color}
-                      strokeOpacity={active ? 0.55 : 0.16}
-                      strokeWidth={active ? 1.8 : 1}
-                    />
-                  );
-                })}
-
-                {visibleOrbitTasks.map((task) => {
-                  const tPos = positions[`task:${task.id}`];
-                  if (!tPos) return null;
-                  const cPos = task.courseId ? positions[`course:${task.courseId}`] : null;
-                  const ox = cPos ? cPos.x : scx;
-                  const oy = cPos ? cPos.y : scy;
-                  const overdue = task.status !== 'done' && task.dueDate < todayIso;
-                  return (
-                    <line
-                      key={`t-line-${task.id}`}
-                      x1={ox}
-                      y1={oy}
-                      x2={tPos.x}
-                      y2={tPos.y}
-                      stroke={
-                        overdue
-                          ? 'var(--semantic-danger)'
-                          : task.isExam
-                            ? 'var(--accent-primary)'
-                            : 'rgba(255,248,238,0.16)'
-                      }
-                      strokeOpacity={0.35}
-                      strokeWidth={1}
-                      strokeDasharray={task.isExam ? 'none' : '2 4'}
-                    />
-                  );
-                })}
-              </svg>
-
-              {/* Central GPA Core Sun */}
-              <div
-                data-spatial-interactive="true"
-                onClick={() => setTrajectoryDrawerOpen(true)}
-                style={{ left: scx, top: scy }}
-                className="group absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer"
-                title="Click to inspect GPA trajectory & grade simulator"
-              >
-                <div className="relative flex h-36 w-36 items-center justify-center rounded-full bg-[radial-gradient(circle,rgba(124,158,194,0.18)_0%,rgba(12,12,18,0.86)_72%)] backdrop-blur-2xl shadow-[0_0_60px_rgba(124,158,194,0.22),inset_0_1px_0_rgba(255,248,238,0.12)] transition-transform group-hover:scale-105">
-                  <svg viewBox="0 0 120 120" className="absolute inset-0 h-full w-full">
-                    {ringSegments.length === 0 ? (
-                      <circle
-                        cx="60"
-                        cy="60"
-                        r="51"
-                        fill="none"
-                        stroke="rgba(255,248,238,0.1)"
-                        strokeWidth="4"
-                      />
-                    ) : (
-                      ringSegments.map((seg, idx) => {
-                        const gap = ringSegments.length > 1 ? 4 : 0;
-                        const path = describeArc(
-                          60,
-                          60,
-                          51,
-                          seg.startAngleDeg + gap / 2,
-                          Math.max(seg.startAngleDeg + gap, seg.endAngleDeg - gap / 2),
-                        );
-                        const isHovered = hoveredCourseId === seg.course.id;
-                        return (
-                          <path
-                            key={seg.course.id}
-                            d={path}
-                            fill="none"
-                            stroke={
-                              isHovered
-                                ? 'var(--text-primary)'
-                                : SEGMENT_COLORS[idx % SEGMENT_COLORS.length]
-                            }
-                            strokeOpacity={isHovered ? 1 : 0.85}
-                            strokeWidth={isHovered ? 6 : 4.2}
-                            strokeLinecap="round"
-                          />
-                        );
-                      })
-                    )}
-                  </svg>
-                  <div className="relative z-10 text-center">
-                    <span className="block font-mono text-[9px] uppercase tracking-[0.14em] text-[var(--entity-student)]">
-                      {gpaScale === '4.0' ? 'GPA 4.0' : 'GWA 5.0'}
-                    </span>
-                    <span
-                      data-testid="student-gpa-value"
-                      className="mt-0.5 block font-mono text-[28px] font-semibold leading-none tabular-nums text-[var(--text-primary)]"
-                    >
-                      {gpa.gpa.toFixed(2)}
-                    </span>
-                    <span className="mt-1 block font-mono text-[9.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                      {normalizedGpaPercent}% · {gpa.standingLabel.split(' ')[0]}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Orbiting Course Planets */}
-              {courses.map((course, idx) => {
-                const pos = positions[`course:${course.id}`];
-                if (!pos) return null;
-                const color = SEGMENT_COLORS[idx % SEGMENT_COLORS.length];
-                const isSelected = selectedCourseId === course.id;
-                const isHovered = hoveredCourseId === course.id;
+          {courses.length === 0 ? (
+            <div className="p-8 text-center text-[13px] text-[var(--text-muted)]">
+              No courses enrolled yet. Click <strong>+ Course</strong> to add one.
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--border-subtle)]">
+              {courses.map((course) => {
                 const openCount = studentTasks.filter(
                   (t) => t.courseId === course.id && t.status !== 'done',
                 ).length;
-                const orbSize = 68 + Math.min(22, course.credits * 4);
-
                 return (
-                  <motion.button
+                  <div
                     key={course.id}
-                    type="button"
-                    data-spatial-interactive="true"
-                    onMouseEnter={() => setHoveredCourseId(course.id)}
-                    onMouseLeave={() => setHoveredCourseId(null)}
-                    onClick={(e) => {
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      setRadialTarget({
-                        kind: 'course',
-                        id: course.id,
-                        x: rect.left + rect.width / 2,
-                        y: rect.top + rect.height / 2,
-                      });
-                    }}
-                    onDoubleClick={() => openCourseInspector(course)}
-                    style={{
-                      left: pos.x,
-                      top: pos.y,
-                      width: orbSize,
-                      height: orbSize,
-                    }}
-                    whileHover={{ scale: 1.09 }}
-                    whileTap={{ scale: 0.94 }}
-                    className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center justify-center rounded-full backdrop-blur-xl transition-shadow cursor-pointer ${
-                      isSelected || isHovered
-                        ? 'z-20 bg-[rgba(18,20,28,0.92)] shadow-[0_0_32px_rgba(124,158,194,0.35),inset_0_1px_0_rgba(255,248,238,0.2)]'
-                        : 'z-10 bg-[rgba(12,13,18,0.82)] shadow-[0_10px_28px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,248,238,0.1)]'
-                    }`}
-                    title={`${course.code} — ${course.name} (${course.credits} cr)`}
+                    onClick={() => setSelectedCourseId(course.id)}
+                    className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                   >
-                    <span
-                      className="h-1.5 w-1.5 rounded-full mb-0.5"
-                      style={{ backgroundColor: color, boxShadow: `0 0 8px ${color}` }}
-                    />
-                    <span className="font-mono text-[11px] font-semibold tracking-tight text-[var(--text-primary)]">
-                      {course.code}
-                    </span>
-                    <span className="font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
-                      {course.letterGrade} · {course.credits}c
-                    </span>
-                    {openCount > 0 && (
-                      <span className="mt-0.5 rounded-full bg-[rgba(255,248,238,0.08)] px-1.5 font-mono text-[8.5px] tabular-nums text-[var(--accent-primary)]">
-                        {openCount} open
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="rounded-[3px] border border-[var(--border-default)] bg-[var(--bg-sunken)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-primary)]">
+                          {course.code}
+                        </span>
+                        <span className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                          {course.name}
+                        </span>
+                      </div>
+                      <p className="mt-1 font-mono text-[10.5px] text-[var(--text-faint)]">
+                        {course.instructor} · {course.schedule} · {openCount} open
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-3 shrink-0 font-mono text-[12px] tabular-nums">
+                      <span className="text-[var(--text-muted)]">{course.credits} cr</span>
+                      <span className="w-14 text-right font-semibold text-[var(--text-primary)]">
+                        {course.letterGrade} ({course.gradePoints.toFixed(1)})
                       </span>
-                    )}
-                  </motion.button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Right: Solid-Line GPA Trajectory & Grade What-If Simulator */}
+        <section
+          aria-label="GPA trajectory and grade simulator"
+          className="lg:col-span-6 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                GPA Trajectory &amp; Grade Simulator
+              </h2>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Projected cumulative:{' '}
+                <strong className="font-mono text-[var(--text-primary)]">
+                  {projectedGpa.toFixed(2)}
+                </strong>
+              </p>
+            </div>
+            <div className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-0.5 w-3 bg-[var(--accent-primary)]" /> Current
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-0.5 w-3 bg-[var(--text-muted)]" /> Projected
+              </span>
+            </div>
+          </div>
+
+          {splinePoints.length > 0 && (
+            <svg
+              viewBox={`0 0 ${splineW} ${splineH}`}
+              className="h-32 w-full"
+              onMouseLeave={() => setHoveredCourseIdx(null)}
+            >
+              {[0, 0.5, 1].map((frac) => {
+                const y = padY + (1 - frac) * (splineH - padY * 2);
+                const labelVal = (frac * maxScale).toFixed(1);
+                return (
+                  <g key={frac}>
+                    <line
+                      x1={padX}
+                      y1={y}
+                      x2={splineW - padX}
+                      y2={y}
+                      stroke="var(--border-subtle)"
+                      strokeWidth={1}
+                    />
+                    <text
+                      x={2}
+                      y={y + 3}
+                      fill="var(--text-faint)"
+                      fontSize="9"
+                      fontFamily="var(--font-mono)"
+                    >
+                      {labelVal}
+                    </text>
+                  </g>
                 );
               })}
 
-              {/* Orbiting Assignment & Exam Satellites */}
-              {visibleOrbitTasks.map((task) => {
-                const pos = positions[`task:${task.id}`];
-                if (!pos) return null;
-                const done = task.status === 'done';
-                const overdue = !done && task.dueDate < todayIso;
+              {projPath && (
+                <path d={projPath} fill="none" stroke="var(--text-muted)" strokeWidth={1.25} />
+              )}
+              {actualPath && (
+                <path d={actualPath} fill="none" stroke="var(--accent-primary)" strokeWidth={1.75} />
+              )}
 
-                return (
-                  <motion.button
-                    key={task.id}
-                    type="button"
-                    data-spatial-interactive="true"
-                    onClick={(e) => {
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      setRadialTarget({
-                        kind: 'task',
-                        id: task.id,
-                        x: rect.left + rect.width / 2,
-                        y: rect.top + rect.height / 2,
-                      });
-                    }}
-                    onDoubleClick={(e) => {
-                      onToggleTask(task.id);
-                      dispatchShockwaveFromElement(e.currentTarget, {
-                        tone: done ? 'neutral' : 'success',
-                        count: 14,
-                      });
-                    }}
-                    style={{ left: pos.x, top: pos.y }}
-                    whileHover={{ scale: 1.12 }}
-                    className={`absolute -translate-x-1/2 -translate-y-1/2 flex max-w-[146px] items-center gap-1.5 rounded-full px-2.5 py-1 backdrop-blur-xl cursor-pointer transition-opacity ${
-                      done ? 'opacity-45' : 'opacity-100'
-                    } ${
-                      overdue
-                        ? 'bg-[rgba(48,18,18,0.84)] shadow-[0_0_20px_rgba(214,104,104,0.28),inset_0_1px_0_rgba(255,140,140,0.2)]'
-                        : task.isExam
-                          ? 'bg-[rgba(44,30,16,0.86)] shadow-[0_0_22px_rgba(200,155,110,0.28),inset_0_1px_0_rgba(200,155,110,0.25)]'
-                          : 'bg-[rgba(14,14,20,0.78)] shadow-[0_8px_20px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,248,238,0.08)]'
-                    }`}
-                    title={`${task.title} · Due ${task.dueDate}`}
+              {splinePoints.map((pt, idx) => (
+                <g
+                  key={pt.code}
+                  onMouseEnter={() => setHoveredCourseIdx(idx)}
+                  className="cursor-pointer"
+                >
+                  <circle
+                    cx={pt.x}
+                    cy={pt.yActual}
+                    r={hoveredCourseIdx === idx ? 4 : 3}
+                    fill="var(--accent-primary)"
+                  />
+                  <text
+                    x={pt.x}
+                    y={splineH - 2}
+                    textAnchor="middle"
+                    fill="var(--text-faint)"
+                    fontSize="9"
+                    fontFamily="var(--font-mono)"
                   >
-                    <span
-                      className={`h-2 w-2 shrink-0 rounded-full ${
-                        done
-                          ? 'bg-[var(--semantic-success)]'
-                          : overdue
-                            ? 'bg-[var(--semantic-danger)] animate-pulse'
-                            : task.isExam
-                              ? 'bg-[var(--accent-primary)]'
-                              : 'bg-[var(--entity-student)]'
-                      }`}
+                    {pt.code}
+                  </text>
+                </g>
+              ))}
+            </svg>
+          )}
+
+          {/* What-if Simulator Controls */}
+          {courses.length > 0 && (
+            <div className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)] pt-2">
+              {courses.map((course) => {
+                const target = targetGradeByCourse[course.id] ?? course.gradePoints;
+                return (
+                  <div
+                    key={course.id}
+                    className="flex flex-wrap items-center justify-between gap-2.5 py-2"
+                  >
+                    <span className="font-mono text-[11px] font-medium text-[var(--text-primary)] w-20 truncate">
+                      {course.code}
+                    </span>
+                    <input
+                      type="range"
+                      min="0"
+                      max={maxScale}
+                      step="0.1"
+                      value={target}
+                      onChange={(e) =>
+                        setTargetGradeByCourse((prev) => ({
+                          ...prev,
+                          [course.id]: Number(e.target.value),
+                        }))
+                      }
+                      className="flex-1 min-w-[100px] accent-[var(--accent-primary)]"
                     />
-                    <span
-                      className={`truncate text-[10.5px] font-medium ${
+                    <span className="font-mono text-[11px] tabular-nums text-[var(--text-secondary)] w-9 text-right">
+                      {target.toFixed(1)}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={Math.abs(target - course.gradePoints) < 0.001}
+                      onClick={() => {
+                        const letter =
+                          GRADE_OPTIONS_4.find((g) => g.points === target)?.letter.split(' ')[0] ??
+                          target.toFixed(1);
+                        onUpdateCourseGrade(course.id, target, letter);
+                      }}
+                      className="h-6 rounded-[3px] border border-[var(--border-default)] px-2 font-mono text-[10px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer"
+                    >
+                      Apply
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Coursework & Exams Ledger */}
+      <section
+        aria-label="Coursework and exams ledger"
+        className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-3">
+          <div className="flex items-center gap-2">
+            <h2 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+              Coursework &amp; Exams
+            </h2>
+            <div className="inline-flex rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)] p-0.5">
+              {(['open', 'exams', 'overdue', 'all'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setTaskFilter(mode)}
+                  className={`h-6 rounded-[3px] px-2 font-mono text-[10px] uppercase tracking-[0.06em] cursor-pointer ${
+                    taskFilter === mode
+                      ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filter deliverables..."
+              className="ui-input h-7 w-48 pl-8 pr-2.5 text-[12px]"
+            />
+          </div>
+        </div>
+
+        {visibleTasks.length === 0 ? (
+          <div className="p-8 text-center text-[13px] text-[var(--text-muted)]">
+            No deliverables match this filter.
+          </div>
+        ) : (
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {visibleTasks.map((task) => {
+              const done = task.status === 'done';
+              const overdue = !done && task.dueDate < todayIso;
+              const course = courses.find((c) => c.id === task.courseId);
+              return (
+                <div
+                  key={task.id}
+                  className="flex items-center justify-between gap-3 px-5 py-2.5 hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => onToggleTask(task.id)}
+                      aria-label={`Toggle ${task.title}`}
+                      className={`grid h-4 w-4 shrink-0 place-items-center rounded-[3px] border cursor-pointer ${
                         done
-                          ? 'line-through text-[var(--text-muted)]'
-                          : 'text-[var(--text-primary)]'
+                          ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
+                          : 'border-[var(--border-strong)] text-transparent hover:border-[var(--text-primary)]'
+                      }`}
+                    >
+                      <Check className="h-2.5 w-2.5" strokeWidth={2.5} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openTaskInspector(task)}
+                      className={`min-w-0 flex-1 truncate text-left text-[13px] font-medium cursor-pointer ${
+                        done ? 'line-through text-[var(--text-muted)]' : 'text-[var(--text-primary)]'
                       }`}
                     >
                       {task.title}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-3 shrink-0 font-mono text-[10.5px]">
+                    {course && (
+                      <span className="rounded-[3px] border border-[var(--border-subtle)] px-1.5 py-0.5 text-[var(--text-secondary)]">
+                        {course.code}
+                      </span>
+                    )}
+                    {task.isExam && (
+                      <span className="rounded-[3px] bg-[var(--bg-active)] px-1.5 py-0.5 uppercase text-[var(--text-primary)]">
+                        Exam
+                      </span>
+                    )}
+                    <span
+                      className={`tabular-nums ${
+                        overdue ? 'text-[var(--semantic-danger)]' : 'text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {task.dueDate}
                     </span>
-                  </motion.button>
-                );
-              })}
-
-              {courses.length === 0 && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-16 text-center">
-                  <p className="font-mono text-[11px] text-[var(--text-muted)]">
-                    Enroll a course orb to anchor your semester constellation.
-                  </p>
+                  </div>
                 </div>
-              )}
-            </div>
-          );
-        }}
-      </SpatialViewportStage>
-
-      <RadialActionRing
-        open={Boolean(radialTarget)}
-        x={radialTarget?.x ?? 0}
-        y={radialTarget?.y ?? 0}
-        title={
-          radialTarget?.kind === 'course'
-            ? courses.find((c) => c.id === radialTarget.id)?.code
-            : studentTasks.find((t) => t.id === radialTarget?.id)?.title
-        }
-        subtitle={
-          radialTarget?.kind === 'course'
-            ? courses.find((c) => c.id === radialTarget.id)?.letterGrade
-            : studentTasks.find((t) => t.id === radialTarget?.id)?.dueDate
-        }
-        actions={radialActions}
-        onClose={() => setRadialTarget(null)}
-      />
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       {/* Course Inspector Drawer */}
-      <GlassHudDrawer
+      <SlideOverDrawer
         open={Boolean(selectedCourse)}
         onClose={() => setSelectedCourseId(null)}
-        badge={selectedCourse ? `${selectedCourse.code} · ${selectedCourse.credits} CREDITS` : undefined}
-        title={selectedCourse?.name ?? 'Course'}
+        title={selectedCourse ? `${selectedCourse.code} · ${selectedCourse.name}` : 'Course'}
         subtitle={
-          selectedCourse
-            ? `${selectedCourse.instructor} · ${selectedCourse.schedule}`
-            : undefined
+          selectedCourse ? `${selectedCourse.instructor} · ${selectedCourse.schedule}` : undefined
         }
-        headerActions={
-          selectedCourse && (
+        footer={
+          selectedCourse ? (
             <button
               type="button"
               onClick={() => {
                 onDeleteCourse(selectedCourse.id);
                 setSelectedCourseId(null);
               }}
-              aria-label={`Delete course ${selectedCourse.code}`}
-              className="grid h-8 w-8 place-items-center rounded-full bg-[rgba(255,90,90,0.12)] text-[var(--semantic-danger)] hover:bg-[rgba(255,90,90,0.22)] cursor-pointer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-[4px] border border-[var(--border-default)] px-3 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              <Trash2 size={14} />
+              <Trash2 className="h-3.5 w-3.5" /> Delete Course
             </button>
-          )
+          ) : null
         }
       >
         {selectedCourse && (
-          <>
-            <div className="rounded-2xl bg-[rgba(255,248,238,0.04)] p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+          <div className="space-y-4">
+            <label className="block space-y-1.5">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                Course Title
+              </span>
+              <input
+                value={selectedCourse.name}
+                onChange={(e) => onUpdateCourse(selectedCourse.id, { name: e.target.value })}
+                className="ui-input w-full px-3 py-2 text-[13px]"
+              />
+            </label>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label className="space-y-1.5">
+                <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                   Recorded Grade
                 </span>
                 <select
-                  aria-label={`Grade for ${selectedCourse.code}`}
                   value={String(selectedCourse.gradePoints)}
                   onChange={(e) => {
                     const pts = Number(e.target.value);
@@ -929,7 +672,7 @@ export const StudentOsView: React.FC<StudentOsViewProps> = ({
                       match ? match.letter.split(' ')[0] : String(pts),
                     );
                   }}
-                  className="rounded-full bg-[rgba(10,10,15,0.85)] px-3 py-1 font-mono text-[12px] text-[var(--text-primary)] outline-none cursor-pointer"
+                  className="ui-input w-full px-2.5 py-2 font-mono text-[12px] bg-[var(--bg-floating)]"
                 >
                   {GRADE_OPTIONS_4.map((g) => (
                     <option key={g.points} value={String(g.points)}>
@@ -942,78 +685,47 @@ export const StudentOsView: React.FC<StudentOsViewProps> = ({
                     </option>
                   )}
                 </select>
-              </div>
+              </label>
 
-              {editingCourse ? (
-                <div className="space-y-2.5 pt-2 border-t border-[rgba(255,248,238,0.06)]">
-                  <input
-                    value={editCourseName}
-                    onChange={(e) => setEditCourseName(e.target.value)}
-                    placeholder="Course title"
-                    className="ui-input w-full px-3 py-1.5 text-xs"
-                  />
-                  <input
-                    value={editCourseInstructor}
-                    onChange={(e) => setEditCourseInstructor(e.target.value)}
-                    placeholder="Instructor"
-                    className="ui-input w-full px-3 py-1.5 text-xs"
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      value={editCourseSchedule}
-                      onChange={(e) => setEditCourseSchedule(e.target.value)}
-                      placeholder="Schedule"
-                      className="ui-input w-full px-3 py-1.5 text-xs"
-                    />
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={editCourseCredits}
-                      onChange={(e) => setEditCourseCredits(e.target.value)}
-                      placeholder="Credits"
-                      className="ui-input w-full px-3 py-1.5 font-mono text-xs tabular-nums"
-                    />
-                  </div>
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setEditingCourse(false)}
-                      className="rounded-full px-3 py-1 text-xs text-[var(--text-muted)] cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onUpdateCourse(selectedCourse.id, {
-                          name: editCourseName.trim() || selectedCourse.name,
-                          instructor: editCourseInstructor.trim() || 'Faculty',
-                          schedule: editCourseSchedule.trim() || 'TBD',
-                          credits: Math.max(0.5, Number(editCourseCredits) || 3),
-                        });
-                        setEditingCourse(false);
-                      }}
-                      className="rounded-full bg-[var(--accent-primary)] px-3.5 py-1 text-xs font-semibold text-[var(--text-on-accent)] cursor-pointer"
-                    >
-                      Save
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setEditingCourse(true)}
-                  className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--accent-primary)] hover:underline cursor-pointer"
-                >
-                  <Pencil size={11} /> Edit course metadata
-                </button>
-              )}
+              <label className="space-y-1.5">
+                <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                  Credits
+                </span>
+                <input
+                  type="number"
+                  step="0.5"
+                  value={selectedCourse.credits}
+                  onChange={(e) =>
+                    onUpdateCourse(selectedCourse.id, {
+                      credits: Math.max(0.5, Number(e.target.value) || 3),
+                    })
+                  }
+                  className="ui-input w-full px-3 py-2 font-mono text-[12.5px]"
+                />
+              </label>
             </div>
 
-            <div className="space-y-2.5">
+            <div className="grid grid-cols-2 gap-3">
+              <input
+                value={selectedCourse.instructor}
+                onChange={(e) =>
+                  onUpdateCourse(selectedCourse.id, { instructor: e.target.value })
+                }
+                placeholder="Instructor"
+                className="ui-input px-3 py-2 text-[12.5px]"
+              />
+              <input
+                value={selectedCourse.schedule}
+                onChange={(e) => onUpdateCourse(selectedCourse.id, { schedule: e.target.value })}
+                placeholder="Schedule"
+                className="ui-input px-3 py-2 text-[12.5px]"
+              />
+            </div>
+
+            <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
               <div className="flex items-center justify-between">
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                  Coursework &amp; Exams
+                <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                  Attached Deliverables
                 </span>
                 <button
                   type="button"
@@ -1022,129 +734,77 @@ export const StudentOsView: React.FC<StudentOsViewProps> = ({
                     setSelectedCourseId(null);
                     setCreateTaskOpen(true);
                   }}
-                  className="inline-flex items-center gap-1 font-mono text-[10.5px] text-[var(--accent-primary)] cursor-pointer"
+                  className="font-mono text-[10.5px] text-[var(--accent-primary)] hover:underline cursor-pointer"
                 >
-                  <Plus size={12} /> Add
+                  + Add
                 </button>
               </div>
-              {studentTasks.filter((t) => t.courseId === selectedCourse.id).length === 0 ? (
-                <p className="text-xs text-[var(--text-muted)]">
-                  No coursework attached to {selectedCourse.code} yet.
-                </p>
-              ) : (
-                <div className="space-y-1.5">
-                  {studentTasks
-                    .filter((t) => t.courseId === selectedCourse.id)
-                    .map((t) => (
-                      <div
-                        key={t.id}
-                        className="flex items-center justify-between gap-2 rounded-xl bg-[rgba(255,248,238,0.03)] px-3 py-2"
-                      >
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            onToggleTask(t.id);
-                            dispatchShockwaveFromElement(e.currentTarget, {
-                              tone: t.status === 'done' ? 'neutral' : 'success',
-                              count: 10,
-                            });
-                          }}
-                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer"
-                        >
-                          <span
-                            className={`grid h-4 w-4 shrink-0 place-items-center rounded-full border ${
-                              t.status === 'done'
-                                ? 'border-[var(--semantic-success)] bg-[var(--semantic-success)] text-[var(--bg-canvas)]'
-                                : 'border-[var(--text-faint)]'
-                            }`}
-                          >
-                            {t.status === 'done' && <Check size={10} />}
-                          </span>
-                          <span
-                            className={`truncate text-xs ${
-                              t.status === 'done'
-                                ? 'line-through text-[var(--text-muted)]'
-                                : 'text-[var(--text-primary)]'
-                            }`}
-                          >
-                            {t.title}
-                          </span>
-                        </button>
-                        <span className="font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
-                          {t.dueDate}
-                        </span>
-                      </div>
-                    ))}
-                </div>
-              )}
+              {studentTasks
+                .filter((t) => t.courseId === selectedCourse.id)
+                .map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => onToggleTask(t.id)}
+                    className="flex w-full items-center justify-between gap-2 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)] px-3 py-2 text-left text-[12.5px] cursor-pointer"
+                  >
+                    <span className={t.status === 'done' ? 'line-through text-[var(--text-muted)]' : 'text-[var(--text-primary)]'}>
+                      {t.title}
+                    </span>
+                    <span className="font-mono text-[10.5px] text-[var(--text-muted)]">{t.dueDate}</span>
+                  </button>
+                ))}
             </div>
-          </>
+          </div>
         )}
-      </GlassHudDrawer>
+      </SlideOverDrawer>
 
       {/* Deliverable Inspector Drawer */}
-      <GlassHudDrawer
+      <SlideOverDrawer
         open={Boolean(selectedTask)}
         onClose={() => setSelectedTaskId(null)}
-        badge={selectedTask?.isExam ? 'EXAMINATION' : 'COURSEWORK'}
         title={selectedTask?.title ?? 'Deliverable'}
         subtitle={selectedTask ? `Due ${selectedTask.dueDate}` : undefined}
       >
         {selectedTask && (
           <div className="space-y-4">
             <label className="block space-y-1.5">
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                 Title
               </span>
               <input
                 value={editTaskTitle}
                 onChange={(e) => setEditTaskTitle(e.target.value)}
-                className="ui-input w-full px-3 py-2 text-xs"
+                className="ui-input w-full px-3 py-2 text-[13px]"
               />
             </label>
             <div className="grid grid-cols-2 gap-3">
-              <label className="block space-y-1.5">
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                  Due Date
-                </span>
-                <input
-                  type="date"
-                  value={editTaskDue}
-                  onChange={(e) => setEditTaskDue(e.target.value)}
-                  className="ui-input w-full px-3 py-2 font-mono text-xs"
-                />
-              </label>
-              <label className="block space-y-1.5">
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                  Course
-                </span>
-                <select
-                  value={editTaskCourseId}
-                  onChange={(e) => setEditTaskCourseId(e.target.value)}
-                  className="ui-input w-full px-3 py-2 font-mono text-xs"
-                >
-                  <option value="">Unassigned</option>
-                  {courses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.code}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <input
+                type="date"
+                value={editTaskDue}
+                onChange={(e) => setEditTaskDue(e.target.value)}
+                className="ui-input px-3 py-2 font-mono text-[12px]"
+              />
+              <select
+                value={editTaskCourseId}
+                onChange={(e) => setEditTaskCourseId(e.target.value)}
+                className="ui-input px-3 py-2 font-mono text-[12px] bg-[var(--bg-floating)]"
+              >
+                <option value="">Unassigned</option>
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.code}
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="flex items-center justify-between pt-2">
               <button
                 type="button"
-                onClick={(e) => {
-                  onToggleTask(selectedTask.id);
-                  dispatchShockwaveFromElement(e.currentTarget, {
-                    tone: selectedTask.status === 'done' ? 'neutral' : 'success',
-                    count: 14,
-                  });
-                }}
-                className="rounded-full bg-[rgba(255,248,238,0.08)] px-4 py-2 font-mono text-[11px] text-[var(--text-primary)] cursor-pointer"
+                onClick={() => onToggleTask(selectedTask.id)}
+                className="h-8 rounded-[4px] border border-[var(--border-default)] px-3 text-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                {selectedTask.status === 'done' ? 'Reopen Deliverable' : 'Mark Complete'}
+                {selectedTask.status === 'done' ? 'Reopen' : 'Mark Complete'}
               </button>
               <button
                 type="button"
@@ -1156,106 +816,21 @@ export const StudentOsView: React.FC<StudentOsViewProps> = ({
                   });
                   setSelectedTaskId(null);
                 }}
-                className="rounded-full bg-[var(--accent-primary)] px-4 py-2 font-mono text-[11px] font-semibold text-[var(--text-on-accent)] cursor-pointer"
+                className="h-8 rounded-[4px] bg-[var(--accent-primary)] px-4 text-[12px] font-medium text-[var(--text-on-accent)] cursor-pointer"
               >
                 Save Changes
               </button>
             </div>
           </div>
         )}
-      </GlassHudDrawer>
-
-      {/* GPA Trajectory & Grade Simulator Drawer */}
-      <GlassHudDrawer
-        open={trajectoryDrawerOpen}
-        onClose={() => setTrajectoryDrawerOpen(false)}
-        badge="ACADEMIC TELEMETRY"
-        title="GPA Trajectory & Grade Simulator"
-        subtitle={`${gpa.standingLabel} · ${gpa.totalCredits} Credits`}
-        widthClassName="max-w-[600px]"
-      >
-        <AcademicTrajectoryChart
-          courses={courses}
-          tasks={tasks}
-          gpaScale={gpaScale}
-          hoveredCourseId={hoveredCourseId}
-          onHoverCourse={setHoveredCourseId}
-        />
-
-        <div className="space-y-3 pt-2">
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-              Credit-Weighted Grade Simulator
-            </span>
-            <span className="font-mono text-xs font-semibold tabular-nums text-[var(--accent-primary)]">
-              Projected{' '}
-              {courses.length
-                ? (
-                    courses.reduce(
-                      (sum, c) => sum + (targetGradeByCourse[c.id] ?? c.gradePoints) * c.credits,
-                      0,
-                    ) / Math.max(1, courses.reduce((sum, c) => sum + c.credits, 0))
-                  ).toFixed(2)
-                : '—'}
-            </span>
-          </div>
-
-          {courses.map((course) => {
-            const target = targetGradeByCourse[course.id] ?? course.gradePoints;
-            const maxGrade = gpaScale === '4.0' ? 4 : 5;
-            return (
-              <div
-                key={course.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[rgba(255,248,238,0.03)] px-3.5 py-2.5"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-medium text-[var(--text-primary)]">
-                    {course.code} · {course.name}
-                  </p>
-                  <p className="font-mono text-[10px] text-[var(--text-muted)]">
-                    {course.credits} credits · Current {course.gradePoints.toFixed(1)}
-                  </p>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max={maxGrade}
-                  step="0.1"
-                  value={target}
-                  onChange={(e) =>
-                    setTargetGradeByCourse((prev) => ({
-                      ...prev,
-                      [course.id]: Number(e.target.value),
-                    }))
-                  }
-                  className="w-28 accent-[var(--accent-primary)]"
-                />
-                <button
-                  type="button"
-                  disabled={Math.abs(target - course.gradePoints) < 0.001}
-                  onClick={() => {
-                    const letter =
-                      GRADE_OPTIONS_4.find((g) => g.points === target)?.letter.split(' ')[0] ??
-                      target.toFixed(1);
-                    onUpdateCourseGrade(course.id, target, letter);
-                  }}
-                  className="rounded-full bg-[rgba(255,248,238,0.08)] px-3 py-1 font-mono text-[10px] text-[var(--accent-primary)] disabled:opacity-35 cursor-pointer"
-                >
-                  Apply {target.toFixed(1)}
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      </GlassHudDrawer>
+      </SlideOverDrawer>
 
       {/* Study Focus Timer Drawer */}
-      <GlassHudDrawer
+      <SlideOverDrawer
         open={focusDrawerOpen}
         onClose={() => setFocusDrawerOpen(false)}
-        badge="STUDY FOCUS"
-        title="Deep Study Reactor"
-        subtitle="Link a deliverable and lock in a timed study sprint."
+        title="Study Focus Timer"
+        subtitle="Lock in a timed academic sprint."
       >
         <FocusPomodoroWidget
           instanceId="student"
@@ -1270,104 +845,92 @@ export const StudentOsView: React.FC<StudentOsViewProps> = ({
           browserAlertsEnabled={preferences.browserAlertsEnabled}
           timeFormat={preferences.timeFormat}
         />
-      </GlassHudDrawer>
+      </SlideOverDrawer>
 
-      {/* Create Course Drawer */}
-      <GlassHudDrawer
+      {/* Add Course Drawer */}
+      <SlideOverDrawer
         open={createCourseOpen}
         onClose={() => setCreateCourseOpen(false)}
-        badge="ENROLL PLANET"
-        title="Add Course to Orbit"
+        title="Add Course"
       >
         <form onSubmit={handleCreateCourse} className="space-y-3.5">
           <div className="grid grid-cols-2 gap-3">
             <input
               type="text"
-              aria-label="Course code"
               value={code}
               onChange={(e) => setCode(e.target.value)}
               placeholder="Code (e.g. CS 402)"
-              className="ui-input px-3 py-2 font-mono text-xs"
+              className="ui-input px-3 py-2 font-mono text-[12.5px]"
             />
             <input
               type="number"
               step="0.5"
-              aria-label="Course credits"
               value={credits}
               onChange={(e) => setCredits(e.target.value)}
               placeholder="Credits"
-              className="ui-input px-3 py-2 font-mono text-xs tabular-nums"
+              className="ui-input px-3 py-2 font-mono text-[12.5px]"
             />
           </div>
           <input
             type="text"
-            aria-label="Course title"
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Course title"
-            className="ui-input w-full px-3 py-2 text-xs"
+            className="ui-input w-full px-3 py-2 text-[13px]"
           />
           <input
             type="text"
-            aria-label="Instructor"
             value={instructor}
             onChange={(e) => setInstructor(e.target.value)}
             placeholder="Instructor (optional)"
-            className="ui-input w-full px-3 py-2 text-xs"
+            className="ui-input w-full px-3 py-2 text-[12.5px]"
           />
           <div className="grid grid-cols-2 gap-3">
             <input
               type="text"
-              aria-label="Schedule"
               value={schedule}
               onChange={(e) => setSchedule(e.target.value)}
               placeholder="Schedule"
-              className="ui-input px-3 py-2 text-xs"
+              className="ui-input px-3 py-2 text-[12.5px]"
             />
             <input
               type="number"
               step="0.1"
-              aria-label="Course grade points"
               value={gradePoints}
               onChange={(e) => setGradePoints(e.target.value)}
               placeholder="Grade (4.0)"
-              className="ui-input px-3 py-2 font-mono text-xs tabular-nums"
+              className="ui-input px-3 py-2 font-mono text-[12.5px]"
             />
           </div>
           {courseErr && <p className="text-xs text-[var(--semantic-danger)]">{courseErr}</p>}
-          <div className="flex justify-end pt-2">
-            <button
-              type="submit"
-              className="rounded-full bg-[var(--accent-primary)] px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] cursor-pointer"
-            >
-              Launch Course
-            </button>
-          </div>
+          <button
+            type="submit"
+            className="w-full h-9 rounded-[4px] bg-[var(--accent-primary)] font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] cursor-pointer"
+          >
+            Enroll Course
+          </button>
         </form>
-      </GlassHudDrawer>
+      </SlideOverDrawer>
 
-      {/* Create Deliverable Drawer */}
-      <GlassHudDrawer
+      {/* Add Deliverable Drawer */}
+      <SlideOverDrawer
         open={createTaskOpen}
         onClose={() => setCreateTaskOpen(false)}
-        badge="COURSEWORK SATELLITE"
-        title="Launch Deliverable or Exam"
+        title="Add Deliverable or Exam"
       >
         <form onSubmit={handleCreateStudentTask} className="space-y-3.5">
           <input
             type="text"
-            aria-label="Assignment or exam title"
             value={taskTitle}
             onChange={(e) => setTaskTitle(e.target.value)}
-            placeholder="Assignment, lab, or exam title…"
-            className="ui-input w-full px-3 py-2 text-xs"
+            placeholder="Assignment, lab, or exam title..."
+            className="ui-input w-full px-3 py-2 text-[13px]"
           />
           <div className="grid grid-cols-2 gap-3">
             <select
-              aria-label="Select course"
               value={taskCourseId}
               onChange={(e) => setTaskCourseId(e.target.value)}
-              className="ui-input px-3 py-2 font-mono text-xs"
+              className="ui-input px-3 py-2 font-mono text-[12px] bg-[var(--bg-floating)]"
             >
               <option value="">General Academics</option>
               {courses.map((c) => (
@@ -1378,13 +941,12 @@ export const StudentOsView: React.FC<StudentOsViewProps> = ({
             </select>
             <input
               type="date"
-              aria-label="Assignment due date"
               value={taskDue}
               onChange={(e) => setTaskDue(e.target.value)}
-              className="ui-input px-3 py-2 font-mono text-xs"
+              className="ui-input px-3 py-2 font-mono text-[12px]"
             />
           </div>
-          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-[var(--text-secondary)]">
             <input
               type="checkbox"
               checked={isExam}
@@ -1393,16 +955,15 @@ export const StudentOsView: React.FC<StudentOsViewProps> = ({
             />
             <span>Flag as Exam</span>
           </label>
-          <div className="flex justify-end pt-2">
-            <button
-              type="submit"
-              className="rounded-full bg-[var(--accent-primary)] px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] cursor-pointer"
-            >
-              Launch Deliverable
-            </button>
-          </div>
+          <button
+            type="submit"
+            disabled={!taskTitle.trim()}
+            className="w-full h-9 rounded-[4px] bg-[var(--accent-primary)] font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] disabled:opacity-40 cursor-pointer"
+          >
+            Add Deliverable
+          </button>
         </form>
-      </GlassHudDrawer>
+      </SlideOverDrawer>
     </div>
   );
 };
