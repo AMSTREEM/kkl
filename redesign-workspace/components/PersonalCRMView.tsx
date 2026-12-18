@@ -1,16 +1,17 @@
-import React, { useMemo, useState } from 'react';
-import { CalendarPlus, Mail, Phone, Plus, Search, Users, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CalendarPlus, Check, Mail, Phone, Plus, Search, Trash2, Users } from 'lucide-react';
+import { motion } from 'motion/react';
 import { TaskItem, VaultEntry } from '../types/os';
 import { makeSafeId, toLocalIsoDate } from '../utils/osLogic';
 import {
-  ActionButton,
-  Avatar,
-  DatePill,
-  EmptyState,
-  HeroMetricsRow,
-  ViewHeader,
-} from './DesignSystem';
-import { RelationshipPulseStrip } from './VisualCharts';
+  dispatchShockwave,
+  GlassHudDrawer,
+  PhysicsBodySeed,
+  RadialActionRing,
+  RadialRingAction,
+  SpatialViewportStage,
+  useSpatialPhysics,
+} from './SpatialPhysicsEngine';
 
 interface PersonalCRMViewProps {
   contacts: VaultEntry[];
@@ -20,6 +21,14 @@ interface PersonalCRMViewProps {
   onAddTask: (task: TaskItem) => void;
 }
 
+type OrbitZone = 'inner' | 'upcoming' | 'overdue';
+
+const ORBIT_ZONES: Array<{ zone: OrbitZone; label: string; radius: number; color: string }> = [
+  { zone: 'inner', label: 'Inner Circle', radius: 92, color: 'var(--semantic-success)' },
+  { zone: 'upcoming', label: 'Scheduled Orbit', radius: 174, color: 'var(--accent-primary)' },
+  { zone: 'overdue', label: 'Drift Rim · Due', radius: 256, color: 'var(--semantic-warning)' },
+];
+
 export const PersonalCRMView: React.FC<PersonalCRMViewProps> = ({
   contacts,
   onAddContact,
@@ -27,9 +36,18 @@ export const PersonalCRMView: React.FC<PersonalCRMViewProps> = ({
   onDeleteContact,
   onAddTask,
 }) => {
+  const today = useMemo(() => toLocalIsoDate(), []);
   const [search, setSearch] = useState('');
-  const [showForm, setShowForm] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [radialTarget, setRadialTarget] = useState<{
+    contact: VaultEntry;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [pullInActive, setPullInActive] = useState(false);
+
+  // New person form
   const [name, setName] = useState('');
   const [organization, setOrganization] = useState('');
   const [role, setRole] = useState('');
@@ -39,8 +57,7 @@ export const PersonalCRMView: React.FC<PersonalCRMViewProps> = ({
   const [tags, setTags] = useState('');
   const [lastContacted, setLastContacted] = useState('');
   const [followUp, setFollowUp] = useState('');
-  const today = toLocalIsoDate();
-  const selected = contacts.find((contact) => contact.id === selectedId) ?? null;
+
   const visible = useMemo(
     () =>
       contacts
@@ -61,12 +78,85 @@ export const PersonalCRMView: React.FC<PersonalCRMViewProps> = ({
         ),
     [contacts, search],
   );
-  const due = contacts.filter(
-    (contact) => contact.contactFollowUpDate && contact.contactFollowUpDate <= today,
+
+  const dueCount = contacts.filter(
+    (c) => c.contactFollowUpDate && c.contactFollowUpDate <= today,
   ).length;
-  const upcoming = contacts.filter(
-    (contact) => contact.contactFollowUpDate && contact.contactFollowUpDate > today,
+  const upcomingCount = contacts.filter(
+    (c) => c.contactFollowUpDate && c.contactFollowUpDate > today,
   ).length;
+  const selected = useMemo(
+    () => contacts.find((c) => c.id === selectedId) ?? null,
+    [contacts, selectedId],
+  );
+
+  const zoneForContact = useCallback(
+    (c: VaultEntry): OrbitZone => {
+      if (c.contactFollowUpDate && c.contactFollowUpDate <= today) return 'overdue';
+      if (c.contactFollowUpDate && c.contactFollowUpDate > today) return 'upcoming';
+      return 'inner';
+    },
+    [today],
+  );
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [dims, setDims] = useState({ width: 1080, height: 650 });
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 120) {
+        setDims({ width: Math.round(r.width), height: Math.max(640, Math.round(r.height)) });
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const scale = Math.min(1, Math.max(0.65, dims.width / 820));
+  const cx = dims.width / 2;
+  const cy = dims.height / 2 + 10;
+
+  const bodySeeds: PhysicsBodySeed[] = useMemo(() => {
+    return visible.map((contact, idx) => {
+      const zone = zoneForContact(contact);
+      const ring = ORBIT_ZONES.find((r) => r.zone === zone) ?? ORBIT_ZONES[0];
+      const siblings = visible.filter((c) => zoneForContact(c) === zone);
+      const sIdx = Math.max(0, siblings.findIndex((c) => c.id === contact.id));
+      const angle =
+        -Math.PI / 2 + (sIdx / Math.max(1, siblings.length)) * Math.PI * 2 + idx * 0.22;
+      const r = ring.radius * scale;
+      return {
+        id: contact.id,
+        anchorX: cx + Math.cos(angle) * r,
+        anchorY: cy + Math.sin(angle) * (r * 0.84),
+        radius: 28,
+        orbitRadius: zone === 'overdue' ? 10 : 6,
+        orbitSpeed: 0.4 + (idx % 4) * 0.1,
+        phase: idx * 1.35,
+      };
+    });
+  }, [cx, cy, scale, visible, zoneForContact]);
+
+  const { positions, setPointer, pinBody, releaseBody } = useSpatialPhysics({
+    bodies: bodySeeds,
+    width: dims.width,
+    height: dims.height,
+    attractCursor: true,
+    magneticRadius: 155,
+    magneticForce: 0.036,
+  });
+
+  const dragRef = useRef<{
+    contactId: string;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
 
   const resetForm = () => {
     setName('');
@@ -78,10 +168,10 @@ export const PersonalCRMView: React.FC<PersonalCRMViewProps> = ({
     setTags('');
     setLastContacted('');
     setFollowUp('');
-    setShowForm(false);
+    setCreateOpen(false);
   };
 
-  const save = (event: React.FormEvent) => {
+  const saveContact = (event: React.FormEvent) => {
     event.preventDefault();
     const cleanName = name.trim();
     if (!cleanName) return;
@@ -107,474 +197,534 @@ export const PersonalCRMView: React.FC<PersonalCRMViewProps> = ({
         .filter(Boolean),
     });
     resetForm();
+    dispatchShockwave({
+      x: window.innerWidth / 2,
+      y: window.innerHeight / 2.3,
+      tone: 'accent',
+      count: 14,
+    });
   };
 
-  const createFollowUp = (contact: VaultEntry) => {
-    const dueDate = contact.contactFollowUpDate || today;
-    onAddTask({
-      id: makeSafeId('task'),
-      title: `Follow up with ${contact.title}`,
-      domain: 'life',
-      status: 'todo',
-      priority: 'normal',
-      dueDate,
-      areaId: 'relationships',
-      isExam: false,
-    });
-    onUpdateContact(contact.id, { contactFollowUpDate: '' });
+  const createFollowUp = useCallback(
+    (contact: VaultEntry, origin?: { x: number; y: number }) => {
+      const dueDate = contact.contactFollowUpDate || today;
+      onAddTask({
+        id: makeSafeId('task'),
+        title: `Follow up with ${contact.title}`,
+        domain: 'life',
+        status: 'todo',
+        priority: 'normal',
+        dueDate,
+        areaId: 'relationships',
+        isExam: false,
+      });
+      onUpdateContact(contact.id, { contactFollowUpDate: '' });
+      if (origin) {
+        dispatchShockwave({ x: origin.x, y: origin.y, tone: 'success', count: 14 });
+      }
+    },
+    [onAddTask, onUpdateContact, today],
+  );
+
+  const markContactedToday = useCallback(
+    (contact: VaultEntry, origin?: { x: number; y: number }) => {
+      onUpdateContact(contact.id, { contactLastContacted: today, contactFollowUpDate: '' });
+      if (origin) {
+        dispatchShockwave({ x: origin.x, y: origin.y, tone: 'success', count: 16 });
+      }
+    },
+    [onUpdateContact, today],
+  );
+
+  const radialActions: RadialRingAction[] = useMemo(() => {
+    if (!radialTarget) return [];
+    const c = radialTarget.contact;
+    return [
+      {
+        id: 'contacted',
+        label: 'Contacted',
+        icon: <Check size={14} />,
+        tone: 'success',
+        onSelect: () => markContactedToday(c, { x: radialTarget.x, y: radialTarget.y }),
+      },
+      {
+        id: 'followup-task',
+        label: '+ Follow-Up',
+        icon: <CalendarPlus size={14} />,
+        tone: 'accent',
+        onSelect: () => createFollowUp(c, { x: radialTarget.x, y: radialTarget.y }),
+      },
+      {
+        id: 'inspect',
+        label: 'Context',
+        icon: <Users size={14} />,
+        onSelect: () => setSelectedId(c.id),
+      },
+    ];
+  }, [createFollowUp, markContactedToday, radialTarget]);
+
+  const initialsOf = (full: string) => {
+    const parts = full.trim().split(/\s+/);
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`.toUpperCase();
   };
 
   return (
-    <div className="oryn-module oryn-module--contacts oryn-doc-wide space-y-8 pb-12">
-      <ViewHeader
-        entity="life"
-        icon={<Users className="h-5 w-5" strokeWidth={1.6} />}
-        title="Personal CRM"
-        subtitle="Keep the context that helps you show up for people. Follow-ups are explicit; no interaction history is invented."
-        rightSlot={
-          <ActionButton
-            variant="primary"
-            aria-expanded={showForm}
-            onClick={() => setShowForm((value) => !value)}
-          >
-            <Plus className="h-3.5 w-3.5" /> Add person
-          </ActionButton>
+    <div ref={stageRef} className="oryn-module oryn-module--contacts">
+      <SpatialViewportStage
+        minHeight={650}
+        enablePanZoom={false}
+        ariaLabel="Proximity Relationship Orbit"
+        topLeftHud={
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="rounded-2xl bg-[rgba(10,10,15,0.7)] px-4 py-2.5 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,248,238,0.07)]">
+              <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-[var(--entity-life)]">
+                11 / RELATIONSHIP GRAVITY
+              </p>
+              <h1 className="mt-0.5 text-[16px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+                Proximity Orbit
+              </h1>
+            </div>
+
+            <div className="hidden md:flex items-center gap-5 rounded-2xl bg-[rgba(10,10,15,0.62)] px-4 py-2.5 backdrop-blur-xl font-mono text-[11px] tabular-nums">
+              <div>
+                <span className="block text-[9px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
+                  People
+                </span>
+                <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                  {contacts.length}
+                </span>
+              </div>
+              <div>
+                <span className="block text-[9px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
+                  Drifting Due
+                </span>
+                <span
+                  className={`text-[13px] font-semibold ${
+                    dueCount > 0 ? 'text-[var(--semantic-warning)]' : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  {dueCount}
+                </span>
+              </div>
+              <div>
+                <span className="block text-[9px] uppercase tracking-[0.12em] text-[var(--text-faint)]">
+                  Scheduled
+                </span>
+                <span className="text-[13px] font-semibold text-[var(--accent-primary)]">
+                  {upcomingCount}
+                </span>
+              </div>
+            </div>
+          </div>
         }
-      />
-
-      <HeroMetricsRow
-        items={[
-          { label: 'People tracked', value: contacts.length },
-          {
-            label: 'Follow-ups due',
-            value: due,
-            deltaTone: due > 0 ? 'negative' : 'neutral',
-          },
-          { label: 'Upcoming', value: upcoming },
-          {
-            label: 'With contact details',
-            value: contacts.filter((c) => c.contactEmail || c.contactPhone).length,
-          },
-        ]}
-      />
-
-      <RelationshipPulseStrip
-        contacts={contacts}
-        selectedId={selectedId}
-        onSelectContact={setSelectedId}
-      />
-
-      {showForm && (
-        <section className="border-b border-[var(--border-subtle)] pb-6">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-              New relationship record
-            </h2>
+        topRightHud={
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex items-center">
+              <Search
+                size={12}
+                className="pointer-events-none absolute left-3 text-[var(--text-muted)]"
+              />
+              <input
+                type="search"
+                aria-label="Search personal contacts"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search orbit…"
+                className="w-36 sm:w-44 rounded-full bg-[rgba(12,12,18,0.78)] py-1.5 pl-8 pr-3 text-xs text-[var(--text-primary)] backdrop-blur-xl outline-none placeholder:text-[var(--text-faint)]"
+              />
+            </div>
             <button
               type="button"
-              onClick={resetForm}
-              aria-label="Close form"
-              className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+              onClick={() => setCreateOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-3.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] cursor-pointer"
             >
-              <X className="h-4 w-4" />
+              <Plus size={12} /> Add Person
             </button>
           </div>
-          <form onSubmit={save} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="text-[12px] text-[var(--text-secondary)]">
-              Name *
-              <input
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="ui-input mt-1 w-full px-2.5 py-1.5 text-[13px]"
-                placeholder="Full name"
-              />
-            </label>
-            <label className="text-[12px] text-[var(--text-secondary)]">
-              Organization
-              <input
-                value={organization}
-                onChange={(e) => setOrganization(e.target.value)}
-                className="ui-input mt-1 w-full px-2.5 py-1.5 text-[13px]"
-                placeholder="Company, school, community..."
-              />
-            </label>
-            <label className="text-[12px] text-[var(--text-secondary)]">
-              Role / relationship
-              <input
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-                className="ui-input mt-1 w-full px-2.5 py-1.5 text-[13px]"
-                placeholder="Friend, mentor, colleague..."
-              />
-            </label>
-            <label className="text-[12px] text-[var(--text-secondary)]">
-              Email
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="ui-input mt-1 w-full px-2.5 py-1.5 text-[13px]"
-              />
-            </label>
-            <label className="text-[12px] text-[var(--text-secondary)]">
-              Phone
-              <input
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                className="ui-input mt-1 w-full px-2.5 py-1.5 text-[13px]"
-              />
-            </label>
-            <div className="flex flex-col gap-1 text-[12px] text-[var(--text-secondary)]">
-              <span>Last interaction</span>
-              <div>
-                <DatePill
-                  value={lastContacted}
-                  onChange={setLastContacted}
-                  ariaLabel="Last interaction"
-                  placeholder="Not recorded"
-                  allowClear
-                />
-              </div>
-            </div>
-            <div className="flex flex-col gap-1 text-[12px] text-[var(--text-secondary)]">
-              <span>Follow-up date</span>
-              <div>
-                <DatePill
-                  value={followUp}
-                  onChange={setFollowUp}
-                  ariaLabel="Follow-up date"
-                  placeholder="Not scheduled"
-                  allowClear
-                />
-              </div>
-            </div>
-            <label className="text-[12px] text-[var(--text-secondary)]">
-              Tags (comma separated)
-              <input
-                value={tags}
-                onChange={(e) => setTags(e.target.value)}
-                className="ui-input mt-1 w-full px-2.5 py-1.5 text-[13px]"
-                placeholder="Mentor, university, family..."
-              />
-            </label>
-            <label className="text-[12px] text-[var(--text-secondary)] sm:col-span-2">
-              Relationship context
-              <textarea
-                value={context}
-                onChange={(e) => setContext(e.target.value)}
-                rows={3}
-                className="ui-input mt-1 w-full px-2.5 py-1.5 text-[13px]"
-                placeholder="How you know them, shared context, what matters to remember..."
-              />
-            </label>
-            <div className="sm:col-span-2 flex justify-end">
-              <ActionButton type="submit" variant="primary">
-                Save person
-              </ActionButton>
-            </div>
-          </form>
-        </section>
-      )}
+        }
+        bottomHud={
+          <div className="rounded-full bg-[rgba(10,10,15,0.74)] px-4 py-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)] backdrop-blur-xl">
+            Drag drifting contacts inward to the core to log today&apos;s interaction · Click for quick actions
+          </div>
+        }
+      >
+        {({ width, height }) => {
+          const rcx = width / 2;
+          const rcy = height / 2 + 10;
 
-      <section className="space-y-3">
-        <div className="flex flex-col sm:flex-row gap-2 sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-              People directory
-            </h2>
-            <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
-              Sorted by the next recorded follow-up.
-            </p>
-          </div>
-          <div className="relative w-full sm:max-w-xs">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-muted)]" />
-            <input
-              type="search"
-              aria-label="Search personal contacts"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="ui-input h-7 w-full pl-8 pr-2.5 text-[12px]"
-              placeholder="Search people, roles, tags..."
-            />
-          </div>
-        </div>
+          return (
+            <div
+              className="relative h-full w-full"
+              style={{ minHeight: height }}
+              onPointerMove={(event) => {
+                const r = event.currentTarget.getBoundingClientRect();
+                const lx = event.clientX - r.left;
+                const ly = event.clientY - r.top;
+                setPointer(lx, ly, true);
 
-        {contacts.length === 0 ? (
-          <div className="grid grid-cols-1 lg:grid-cols-12 border border-[var(--border-subtle)] bg-[var(--bg-surface)] divide-y lg:divide-y-0 lg:divide-x divide-[var(--border-subtle)]">
-            <div className="lg:col-span-5 p-6 flex flex-col justify-between gap-4">
-              <EmptyState
-                artwork="contacts"
-                title="Start with one meaningful connection"
-                description="Add a person and preserve the shared context, contact details, and explicit follow-up reminders you would otherwise have to remember."
-                className="border-t-0 py-2"
-              />
-              <div className="border-t border-[var(--border-subtle)] pt-3 text-[11px] text-[var(--text-muted)] space-y-1">
-                <p className="font-medium uppercase tracking-[0.08em] text-[10px] text-[var(--text-faint)]">
-                  Explicit records only
-                </p>
-                <p>Follow-up tasks and interaction dates update strictly when you trigger them.</p>
+                if (dragRef.current) {
+                  const d = dragRef.current;
+                  if (Math.hypot(event.clientX - d.startX, event.clientY - d.startY) > 5) {
+                    d.moved = true;
+                  }
+                  pinBody(d.contactId, lx, ly);
+                  setPullInActive(Math.hypot(lx - rcx, ly - rcy) < 74);
+                }
+              }}
+              onPointerLeave={() => setPointer(rcx, rcy, false)}
+              onPointerUp={(event) => {
+                const active = dragRef.current;
+                if (!active) return;
+                dragRef.current = null;
+                setPullInActive(false);
+
+                const r = event.currentTarget.getBoundingClientRect();
+                const lx = event.clientX - r.left;
+                const ly = event.clientY - r.top;
+                const contact = contacts.find((c) => c.id === active.contactId);
+                releaseBody(active.contactId);
+
+                if (active.moved && contact && Math.hypot(lx - rcx, ly - rcy) < 74) {
+                  markContactedToday(contact, { x: event.clientX, y: event.clientY });
+                } else if (!active.moved && contact) {
+                  setRadialTarget({
+                    contact,
+                    x: event.clientX,
+                    y: event.clientY,
+                  });
+                }
+              }}
+            >
+              {/* Concentric Gravity Rings */}
+              <svg
+                className="pointer-events-none absolute inset-0 h-full w-full"
+                viewBox={`0 0 ${width} ${height}`}
+                aria-hidden="true"
+              >
+                {ORBIT_ZONES.map((zone) => {
+                  const rx = zone.radius * scale;
+                  const ry = rx * 0.84;
+                  return (
+                    <g key={zone.zone}>
+                      <ellipse
+                        cx={rcx}
+                        cy={rcy}
+                        rx={rx}
+                        ry={ry}
+                        fill="none"
+                        stroke={zone.zone === 'overdue' ? 'rgba(224,138,94,0.2)' : 'rgba(255,248,238,0.08)'}
+                        strokeDasharray="4 7"
+                      />
+                      <text
+                        x={rcx}
+                        y={rcy - ry - 7}
+                        textAnchor="middle"
+                        fill="rgba(255,248,238,0.28)"
+                        className="font-mono text-[9px] uppercase tracking-[0.14em]"
+                      >
+                        {zone.label}
+                      </text>
+                    </g>
+                  );
+                })}
+
+                {visible.map((c) => {
+                  const pos = positions[c.id];
+                  if (!pos) return null;
+                  const isDue = zoneForContact(c) === 'overdue';
+                  return (
+                    <line
+                      key={`line-${c.id}`}
+                      x1={rcx}
+                      y1={rcy}
+                      x2={pos.x}
+                      y2={pos.y}
+                      stroke={isDue ? 'var(--semantic-warning)' : 'rgba(255,248,238,0.14)'}
+                      strokeOpacity={isDue ? 0.36 : 0.16}
+                      strokeWidth={1}
+                    />
+                  );
+                })}
+              </svg>
+
+              {/* Center Pull-In Core */}
+              <div
+                style={{ left: rcx, top: rcy }}
+                className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 flex h-24 w-24 flex-col items-center justify-center rounded-full text-center backdrop-blur-2xl transition-all ${
+                  pullInActive
+                    ? 'scale-115 bg-[radial-gradient(circle,rgba(110,196,144,0.3)_0%,rgba(12,18,14,0.92)_76%)] shadow-[0_0_48px_rgba(110,196,144,0.4)]'
+                    : 'bg-[radial-gradient(circle,rgba(255,248,238,0.08)_0%,rgba(12,12,18,0.88)_76%)] shadow-[0_0_32px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,248,238,0.1)]'
+                }`}
+              >
+                <Users
+                  size={15}
+                  className={
+                    pullInActive ? 'text-[var(--semantic-success)]' : 'text-[var(--text-muted)]'
+                  }
+                />
+                <span className="mt-1 font-mono text-[8.5px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">
+                  {pullInActive ? 'Drop to Log' : 'Close Core'}
+                </span>
               </div>
-            </div>
-            <form onSubmit={save} className="lg:col-span-7 p-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="sm:col-span-2 flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
-                <h3 className="text-[13px] font-semibold text-[var(--text-primary)]">
-                  Quick add first contact
-                </h3>
-                <span className="text-[11px] font-mono text-[var(--text-faint)]">Required: Name</span>
-              </div>
-              <label className="text-[12px] text-[var(--text-secondary)]">
-                Name *
-                <input
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="ui-input mt-1 h-8 w-full px-2.5 text-[13px]"
-                  placeholder="Full name"
-                />
-              </label>
-              <label className="text-[12px] text-[var(--text-secondary)]">
-                Organization
-                <input
-                  value={organization}
-                  onChange={(e) => setOrganization(e.target.value)}
-                  className="ui-input mt-1 h-8 w-full px-2.5 text-[13px]"
-                  placeholder="Company, school, community..."
-                />
-              </label>
-              <label className="text-[12px] text-[var(--text-secondary)]">
-                Role / relationship
-                <input
-                  value={role}
-                  onChange={(e) => setRole(e.target.value)}
-                  className="ui-input mt-1 h-8 w-full px-2.5 text-[13px]"
-                  placeholder="Friend, mentor, colleague..."
-                />
-              </label>
-              <div className="flex flex-col gap-1 text-[12px] text-[var(--text-secondary)]">
-                <span>Follow-up date</span>
-                <DatePill
-                  value={followUp}
-                  onChange={setFollowUp}
-                  ariaLabel="Quick-add follow-up date"
-                  placeholder="Optional"
-                  allowClear
-                />
-              </div>
-              <label className="text-[12px] text-[var(--text-secondary)] sm:col-span-2">
-                Relationship context
-                <textarea
-                  value={context}
-                  onChange={(e) => setContext(e.target.value)}
-                  rows={2}
-                  className="ui-input mt-1 w-full px-2.5 py-1.5 text-[13px]"
-                  placeholder="How you met, shared interests, or what matters to remember..."
-                />
-              </label>
-              <div className="sm:col-span-2 flex justify-end pt-1">
-                <ActionButton type="submit" variant="primary" size="sm">
-                  <Plus className="h-3.5 w-3.5" /> Add first person
-                </ActionButton>
-              </div>
-            </form>
-          </div>
-        ) : visible.length === 0 ? (
-          <EmptyState
-            artwork="contacts"
-            title="No matching people"
-            description="Try another name, organization or tag."
-            action={
-              <ActionButton size="xs" variant="secondary" onClick={() => setSearch('')}>
-                Clear search
-              </ActionButton>
-            }
-          />
-        ) : (
-          <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.25fr)_minmax(280px,0.75fr)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] divide-y xl:divide-y-0 xl:divide-x divide-[var(--border-subtle)]">
-            <div className="divide-y divide-[var(--border-subtle)]">
+
+              {/* Contact Orbs */}
               {visible.map((contact) => {
-                const isDue = Boolean(
-                  contact.contactFollowUpDate && contact.contactFollowUpDate <= today,
-                );
+                const pos = positions[contact.id];
+                if (!pos) return null;
+                const zone = zoneForContact(contact);
+                const isDue = zone === 'overdue';
                 const isSelected = selectedId === contact.id;
+
                 return (
-                  <div
+                  <motion.div
                     key={contact.id}
-                    onClick={() => setSelectedId(contact.id)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setSelectedId(contact.id);
-                      }
+                    data-spatial-interactive="true"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      dragRef.current = {
+                        contactId: contact.id,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        moved: false,
+                      };
                     }}
-                    className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 text-left transition-colors cursor-pointer ${
-                      isSelected ? 'bg-[var(--bg-active)]' : 'hover:bg-[var(--bg-hover)]/45'
+                    onDoubleClick={() => setSelectedId(contact.id)}
+                    style={{ left: pos.x, top: pos.y }}
+                    whileHover={{ scale: 1.09 }}
+                    className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1 cursor-grab active:cursor-grabbing ${
+                      isSelected ? 'z-30' : 'z-10'
                     }`}
                   >
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <Avatar name={contact.title} size="sm" className="mt-0.5" />
-                      <div className="min-w-0">
-                        <p className="font-medium text-[13px] truncate text-[var(--text-primary)]">
-                          {contact.title}
-                        </p>
-                        <p className="text-[12px] text-[var(--text-muted)] mt-0.5 truncate">
-                          {[contact.contactRole, contact.contactOrganization]
-                            .filter(Boolean)
-                            .join(' · ') || 'Relationship details not yet added'}
-                        </p>
-                        {(contact.contactTags ?? []).length > 0 && (
-                          <p className="mt-1 truncate text-[11px] text-[var(--text-faint)]">
-                            {(contact.contactTags ?? []).slice(0, 4).join(' · ')}
-                          </p>
-                        )}
-                      </div>
+                    <div
+                      className={`grid h-12 w-12 place-items-center rounded-full font-mono text-[12px] font-semibold backdrop-blur-xl transition-shadow ${
+                        isDue
+                          ? 'oryn-plasma-pulse bg-[rgba(48,28,16,0.88)] text-[var(--semantic-warning)] shadow-[0_0_26px_rgba(224,138,94,0.34),inset_0_1px_0_rgba(224,138,94,0.38)]'
+                          : zone === 'upcoming'
+                            ? 'bg-[rgba(22,20,16,0.88)] text-[var(--accent-primary)] shadow-[0_0_22px_rgba(200,155,110,0.22),inset_0_1px_0_rgba(200,155,110,0.25)]'
+                            : 'bg-[rgba(14,18,16,0.86)] text-[var(--text-primary)] shadow-[0_8px_24px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,248,238,0.12)]'
+                      }`}
+                    >
+                      {initialsOf(contact.title)}
                     </div>
-
-                    <div className="flex shrink-0 items-center justify-end gap-3">
-                      <span className="w-20 text-right font-mono text-[11px] tabular-nums">
-                        {contact.contactFollowUpDate ? (
-                          isDue ? (
-                            <span className="font-medium text-[var(--semantic-warning)]">Due</span>
-                          ) : (
-                            <span className="text-[var(--text-muted)]">
-                              {contact.contactFollowUpDate}
-                            </span>
-                          )
-                        ) : (
-                          <span className="text-[var(--text-faint)]">—</span>
-                        )}
-                      </span>
-                      <div
-                        className="w-[118px] flex justify-end"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {contact.contactFollowUpDate ? (
-                          <ActionButton
-                            size="xs"
-                            variant="secondary"
-                            onClick={() => createFollowUp(contact)}
-                            className="w-full justify-center"
-                          >
-                            <CalendarPlus className="h-3 w-3" /> Create task
-                          </ActionButton>
-                        ) : (
-                          <ActionButton
-                            size="xs"
-                            variant="ghost"
-                            onClick={() =>
-                              onUpdateContact(contact.id, { contactLastContacted: today })
-                            }
-                            className="w-full justify-center border border-[var(--border-subtle)]"
-                          >
-                            Log today
-                          </ActionButton>
-                        )}
-                      </div>
-                    </div>
-                  </div>
+                    <span className="max-w-[116px] truncate rounded-full bg-[rgba(8,8,12,0.8)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-primary)] backdrop-blur-md">
+                      {contact.title}
+                    </span>
+                  </motion.div>
                 );
               })}
+
+              {contacts.length === 0 && (
+                <div className="pointer-events-none absolute inset-x-0 bottom-16 text-center">
+                  <p className="font-mono text-[11px] text-[var(--text-muted)]">
+                    Add a person to populate your relationship orbit.
+                  </p>
+                </div>
+              )}
+            </div>
+          );
+        }}
+      </SpatialViewportStage>
+
+      <RadialActionRing
+        open={Boolean(radialTarget)}
+        x={radialTarget?.x ?? 0}
+        y={radialTarget?.y ?? 0}
+        title={radialTarget?.contact.title}
+        subtitle={radialTarget?.contact.contactFollowUpDate || radialTarget?.contact.contactRole}
+        actions={radialActions}
+        onClose={() => setRadialTarget(null)}
+      />
+
+      {/* Contact Context Drawer */}
+      <GlassHudDrawer
+        open={Boolean(selected)}
+        onClose={() => setSelectedId(null)}
+        badge={
+          selected
+            ? [selected.contactRole, selected.contactOrganization].filter(Boolean).join(' · ') ||
+              'PERSONAL CRM'
+            : undefined
+        }
+        title={selected?.title ?? 'Person'}
+        headerActions={
+          selected && (
+            <button
+              type="button"
+              onClick={() => {
+                onDeleteContact(selected.id);
+                setSelectedId(null);
+              }}
+              aria-label={`Delete ${selected.title}`}
+              className="grid h-8 w-8 place-items-center rounded-full bg-[rgba(255,90,90,0.12)] text-[var(--semantic-danger)] hover:bg-[rgba(255,90,90,0.22)] cursor-pointer"
+            >
+              <Trash2 size={14} />
+            </button>
+          )
+        }
+      >
+        {selected && (
+          <div className="space-y-4">
+            {selected.body && (
+              <p className="rounded-2xl bg-[rgba(255,248,238,0.04)] p-4 text-xs leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)]">
+                {selected.body}
+              </p>
+            )}
+
+            <div className="space-y-2 rounded-2xl bg-[rgba(255,248,238,0.03)] p-4 text-xs">
+              {selected.contactEmail && (
+                <p className="flex items-center gap-2 text-[var(--text-primary)]">
+                  <Mail size={13} className="text-[var(--text-muted)]" />
+                  <span className="break-all">{selected.contactEmail}</span>
+                </p>
+              )}
+              {selected.contactPhone && (
+                <p className="flex items-center gap-2 font-mono tabular-nums text-[var(--text-primary)]">
+                  <Phone size={13} className="text-[var(--text-muted)]" />
+                  <span>{selected.contactPhone}</span>
+                </p>
+              )}
+              <div className="flex items-center justify-between pt-1 text-[var(--text-muted)]">
+                <span>Last interaction</span>
+                <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                  {selected.contactLastContacted || 'Not recorded'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[var(--text-muted)]">
+                <span>Next follow-up</span>
+                <span className="font-mono tabular-nums text-[var(--accent-primary)]">
+                  {selected.contactFollowUpDate || 'Not scheduled'}
+                </span>
+              </div>
+              {(selected.contactTags ?? []).length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-2">
+                  {(selected.contactTags ?? []).map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-full bg-[rgba(255,248,238,0.06)] px-2.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
-            <div className="p-5 min-h-64">
-              {selected ? (
-                <>
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <Avatar name={selected.title} size="md" />
-                      <div className="min-w-0">
-                        <h3 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] truncate">
-                          {selected.title}
-                        </h3>
-                        <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
-                          {[selected.contactRole, selected.contactOrganization]
-                            .filter(Boolean)
-                            .join(' · ') || 'No role recorded'}
-                        </p>
-                      </div>
-                    </div>
-                    <ActionButton
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => {
-                        onDeleteContact(selected.id);
-                        setSelectedId(null);
-                      }}
-                      className="text-[var(--semantic-danger)] hover:text-[var(--semantic-danger)]"
-                    >
-                      Delete
-                    </ActionButton>
-                  </div>
-                  {selected.body && (
-                    <p className="text-[13px] leading-relaxed mt-4 whitespace-pre-wrap text-[var(--text-secondary)]">
-                      {selected.body}
-                    </p>
-                  )}
-                  <div className="space-y-2 mt-4 pt-4 border-t border-[var(--border-subtle)] text-[12px]">
-                    {selected.contactEmail && (
-                      <p className="flex items-center gap-2 text-[var(--text-primary)]">
-                        <Mail className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" />
-                        <span className="break-all">{selected.contactEmail}</span>
-                      </p>
-                    )}
-                    {selected.contactPhone && (
-                      <p className="flex items-center gap-2 font-mono tabular-nums text-[var(--text-primary)]">
-                        <Phone className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" />
-                        <span>{selected.contactPhone}</span>
-                      </p>
-                    )}
-                    <p className="text-[var(--text-muted)]">
-                      Last interaction:{' '}
-                      {selected.contactLastContacted ? (
-                        <span className="font-mono tabular-nums text-[var(--text-secondary)]">
-                          {selected.contactLastContacted}
-                        </span>
-                      ) : (
-                        <span className="text-[var(--text-secondary)]">Not recorded</span>
-                      )}
-                    </p>
-                    <p className="text-[var(--text-muted)]">
-                      Follow-up:{' '}
-                      {selected.contactFollowUpDate ? (
-                        <span className="font-mono tabular-nums text-[var(--text-secondary)]">
-                          {selected.contactFollowUpDate}
-                        </span>
-                      ) : (
-                        <span className="text-[var(--text-secondary)]">Not scheduled</span>
-                      )}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2 mt-5">
-                    {selected.contactFollowUpDate && (
-                      <ActionButton variant="primary" onClick={() => createFollowUp(selected)}>
-                        <CalendarPlus className="h-3.5 w-3.5" /> Create follow-up task
-                      </ActionButton>
-                    )}
-                    <ActionButton
-                      variant="secondary"
-                      onClick={() =>
-                        onUpdateContact(selected.id, { contactLastContacted: today })
-                      }
-                    >
-                      Log interaction today
-                    </ActionButton>
-                  </div>
-                  <p className="text-[11px] text-[var(--text-faint)] mt-3">
-                    Interaction dates change only when you explicitly log them.
-                  </p>
-                </>
-              ) : (
-                <div className="h-full min-h-56 flex flex-col items-center justify-center text-center text-[var(--text-muted)]">
-                  <Users className="h-5 w-5 mb-2 opacity-60" strokeWidth={1.5} />
-                  <p className="text-[13px]">Select a person to view their context.</p>
-                </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  markContactedToday(selected, { x: r.left + r.width / 2, y: r.top + r.height / 2 });
+                }}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[rgba(255,248,238,0.08)] py-2 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-primary)] cursor-pointer"
+              >
+                <Check size={12} /> Log Interaction Today
+              </button>
+              {selected.contactFollowUpDate && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    createFollowUp(selected, { x: r.left + r.width / 2, y: r.top + r.height / 2 });
+                  }}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[var(--accent-primary)] py-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] cursor-pointer"
+                >
+                  <CalendarPlus size={12} /> Spawn Follow-Up Task
+                </button>
               )}
             </div>
           </div>
         )}
-      </section>
+      </GlassHudDrawer>
+
+      {/* Add Person Drawer */}
+      <GlassHudDrawer
+        open={createOpen}
+        onClose={resetForm}
+        badge="RELATIONSHIP RECORD"
+        title="Add Person to Orbit"
+      >
+        <form onSubmit={saveContact} className="space-y-3">
+          <input
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Full name *"
+            className="ui-input w-full px-3 py-2 text-xs"
+          />
+          <div className="grid grid-cols-2 gap-2.5">
+            <input
+              value={organization}
+              onChange={(e) => setOrganization(e.target.value)}
+              placeholder="Organization"
+              className="ui-input px-3 py-2 text-xs"
+            />
+            <input
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
+              placeholder="Role / relationship"
+              className="ui-input px-3 py-2 text-xs"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="Email"
+              className="ui-input px-3 py-2 text-xs"
+            />
+            <input
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="Phone"
+              className="ui-input px-3 py-2 text-xs"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="space-y-1 text-[10px] font-mono uppercase text-[var(--text-muted)]">
+              Last interaction
+              <input
+                type="date"
+                value={lastContacted}
+                onChange={(e) => setLastContacted(e.target.value)}
+                className="ui-input w-full px-2.5 py-1.5 font-mono text-xs"
+              />
+            </label>
+            <label className="space-y-1 text-[10px] font-mono uppercase text-[var(--text-muted)]">
+              Follow-up date
+              <input
+                type="date"
+                value={followUp}
+                onChange={(e) => setFollowUp(e.target.value)}
+                className="ui-input w-full px-2.5 py-1.5 font-mono text-xs"
+              />
+            </label>
+          </div>
+          <input
+            value={tags}
+            onChange={(e) => setTags(e.target.value)}
+            placeholder="Tags (comma separated)"
+            className="ui-input w-full px-3 py-2 text-xs"
+          />
+          <textarea
+            rows={3}
+            value={context}
+            onChange={(e) => setContext(e.target.value)}
+            placeholder="Shared context, how you met, what matters to remember…"
+            className="ui-input w-full px-3 py-2 text-xs"
+          />
+          <div className="flex justify-end pt-2">
+            <button
+              type="submit"
+              className="rounded-full bg-[var(--accent-primary)] px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] cursor-pointer"
+            >
+              Launch Contact
+            </button>
+          </div>
+        </form>
+      </GlassHudDrawer>
     </div>
   );
 };

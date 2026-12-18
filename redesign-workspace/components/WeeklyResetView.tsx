@@ -1,29 +1,23 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   ArrowLeft,
   ArrowRight,
-  ArrowUpRight,
   BookmarkCheck,
   CalendarClock,
   Check,
-  CheckCircle2,
   Inbox,
   Plus,
-  RotateCcw,
   Sparkles,
-  Target,
   Trash2,
-  X,
 } from 'lucide-react';
-import { auth } from '../firebase';
+import { motion } from 'motion/react';
 import {
   CurrencyCode,
-  DomainType,
   OptionalModuleId,
   ProjectOrGoal,
   ProjectStatus,
   ReviewHorizon,
-  ReviewLifeAreaScores,
   ReviewRecord,
   TaskItem,
   VaultEntry,
@@ -33,34 +27,32 @@ import {
 import {
   addDaysIso,
   DEFAULT_ENABLED_MODULES,
-  getProjectActionStepIds,
   getWeekDaysIso,
   makeSafeId,
   toLocalIsoDate,
 } from '../utils/osLogic';
 import { readPreferences } from '../utils/preferences';
-import {
-  listArchivedReviews,
-  readLegacyWeeklyReflection,
-  readReviewArchive,
-  REVIEW_HORIZONS,
-} from '../utils/reviewStudio';
+import { listArchivedReviews, readLegacyWeeklyReflection, readReviewArchive } from '../utils/reviewStudio';
 import {
   aggregatePeriodAnalytics,
   buildDefaultReviewRecord,
-  buildReviewId,
   computeHabitPeriodAdherence,
   computePeriodFocusTelemetry,
   getHorizonChecklist,
   getHorizonPromptSpec,
   getReviewPeriodBounds,
-  LIFE_AREA_SCORE_META,
   mergeReviewsWithLegacyArchive,
 } from '../utils/reviewStudioLogic';
+import { buildExecutionRadarModel } from '../utils/visualDiagrams';
 import { readPlannerOverrides } from '../utils/weeklyPlanner';
-import { ActionButton, HeroMetricsRow } from './DesignSystem';
-import { PerformanceDomainFilter, PerformanceStudio } from './PerformanceStudio';
-import { RadarPoint, WheelOfLifeRadar } from './VisualCharts';
+import {
+  dispatchShockwave,
+  dispatchShockwaveFromElement,
+  GlassHudDrawer,
+  PhysicsBodySeed,
+  SpatialViewportStage,
+  useSpatialPhysics,
+} from './SpatialPhysicsEngine';
 
 interface WeeklyResetViewProps {
   data: WorkspaceData;
@@ -84,160 +76,13 @@ interface WeeklyResetViewProps {
   onOpenAssistant?: () => void;
 }
 
-const HORIZON_TABS: Array<{ id: ReviewHorizon; label: string; tag: string }> = [
-  { id: 'daily', label: 'Daily', tag: 'DAY' },
-  { id: 'weekly', label: 'Weekly', tag: 'WK' },
-  { id: 'monthly', label: 'Monthly', tag: 'MO' },
-  { id: 'quarterly', label: 'Quarterly', tag: 'QTR' },
-  { id: 'annual', label: 'Annual', tag: 'YR' },
+const HORIZON_TABS: Array<{ id: ReviewHorizon; label: string }> = [
+  { id: 'daily', label: 'Daily' },
+  { id: 'weekly', label: 'Weekly' },
+  { id: 'monthly', label: 'Monthly' },
+  { id: 'quarterly', label: 'Quarterly' },
+  { id: 'annual', label: 'Annual' },
 ];
-
-const HORIZON_TAG_MAP: Record<ReviewHorizon, string> = {
-  daily: 'DAY',
-  weekly: 'WK',
-  monthly: 'MO',
-  quarterly: 'QTR',
-  annual: 'YR',
-};
-
-function formatSignedDelta(delta: number | null, suffix = ''): string | undefined {
-  if (delta === null) return undefined;
-  if (delta === 0) return `0${suffix}`;
-  return `${delta > 0 ? '+' : ''}${delta}${suffix}`;
-}
-
-function deltaTone(delta: number | null): 'positive' | 'negative' | 'neutral' {
-  if (delta === null || delta === 0) return 'neutral';
-  return delta > 0 ? 'positive' : 'negative';
-}
-
-function formatReviewMarkdown(
-  review: ReviewRecord,
-  summaryLine: string,
-): string {
-  const sections: string[] = [
-    `# ${review.horizon.toUpperCase()} REVIEW · ${review.periodLabel}`,
-    `Period: ${review.startDate} to ${review.endDate}`,
-    `Status: ${review.status === 'completed' ? 'Completed' : 'In Progress'}`,
-    '',
-    `## Snapshot`,
-    summaryLine,
-  ];
-  const pushList = (heading: string, items: string[]) => {
-    if (items.length === 0) return;
-    sections.push('', `## ${heading}`);
-    items.forEach((item) => sections.push(`- ${item}`));
-  };
-  pushList('Wins & Proof', review.wins);
-  pushList('Friction & Root Causes', review.obstacles);
-  pushList('Key Lessons', review.lessons);
-  pushList('Decisions', review.decisions);
-  pushList('Next-Period Priorities', review.nextPriorities);
-  if (review.reflectionSummary.trim()) {
-    sections.push('', '## Narrative Summary', review.reflectionSummary.trim());
-  }
-  if (review.aiObservation?.trim()) {
-    sections.push('', '## AI Synthesis (Advisory)', review.aiObservation.trim());
-  }
-  return sections.join('\n');
-}
-
-interface StructuredListEditorProps {
-  title: string;
-  items: string[];
-  placeholder: string;
-  onChange: (next: string[]) => void;
-  maxItems?: number;
-  renderRowAction?: (item: string, index: number) => React.ReactNode;
-}
-
-const StructuredListEditor: React.FC<StructuredListEditorProps> = ({
-  title,
-  items,
-  placeholder,
-  onChange,
-  maxItems = 15,
-  renderRowAction,
-}) => {
-  const [draft, setDraft] = useState('');
-
-  const handleAdd = () => {
-    const clean = draft.trim().slice(0, 240);
-    if (!clean || items.length >= maxItems) return;
-    onChange([...items, clean]);
-    setDraft('');
-  };
-
-  return (
-    <div className="border-b border-[var(--border-subtle)] px-5 py-4 last:border-b-0">
-      <div className="mb-2.5 flex items-center justify-between gap-2">
-        <span className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
-          {title}
-        </span>
-        <span className="font-mono text-[10px] tabular-nums text-[var(--text-faint)]">
-          {items.length}/{maxItems}
-        </span>
-      </div>
-
-      {items.length > 0 && (
-        <ul className="mb-3 space-y-1.5">
-          {items.map((item, idx) => (
-            <li
-              key={`${idx}-${item.slice(0, 16)}`}
-              className="group flex min-h-11 items-start justify-between gap-2.5 rounded-[4px] bg-[var(--bg-sunken)]/65 px-3 py-2.5 text-[12px] transition-colors hover:bg-[var(--bg-hover)]/75"
-            >
-              <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                <span className="mt-0.5 font-mono text-[10px] tabular-nums text-[var(--text-faint)]">
-                  {String(idx + 1).padStart(2, '0')}
-                </span>
-                <span className="min-w-0 flex-1 text-[var(--text-primary)] leading-snug break-words">
-                  {item}
-                </span>
-              </div>
-              <div className="flex items-center gap-1 shrink-0 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
-                {renderRowAction?.(item, idx)}
-                <button
-                  type="button"
-                  onClick={() => onChange(items.filter((_, i) => i !== idx))}
-                  aria-label={`Remove item ${idx + 1} from ${title}`}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-[4px] text-[var(--text-faint)] hover:bg-[var(--bg-active)] hover:text-[var(--semantic-danger)] transition-colors cursor-pointer"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div className="flex items-center gap-2">
-        <input
-          type="text"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              handleAdd();
-            }
-          }}
-          placeholder={placeholder}
-          disabled={items.length >= maxItems}
-          className="ui-input h-8 min-w-0 flex-1 rounded-[4px] px-3 text-[12px]"
-        />
-        <button
-          type="button"
-          onClick={handleAdd}
-          disabled={!draft.trim() || items.length >= maxItems}
-          aria-label={`Add to ${title}`}
-          className="inline-flex h-8 items-center gap-1 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-sunken)] px-3 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer shrink-0 transition-colors"
-        >
-          <Plus className="h-3 w-3" /> Add
-        </button>
-      </div>
-    </div>
-  );
-};
 
 export const WeeklyResetView: React.FC<WeeklyResetViewProps> = ({
   data,
@@ -245,24 +90,15 @@ export const WeeklyResetView: React.FC<WeeklyResetViewProps> = ({
   enabledModules = DEFAULT_ENABLED_MODULES,
   storageScope = null,
   onToggleResetStep,
-  onClearResetSteps,
   onSaveReview,
-  onNavigate,
   onToggleTask,
   onRescheduleTask,
-  onAddTask,
   onDeleteTask,
-  onUpdateProjectStatus,
-  onUpdateProject,
   onAddVault,
   onOpenAssistant,
 }) => {
   const todayIso = useMemo(() => toLocalIsoDate(), []);
-  const tomorrowIso = useMemo(() => addDaysIso(todayIso, 1), [todayIso]);
-  const weekStartsOn = useMemo(
-    () => readPreferences(storageScope).weekStartsOn,
-    [storageScope],
-  );
+  const weekStartsOn = useMemo(() => readPreferences(storageScope).weekStartsOn, [storageScope]);
   const nextMondayIso = useMemo(() => {
     const thisWeek = getWeekDaysIso(todayIso, weekStartsOn);
     return addDaysIso(thisWeek[0].iso, 7);
@@ -270,25 +106,12 @@ export const WeeklyResetView: React.FC<WeeklyResetViewProps> = ({
 
   const [horizon, setHorizon] = useState<ReviewHorizon>('weekly');
   const [anchorIso, setAnchorIso] = useState<string>(todayIso);
-  const [timelineScope, setTimelineScope] = useState<'cadence' | 'all'>('cadence');
-  const [showAreaRadar, setShowAreaRadar] = useState(false);
-  const [studioDomainFilter, setStudioDomainFilter] = useState<PerformanceDomainFilter>('all');
-  const triageSectionRef = useRef<HTMLElement | null>(null);
-
-  // Commitment conversion feedback & project target state
-  const [convertedPriorityIdx, setConvertedPriorityIdx] = useState<Record<string, string>>({});
-  const [goalStepPicker, setGoalStepPicker] = useState<{ reviewId: string; idx: number } | null>(
-    null,
-  );
-  const [selectedGoalId, setSelectedGoalId] = useState<string>('');
-  const [commitmentDomain, setCommitmentDomain] = useState<DomainType>('life');
-
-  // Optional AI synthesis state (clearly isolated from recorded data)
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiErrorState, setAiErrorState] = useState<{ reviewId: string; text: string } | null>(null);
-  const [vaultNoticeState, setVaultNoticeState] = useState<{ reviewId: string; text: string } | null>(
-    null,
-  );
+  const [hoveredAxisId, setHoveredAxisId] = useState<string | null>(null);
+  const [debriefOpen, setDebriefOpen] = useState(false);
+  const [selectedOrbId, setSelectedOrbId] = useState<string | null>(null);
+  const [hoveredWell, setHoveredWell] = useState<'next_week' | 'backlog' | 'archive' | null>(null);
+  const [newWinDraft, setNewWinDraft] = useState('');
+  const [newPriorityDraft, setNewPriorityDraft] = useState('');
 
   const bounds = useMemo(
     () => getReviewPeriodBounds(horizon, anchorIso, weekStartsOn, todayIso),
@@ -298,12 +121,7 @@ export const WeeklyResetView: React.FC<WeeklyResetViewProps> = ({
     () => getReviewPeriodBounds(horizon, bounds.previousAnchorIso, weekStartsOn, todayIso),
     [horizon, bounds.previousAnchorIso, weekStartsOn, todayIso],
   );
-  const nextBounds = useMemo(
-    () => getReviewPeriodBounds(horizon, bounds.nextAnchorIso, weekStartsOn, todayIso),
-    [horizon, bounds.nextAnchorIso, weekStartsOn, todayIso],
-  );
 
-  // Merge Firestore reviews with any historical localStorage entries for zero data loss
   const mergedReviews = useMemo(() => {
     const store = readReviewArchive(storageScope);
     const legacyArchived = listArchivedReviews(store);
@@ -332,7 +150,6 @@ export const WeeklyResetView: React.FC<WeeklyResetViewProps> = ({
   const activeReview: ReviewRecord = useMemo(() => {
     const found = mergedReviews.find((r) => r.periodKey === bounds.periodKey);
     if (found) {
-      // Preserve legacy weeklyResetDoneIds on the active current week if stepDoneIds is empty
       if (
         horizon === 'weekly' &&
         bounds.isCurrentPeriod &&
@@ -350,41 +167,15 @@ export const WeeklyResetView: React.FC<WeeklyResetViewProps> = ({
     return base;
   }, [mergedReviews, bounds, horizon, data.weeklyResetDoneIds, todayIso]);
 
-  const [summaryDraftState, setSummaryDraftState] = useState<{
-    reviewId: string;
-    text: string;
-  } | null>(null);
-  const summaryDraft =
-    summaryDraftState?.reviewId === activeReview.id
-      ? summaryDraftState.text
-      : activeReview.reflectionSummary;
-  const vaultNotice =
-    vaultNoticeState?.reviewId === activeReview.id ? vaultNoticeState.text : null;
-  const aiError = aiErrorState?.reviewId === activeReview.id ? aiErrorState.text : '';
-  const goalStepPickerIdx =
-    goalStepPicker?.reviewId === activeReview.id ? goalStepPicker.idx : null;
-
-  const plannerOverrides = useMemo(
-    () => readPlannerOverrides(storageScope),
-    [storageScope],
-  );
-
+  const plannerOverrides = useMemo(() => readPlannerOverrides(storageScope), [storageScope]);
   const analytics = useMemo(
     () => aggregatePeriodAnalytics(data, bounds, prevBounds, enabledModules, todayIso),
     [data, bounds, prevBounds, enabledModules, todayIso],
   );
-
   const focusTelemetry = useMemo(
-    () =>
-      computePeriodFocusTelemetry(
-        data,
-        bounds.startDate,
-        bounds.endDate,
-        plannerOverrides.focusBlocks,
-      ),
+    () => computePeriodFocusTelemetry(data, bounds.startDate, bounds.endDate, plannerOverrides.focusBlocks),
     [data, bounds.startDate, bounds.endDate, plannerOverrides.focusBlocks],
   );
-
   const prevFocusTelemetry = useMemo(
     () =>
       computePeriodFocusTelemetry(
@@ -396,1170 +187,761 @@ export const WeeklyResetView: React.FC<WeeklyResetViewProps> = ({
     [data, prevBounds.startDate, prevBounds.endDate, plannerOverrides.focusBlocks],
   );
 
+  const radarModel = useMemo(
+    () =>
+      buildExecutionRadarModel({
+        data,
+        bounds,
+        prevBounds,
+        analytics,
+        focusTelemetry,
+        prevFocusTelemetry,
+        enabledModules,
+        currencyCode,
+      }),
+    [analytics, bounds, currencyCode, data, enabledModules, focusTelemetry, prevBounds, prevFocusTelemetry],
+  );
+
   const habitAdherence = useMemo(
     () => computeHabitPeriodAdherence(data, bounds.startDate, bounds.endDate, todayIso),
-    [data, bounds.startDate, bounds.endDate, todayIso],
+    [bounds.endDate, bounds.startDate, data, todayIso],
   );
 
-  const checklistSteps = useMemo(
-    () => getHorizonChecklist(horizon, enabledModules),
-    [horizon, enabledModules],
+  const unfinishedTasks = useMemo(
+    () =>
+      data.tasks
+        .filter(
+          (t) =>
+            t.status !== 'done' &&
+            (!t.dueDate || t.dueDate <= bounds.endDate),
+        )
+        .slice(0, 14),
+    [bounds.endDate, data.tasks],
   );
 
-  const promptSpec = useMemo(() => getHorizonPromptSpec(horizon), [horizon]);
+  // Spatial physics for Flick-to-Triage Gravity Well
+  const wellHostRef = useRef<HTMLDivElement | null>(null);
+  const [wellDims, setWellDims] = useState({ width: 640, height: 480 });
 
-  // Carry-over tasks: unfinished in period + overdue tasks (deduped)
-  const triageTasks = useMemo(() => {
-    const seen = new Set<string>();
-    const combined: TaskItem[] = [];
-    for (const task of [...analytics.unfinishedTasks, ...analytics.overdueTasks]) {
-      if (seen.has(task.id)) continue;
-      seen.add(task.id);
-      combined.push(task);
-    }
-    return combined;
-  }, [analytics.unfinishedTasks, analytics.overdueTasks]);
-
-  const inboxWaitingCount = useMemo(
-    () => data.vault.filter((v) => v.kind === 'inbox').length,
-    [data.vault],
-  );
-
-  const activeGoalsList = useMemo(
-    () => data.projects.filter((p) => p.status !== 'completed'),
-    [data.projects],
-  );
-  const effectiveSelectedGoalId = activeGoalsList.some((p) => p.id === selectedGoalId)
-    ? selectedGoalId
-    : (activeGoalsList[0]?.id ?? '');
-
-  const saveReviewPatch = (patch: Partial<ReviewRecord>, toastMessage?: string) => {
-    const updated: ReviewRecord = {
-      ...activeReview,
-      ...patch,
-      id: activeReview.id || buildReviewId(bounds.horizon, bounds.periodKey),
-      horizon: bounds.horizon,
-      periodKey: bounds.periodKey,
-      periodLabel: bounds.periodLabel,
-      startDate: bounds.startDate,
-      endDate: bounds.endDate,
-      updatedDate: todayIso,
+  useEffect(() => {
+    const el = wellHostRef.current;
+    if (!el) return;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 120) {
+        setWellDims({ width: Math.round(r.width), height: Math.max(460, Math.round(r.height)) });
+      }
     };
-    onSaveReview(updated, toastMessage);
-  };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
-  const handleToggleChecklistStep = (stepId: string) => {
-    const exists = activeReview.stepDoneIds.includes(stepId);
-    const nextSteps = exists
-      ? activeReview.stepDoneIds.filter((id) => id !== stepId)
-      : [...activeReview.stepDoneIds, stepId];
-    saveReviewPatch({ stepDoneIds: nextSteps });
+  const orbSeeds: PhysicsBodySeed[] = useMemo(
+    () =>
+      unfinishedTasks.map((task, idx) => {
+        const cols = Math.max(2, Math.min(4, Math.ceil(unfinishedTasks.length / 2)));
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+        return {
+          id: task.id,
+          anchorX: (wellDims.width / (cols + 1)) * (col + 1),
+          anchorY: 96 + row * 72,
+          radius: 26,
+          orbitRadius: 8,
+          orbitSpeed: 0.45 + (idx % 4) * 0.12,
+          phase: idx * 1.1,
+        };
+      }),
+    [unfinishedTasks, wellDims.width],
+  );
 
-    if (horizon === 'weekly' && bounds.isCurrentPeriod) {
-      onToggleResetStep(stepId);
-    }
-  };
+  const { positions, setPointer, pinBody, releaseBody } = useSpatialPhysics({
+    bodies: orbSeeds,
+    width: wellDims.width,
+    height: wellDims.height,
+    attractCursor: true,
+    magneticRadius: 145,
+    magneticForce: 0.036,
+  });
 
-  const handleResetChecklist = () => {
-    saveReviewPatch({ stepDoneIds: [] });
-    if (horizon === 'weekly' && bounds.isCurrentPeriod) {
-      onClearResetSteps();
-    }
-  };
+  const dragRef = useRef<{
+    taskId: string;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    vx: number;
+    vy: number;
+    moved: boolean;
+  } | null>(null);
 
-  const handleToggleCompleteStatus = () => {
-    const nextStatus = activeReview.status === 'completed' ? 'in_progress' : 'completed';
-    saveReviewPatch(
-      { status: nextStatus },
-      nextStatus === 'completed'
-        ? `Marked ${bounds.shortLabel} review completed`
-        : `Reopened ${bounds.shortLabel} review`,
-    );
-  };
-
-  const handleSaveToVault = () => {
-    if (!onAddVault) return;
-    const committedReview: ReviewRecord = {
-      ...activeReview,
-      reflectionSummary: summaryDraft,
-      updatedDate: todayIso,
-    };
-    const summaryLine = [
-      `Tasks: ${analytics.current.tasksCompleted}/${analytics.current.tasksDue} (${analytics.current.completionRate ?? '—'}%)`,
-      `Habits: ${analytics.current.habitCheckIns} logs (${analytics.current.habitAdherenceRate ?? '—'}%)`,
-      `Focus logged: ${focusTelemetry.formattedLoggedHours ?? 'Unlogged'}`,
-      `Active goals: ${activeGoalsList.length}`,
-    ].join(' · ');
-    onAddVault({
-      id: makeSafeId('vault'),
-      kind: 'journal',
-      title: `${promptSpec.label} Review · ${bounds.periodLabel}`,
-      body: formatReviewMarkdown(committedReview, summaryLine),
-      topic: `${promptSpec.label} Review`,
-      areaId: 'personal_dev',
-      favorite: false,
-      status: 'active',
-      createdDate: todayIso,
-    });
-    setVaultNoticeState({
-      reviewId: activeReview.id,
-      text: 'Snapshot archived to Knowledge Vault.',
-    });
-  };
-
-  const handleMoveTaskToInbox = (task: TaskItem) => {
-    if (!onAddVault || !onDeleteTask) return;
-    const recordDate = bounds.endDate < todayIso ? bounds.endDate : todayIso;
-    onAddVault({
-      id: makeSafeId('vault'),
-      kind: 'inbox',
-      title: task.title,
-      body: `Triaged from ${bounds.periodLabel} review (previous due date: ${task.dueDate || 'none'}).`,
-      topic: 'Carry-over Triage',
-      areaId: task.areaId || 'personal_dev',
-      favorite: false,
-      status: 'to_review',
-      createdDate: recordDate >= bounds.startDate ? recordDate : bounds.endDate,
-    });
-    onDeleteTask(task.id);
-  };
-
-  const handleDropTriageTask = (task: TaskItem) => {
-    if (!onDeleteTask) return;
-    if (onAddVault) {
-      const recordDate = bounds.endDate < todayIso ? bounds.endDate : todayIso;
-      onAddVault({
+  const executeTriage = (
+    task: TaskItem,
+    pocket: 'next_week' | 'backlog' | 'archive',
+    clientX?: number,
+    clientY?: number,
+  ) => {
+    if (pocket === 'next_week') {
+      onRescheduleTask?.(task.id, nextMondayIso);
+    } else if (pocket === 'backlog') {
+      onAddVault?.({
         id: makeSafeId('vault'),
         kind: 'inbox',
         title: task.title,
-        body: `Dropped from ${bounds.periodLabel} review triage (previous due date: ${task.dueDate || 'none'}).`,
+        body: `Deferred from ${bounds.periodLabel} review.`,
         topic: 'Carry-over Triage',
         areaId: task.areaId || 'personal_dev',
         favorite: false,
-        status: 'archived',
-        createdDate: recordDate >= bounds.startDate ? recordDate : bounds.endDate,
+        status: 'to_review',
+        createdDate: todayIso,
       });
+      onDeleteTask?.(task.id);
+    } else {
+      onToggleTask?.(task.id);
     }
-    onDeleteTask(task.id);
-  };
 
-  const handleCreateTaskFromPriority = (priorityText: string, index: number) => {
-    if (!onAddTask || !priorityText.trim()) return;
-    const dueIso = horizon === 'daily' ? tomorrowIso : nextBounds.startDate;
-    onAddTask({
-      id: makeSafeId('task'),
-      title: priorityText.trim().slice(0, 200),
-      domain: commitmentDomain,
-      status: 'todo',
-      priority: 'high',
-      dueDate: dueIso,
-      areaId:
-        commitmentDomain === 'agency'
-          ? 'business_agency'
-          : commitmentDomain === 'student'
-            ? 'studies'
-            : 'personal_dev',
-      isExam: false,
+    dispatchShockwave({
+      x: clientX ?? window.innerWidth * 0.68,
+      y: clientY ?? window.innerHeight * 0.7,
+      tone: pocket === 'archive' ? 'success' : pocket === 'backlog' ? 'neutral' : 'accent',
+      count: 16,
     });
-    setConvertedPriorityIdx((prev) => ({
-      ...prev,
-      [`${activeReview.id}:${index}`]: `Task (${dueIso})`,
-    }));
+    setSelectedOrbId(null);
   };
 
-  const handleAttachPriorityToGoal = (priorityText: string, index: number) => {
-    if (!onUpdateProject || !effectiveSelectedGoalId || !priorityText.trim()) return;
-    const target = data.projects.find((p) => p.id === effectiveSelectedGoalId);
-    if (!target || target.actionSteps.length >= 15) return;
-    const existingIds = getProjectActionStepIds(target);
-    const nextStepId = makeSafeId('step');
-    onUpdateProject(target.id, {
-      actionSteps: [...target.actionSteps, priorityText.trim().slice(0, 150)],
-      actionStepIds: [...existingIds, nextStepId],
-    });
-    setConvertedPriorityIdx((prev) => ({
-      ...prev,
-      [`${activeReview.id}:${index}`]: `Step -> ${target.title.slice(0, 18)}`,
-    }));
-    setGoalStepPicker(null);
+  const detectPocketFromY = (localX: number, localY: number, width: number, height: number) => {
+    if (localY < height - 115) return null;
+    if (localX < width / 3) return 'next_week' as const;
+    if (localX < (width * 2) / 3) return 'backlog' as const;
+    return 'archive' as const;
   };
 
-  const handleGenerateAiSynthesis = async () => {
-    const currentUser = auth.currentUser;
-    if (!currentUser) {
-      setAiErrorState({
-        reviewId: activeReview.id,
-        text: 'Sign in to generate an AI synthesis grounded in your recorded workspace metrics.',
-      });
-      return;
-    }
-    setAiLoading(true);
-    setAiErrorState(null);
-    try {
-      const idToken = await currentUser.getIdToken();
-      const prompt = [
-        `Provide a concise, grounded ${promptSpec.label.toLowerCase()} operational synthesis for "${bounds.periodLabel}" (${bounds.startDate} to ${bounds.endDate}).`,
-        'Use ONLY the recorded telemetry below. Separate factual observations from 2-3 high-leverage recommendations.',
-        JSON.stringify({
-          telemetry: {
-            tasksCompleted: analytics.current.tasksCompleted,
-            tasksDue: analytics.current.tasksDue,
-            completionRate: analytics.current.completionRate,
-            prevTasksCompleted: analytics.previous.tasksCompleted,
-            habitCheckIns: analytics.current.habitCheckIns,
-            habitAdherenceRate: analytics.current.habitAdherenceRate,
-            loggedFocusMinutes: focusTelemetry.loggedMinutes,
-            timedBlocksCount: focusTelemetry.timedBlocksCount,
-            overdueTasksCount: analytics.overdueTasks.length,
-            stalledProjectsCount: analytics.stalledProjects.length,
-          },
-          reflection: {
-            wins: activeReview.wins,
-            obstacles: activeReview.obstacles,
-            lessons: activeReview.lessons,
-            decisions: activeReview.decisions,
-            nextPriorities: activeReview.nextPriorities,
-            summary: summaryDraft,
-          },
-        }),
-      ].join('\n\n');
-
-      const res = await fetch('/api/assistant', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({ message: prompt, context: { activeView: 'reset', todayIso } }),
-      });
-      const payload = (await res.json().catch(() => ({}))) as { reply?: string; error?: string };
-      if (!res.ok || !payload.reply) {
-        throw new Error(payload.error || `AI synthesis request failed (${res.status})`);
-      }
-      saveReviewPatch({ aiObservation: payload.reply.trim().slice(0, 2000) });
-    } catch (err) {
-      setAiErrorState({
-        reviewId: activeReview.id,
-        text: err instanceof Error ? err.message : 'Could not reach AI synthesis service.',
-      });
-    } finally {
-      setAiLoading(false);
-    }
-  };
-
-  // Timeline items: current draft + historical reviews with period-over-period delta
-  const timelineItems = useMemo(() => {
-    const baseList = mergedReviews.filter(
-      (r) => timelineScope === 'all' || r.horizon === horizon,
+  const persistReviewPatch = (patch: Partial<ReviewRecord>, toastMsg?: string) => {
+    onSaveReview(
+      {
+        ...activeReview,
+        ...patch,
+        updatedDate: todayIso,
+      },
+      toastMsg,
     );
-    const hasCurrentInList = baseList.some((r) => r.periodKey === bounds.periodKey);
-    const listWithCurrent = hasCurrentInList ? baseList : [activeReview, ...baseList];
+  };
 
-    return listWithCurrent
-      .slice()
-      .sort((a, b) => b.startDate.localeCompare(a.startDate))
-      .map((item) => {
-        const itemBounds = getReviewPeriodBounds(item.horizon, item.startDate, weekStartsOn, todayIso);
-        const itemPrevBounds = getReviewPeriodBounds(
-          item.horizon,
-          itemBounds.previousAnchorIso,
-          weekStartsOn,
-          todayIso,
-        );
-        const itemAnalytics = aggregatePeriodAnalytics(
-          data,
-          itemBounds,
-          itemPrevBounds,
-          enabledModules,
-          todayIso,
-        );
-        const deltaTasks =
-          itemAnalytics.current.tasksCompleted - itemAnalytics.previous.tasksCompleted;
-        return {
-          review: item,
-          bounds: itemBounds,
-          tasksDone: itemAnalytics.current.tasksCompleted,
-          deltaTasks,
-        };
-      });
-  }, [mergedReviews, timelineScope, horizon, bounds.periodKey, activeReview, weekStartsOn, todayIso, data, enabledModules]);
-
-  const checklistDoneCount = checklistSteps.filter((s) =>
-    activeReview.stepDoneIds.includes(s.id),
-  ).length;
-
-  const taskRateDelta =
-    analytics.current.completionRate !== null && analytics.previous.completionRate !== null
-      ? analytics.current.completionRate - analytics.previous.completionRate
-      : null;
-  const habitRateDelta =
-    analytics.current.habitAdherenceRate !== null && analytics.previous.habitAdherenceRate !== null
-      ? analytics.current.habitAdherenceRate - analytics.previous.habitAdherenceRate
-      : null;
-
-  const areaRadarPoints: RadarPoint[] = useMemo(
-    () =>
-      LIFE_AREA_SCORE_META.map((area) => ({
-        label: area.shortLabel,
-        score: ((activeReview.areaScores?.[area.key] ?? 5) * 10),
-      })),
-    [activeReview.areaScores],
+  const selectedOrb = useMemo(
+    () => unfinishedTasks.find((t) => t.id === selectedOrbId) ?? null,
+    [selectedOrbId, unfinishedTasks],
   );
 
-  return (
-    <div className="oryn-module oryn-module--review oryn-doc-wide space-y-5 pb-12">
-      {/* 1. EDITORIAL HEADER */}
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
-        <div className="min-w-0 space-y-1">
-          <p className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-muted)]">
-            06 / REFLECTION · {promptSpec.depthTag.toUpperCase()}
-          </p>
-          <h1 className="text-[24px] font-semibold tracking-[-0.025em] text-[var(--text-primary)] leading-tight">
-            Review Studio
-          </h1>
-          <p className="text-[13px] text-[var(--text-muted)]">{promptSpec.cadenceDescription}</p>
-        </div>
+  // Morphing Radar Geometry (320x320 SVG)
+  const radarSize = 330;
+  const rCenter = radarSize / 2;
+  const rMax = 112;
+  const axes = radarModel.axes;
+  const currentPolygonPoints = axes
+    .map((ax, i) => {
+      const angle = -Math.PI / 2 + (i / axes.length) * Math.PI * 2;
+      const dist = (Math.max(8, ax.currentScore) / 100) * rMax;
+      return `${(rCenter + Math.cos(angle) * dist).toFixed(1)},${(rCenter + Math.sin(angle) * dist).toFixed(1)}`;
+    })
+    .join(' ');
+  const priorPolygonPoints = axes
+    .map((ax, i) => {
+      const angle = -Math.PI / 2 + (i / axes.length) * Math.PI * 2;
+      const dist = (Math.max(8, ax.previousScore) / 100) * rMax;
+      return `${(rCenter + Math.cos(angle) * dist).toFixed(1)},${(rCenter + Math.sin(angle) * dist).toFixed(1)}`;
+    })
+    .join(' ');
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Period Navigator */}
-          <div className="oryn-surface flex items-center overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] divide-x divide-[var(--border-subtle)]">
+  const promptSpec = getHorizonPromptSpec(horizon);
+  const checklist = getHorizonChecklist(horizon, enabledModules);
+
+  return (
+    <div className="oryn-module oryn-module--review mx-auto max-w-[1260px] space-y-6">
+      {/* Top Floating Cadence Bar */}
+      <header className="flex flex-col gap-3 rounded-2xl bg-[rgba(10,10,15,0.66)] px-5 py-3.5 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,248,238,0.07)] lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-4">
+          <div>
+            <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-[var(--accent-primary)]">
+              06 / EXECUTION RADAR &amp; TRIAGE
+            </p>
+            <h1 className="mt-0.5 text-[17px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+              {bounds.periodLabel}
+            </h1>
+          </div>
+
+          <div className="inline-flex items-center rounded-full bg-[rgba(255,248,238,0.05)] p-0.5">
             <button
               type="button"
               onClick={() => setAnchorIso(bounds.previousAnchorIso)}
-              aria-label={`Previous ${horizon} period`}
-              className="inline-flex h-8 w-8 items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+              aria-label="Previous period"
+              className="grid h-7 w-7 place-items-center rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
+              <ArrowLeft size={13} />
             </button>
-            <span className="px-3.5 font-mono text-[11px] font-medium tabular-nums text-[var(--text-primary)] whitespace-nowrap">
-              {bounds.periodLabel}
-            </span>
-            {!bounds.isCurrentPeriod && (
-              <button
-                type="button"
-                onClick={() => setAnchorIso(todayIso)}
-                className="px-2.5 h-8 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--accent-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
-              >
-                Current
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setAnchorIso(todayIso)}
+              className="px-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-secondary)] cursor-pointer"
+            >
+              Current
+            </button>
             <button
               type="button"
               onClick={() => setAnchorIso(bounds.nextAnchorIso)}
-              aria-label={`Next ${horizon} period`}
-              className="inline-flex h-8 w-8 items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+              aria-label="Next period"
+              className="grid h-7 w-7 place-items-center rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
             >
-              <ArrowRight className="h-3.5 w-3.5" />
+              <ArrowRight size={13} />
             </button>
           </div>
+        </div>
 
-          {/* Completion Status Toggle */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-full bg-[rgba(255,248,238,0.05)] p-0.5">
+            {HORIZON_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setHorizon(tab.id)}
+                className={`rounded-full px-3 py-1 font-mono text-[10px] uppercase tracking-[0.08em] transition-colors cursor-pointer ${
+                  horizon === tab.id
+                    ? 'bg-[rgba(200,155,110,0.22)] text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
           <button
             type="button"
-            onClick={handleToggleCompleteStatus}
-            aria-pressed={activeReview.status === 'completed'}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-[4px] border px-3 font-mono text-[10.5px] uppercase tracking-[0.06em] transition-colors cursor-pointer ${
-              activeReview.status === 'completed'
-                ? 'border-[var(--semantic-success)]/35 bg-[var(--semantic-success-soft)] text-[var(--chart-income)]'
-                : 'border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
-            }`}
+            onClick={() => setDebriefOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-4 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] cursor-pointer"
           >
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            <span>{activeReview.status === 'completed' ? 'Completed' : 'In Progress'}</span>
+            <BookmarkCheck size={13} /> Debrief &amp; Save
           </button>
-
-          {onAddVault && (
-            <ActionButton
-              variant="secondary"
-              size="sm"
-              onClick={handleSaveToVault}
-            >
-              <BookmarkCheck className="h-3.5 w-3.5" />
-              <span>Save to Vault</span>
-            </ActionButton>
-          )}
         </div>
       </header>
 
-      {vaultNotice && (
-        <div className="oryn-surface flex items-center justify-between gap-2 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 text-[12px] text-[var(--text-primary)]">
-          <span>{vaultNotice}</span>
-          <button
-            type="button"
-            onClick={() => onNavigate('vault')}
-            className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--accent-primary)] hover:underline cursor-pointer"
-          >
-            Open Knowledge Vault <ArrowUpRight className="h-3 w-3" />
-          </button>
-        </div>
-      )}
+      {/* Main Split Void: Morphing Radar + Flick-to-Triage Gravity Well */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left: Morphing Multi-Domain Execution Radar */}
+        <section
+          aria-label="Multi-domain execution radar"
+          className="lg:col-span-5 flex flex-col items-center rounded-3xl bg-[rgba(10,10,15,0.44)] px-5 py-6 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,248,238,0.06)]"
+        >
+          <div className="flex w-full items-center justify-between">
+            <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
+              5-Domain Radar
+            </span>
+            <span className="font-mono text-[11px] tabular-nums text-[var(--accent-primary)]">
+              {analytics.current.tasksCompleted}/{analytics.current.tasksDue} tasks ·{' '}
+              {Math.round((focusTelemetry.loggedMinutes / 60) * 10) / 10}h focus
+            </span>
+          </div>
 
-      {/* 2. MULTI-CADENCE SWITCHER */}
-      <div
-        role="tablist"
-        aria-label="Review cadence"
-        className="oryn-surface grid grid-cols-2 sm:grid-cols-5 gap-1 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
-      >
-        {HORIZON_TABS.map((tab) => {
-          const active = horizon === tab.id;
-          const completedCount = mergedReviews.filter(
-            (r) => r.horizon === tab.id && r.status === 'completed',
-          ).length;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setHorizon(tab.id)}
-              className={`flex items-center justify-between gap-2 rounded-[4px] border px-3 py-2 text-left transition-all cursor-pointer ${
-                active
-                  ? 'border-[var(--border-subtle)] bg-[var(--bg-floating)] text-[var(--text-primary)] shadow-[var(--surface-highlight)]'
-                  : 'border-transparent text-[var(--text-muted)] hover:bg-[var(--bg-hover)]/65 hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <div className="min-w-0">
-                <span
-                  className={`block font-mono text-[10px] uppercase tracking-[0.08em] ${
-                    active ? 'text-[var(--accent-primary)]' : 'text-[var(--text-faint)]'
-                  }`}
-                >
-                  {tab.tag}
-                </span>
-                <span className="block truncate text-[12px] font-medium">{tab.label}</span>
-              </div>
-              <span className="hidden sm:inline font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                {completedCount}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+          <svg viewBox={`0 0 ${radarSize} ${radarSize}`} className="mt-2 w-full max-w-[330px]">
+            {[0.25, 0.5, 0.75, 1].map((ring) => {
+              const pts = axes
+                .map((_, i) => {
+                  const angle = -Math.PI / 2 + (i / axes.length) * Math.PI * 2;
+                  const dist = ring * rMax;
+                  return `${(rCenter + Math.cos(angle) * dist).toFixed(1)},${(rCenter + Math.sin(angle) * dist).toFixed(1)}`;
+                })
+                .join(' ');
+              return (
+                <polygon
+                  key={ring}
+                  points={pts}
+                  fill="none"
+                  stroke="rgba(255,248,238,0.07)"
+                  strokeWidth={1}
+                />
+              );
+            })}
 
-      {/* 3. EQUAL-WIDTH 4-COLUMN LIVE TELEMETRY BAR */}
-      <HeroMetricsRow
-        items={[
-          {
-            label: 'Tasks Completed',
-            value: analytics.current.tasksCompleted,
-            delta: formatSignedDelta(taskRateDelta, '%'),
-            deltaTone: deltaTone(taskRateDelta),
-            subtext:
-              analytics.current.tasksDue > 0
-                ? `${analytics.current.completionRate ?? 0}% of ${analytics.current.tasksDue} scheduled`
-                : 'No tasks due in period',
-          },
-          {
-            label: 'Habit Consistency',
-            value:
-              analytics.current.habitAdherenceRate !== null
-                ? `${analytics.current.habitAdherenceRate}%`
-                : '—',
-            delta: formatSignedDelta(habitRateDelta, '%'),
-            deltaTone: deltaTone(habitRateDelta),
-            subtext:
-              analytics.current.habitPossible > 0
-                ? `${analytics.current.habitCheckIns}/${analytics.current.habitPossible} logs recorded`
-                : 'No active habits',
-          },
-          {
-            label: 'Focus / Scheduled Hours',
-            value: focusTelemetry.formattedLoggedHours ?? '—',
-            subtext:
-              focusTelemetry.timedBlocksCount > 0
-                ? `${focusTelemetry.completedBlocksCount}/${focusTelemetry.timedBlocksCount} timed blocks completed`
-                : 'No timed blocks logged',
-          },
-          {
-            label: 'Active Goals',
-            value: activeGoalsList.length,
-            subtext:
-              analytics.avgGoalProgress !== null
-                ? `${analytics.avgGoalProgress}% avg progress${analytics.stalledProjects.length > 0 ? ` · ${analytics.stalledProjects.length} stalled` : ''}`
-                : analytics.stalledProjects.length > 0
-                  ? `${analytics.stalledProjects.length} stalled`
-                  : 'No active goals',
-          },
-        ]}
-      />
-
-      {/* 3B. MULTI-DOMAIN EXECUTION RADAR & TASK FLOW SANKEY DIAGNOSTICS */}
-      <PerformanceStudio
-        data={data}
-        currencyCode={currencyCode}
-        enabledModules={enabledModules}
-        bounds={bounds}
-        prevBounds={prevBounds}
-        analytics={analytics}
-        habitAdherence={habitAdherence}
-        focusTelemetry={focusTelemetry}
-        prevFocusTelemetry={prevFocusTelemetry}
-        focusBlocks={plannerOverrides.focusBlocks}
-        domainFilter={studioDomainFilter}
-        onChangeDomainFilter={setStudioDomainFilter}
-        sectionMode="diagrams"
-        onJumpToTriage={() =>
-          triageSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-        }
-        onUpdateProjectStatus={onUpdateProjectStatus}
-        onNavigate={onNavigate}
-      />
-
-      {/* 4. THREE-REGION ARCHITECTURAL WORKSPACE */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* LEFT RAIL — REVIEW TIMELINE & AUDIT PROTOCOL */}
-        <aside className="xl:col-span-3 space-y-6">
-          {/* Review Timeline & History */}
-          <section
-            aria-label="Review timeline and history"
-            className="oryn-surface overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-5 py-4">
-              <div>
-                <p className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                  TIMELINE
-                </p>
-                <h2 className="mt-0.5 text-[13px] font-semibold text-[var(--text-primary)]">
-                  Review history
-                </h2>
-              </div>
-              <div className="flex items-center gap-0.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)] p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setTimelineScope('cadence')}
-                  className={`rounded-[3px] px-2 py-0.5 font-mono text-[10px] uppercase transition-colors cursor-pointer ${
-                    timelineScope === 'cadence'
-                      ? 'bg-[var(--bg-floating)] text-[var(--text-primary)] shadow-[var(--surface-highlight)]'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {HORIZON_TAG_MAP[horizon]}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTimelineScope('all')}
-                  className={`rounded-[3px] px-2 py-0.5 font-mono text-[10px] uppercase transition-colors cursor-pointer ${
-                    timelineScope === 'all'
-                      ? 'bg-[var(--bg-floating)] text-[var(--text-primary)] shadow-[var(--surface-highlight)]'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  All
-                </button>
-              </div>
-            </div>
-
-            <div className="max-h-[360px] overflow-y-auto p-2 space-y-1">
-              {timelineItems.map(({ review, bounds: itemBounds, tasksDone, deltaTasks }) => {
-                const isSelected = review.periodKey === bounds.periodKey;
-                return (
-                  <button
-                    key={review.periodKey}
-                    type="button"
-                    onClick={() => {
-                      setHorizon(review.horizon);
-                      setAnchorIso(review.startDate || itemBounds.startDate);
-                    }}
-                    className={`w-full rounded-[4px] border px-3 py-2.5 text-left transition-colors cursor-pointer ${
-                      isSelected
-                        ? 'border-[var(--border-subtle)] bg-[var(--bg-floating)] shadow-[var(--surface-highlight)]'
-                        : 'border-transparent hover:bg-[var(--bg-hover)]/75'
-                    }`}
+            {axes.map((ax, i) => {
+              const angle = -Math.PI / 2 + (i / axes.length) * Math.PI * 2;
+              const x2 = rCenter + Math.cos(angle) * rMax;
+              const y2 = rCenter + Math.sin(angle) * rMax;
+              const lx = rCenter + Math.cos(angle) * (rMax + 28);
+              const ly = rCenter + Math.sin(angle) * (rMax + 24);
+              const active = hoveredAxisId === ax.id;
+              return (
+                <g key={ax.id}>
+                  <line
+                    x1={rCenter}
+                    y1={rCenter}
+                    x2={x2}
+                    y2={y2}
+                    stroke="rgba(255,248,238,0.09)"
+                  />
+                  <text
+                    x={lx}
+                    y={ly}
+                    textAnchor="middle"
+                    dominantBaseline="middle"
+                    className="fill-[var(--text-secondary)] font-mono text-[9.5px] uppercase"
+                    style={{ fill: active ? 'var(--accent-primary)' : undefined }}
                   >
-                    <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
-                      <span className="uppercase tracking-[0.07em] text-[var(--text-muted)]">
-                        {HORIZON_TAG_MAP[review.horizon]} · {itemBounds.shortLabel}
-                      </span>
-                      <span
-                        className={
-                          review.status === 'completed'
-                            ? 'text-[var(--chart-income)]'
-                            : 'text-[var(--text-faint)]'
-                        }
-                      >
-                        {review.status === 'completed' ? 'DONE' : 'DRAFT'}
-                      </span>
-                    </div>
-                    <p className="mt-1 truncate text-[12px] font-medium text-[var(--text-primary)]">
-                      {review.periodLabel || itemBounds.periodLabel}
-                    </p>
-                    <div className="mt-1 flex items-center justify-between font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
-                      <span>{tasksDone} tasks done</span>
-                      <span
-                        className={
-                          deltaTasks > 0
-                            ? 'text-[var(--chart-income)]'
-                            : deltaTasks < 0
-                              ? 'text-[var(--chart-expense)]'
-                              : 'text-[var(--text-faint)]'
-                        }
-                      >
-                        {deltaTasks > 0 ? `+${deltaTasks}` : deltaTasks} vs prior
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
+                    {ax.label}
+                  </text>
+                </g>
+              );
+            })}
 
-          {/* Cadence Audit Protocol Checklist */}
-          <section
-            aria-label="Cadence audit protocol"
-            className="oryn-surface overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-5 py-4">
-              <div>
-                <p className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                  CADENCE PROTOCOL
-                </p>
-                <h2 className="mt-0.5 text-[13px] font-semibold text-[var(--text-primary)]">
-                  {promptSpec.label} checklist
-                </h2>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-[11px] tabular-nums text-[var(--text-primary)]">
-                  {checklistDoneCount}/{checklistSteps.length}
-                </span>
-                {activeReview.stepDoneIds.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleResetChecklist}
-                    aria-label="Reset checklist steps"
-                    title="Reset checks"
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-[4px] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-            </div>
+            {/* Prior Period Ghost Polygon */}
+            <motion.polygon
+              animate={{ points: priorPolygonPoints }}
+              transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+              fill="rgba(255,248,238,0.04)"
+              stroke="rgba(255,248,238,0.22)"
+              strokeDasharray="4 4"
+              strokeWidth={1.2}
+            />
 
-            <div className="h-[2px] w-full bg-[var(--bg-sunken)]">
+            {/* Current Morphing Execution Polygon */}
+            <motion.polygon
+              animate={{ points: currentPolygonPoints }}
+              transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+              fill="rgba(200,155,110,0.24)"
+              stroke="var(--accent-primary)"
+              strokeWidth={2}
+            />
+
+            {/* Vertex Stars */}
+            {axes.map((ax, i) => {
+              const angle = -Math.PI / 2 + (i / axes.length) * Math.PI * 2;
+              const dist = (Math.max(8, ax.currentScore) / 100) * rMax;
+              const vx = rCenter + Math.cos(angle) * dist;
+              const vy = rCenter + Math.sin(angle) * dist;
+              return (
+                <circle
+                  key={`star-${ax.id}`}
+                  cx={vx}
+                  cy={vy}
+                  r={hoveredAxisId === ax.id ? 6 : 4}
+                  fill="var(--accent-primary)"
+                  onMouseEnter={() => setHoveredAxisId(ax.id)}
+                  onMouseLeave={() => setHoveredAxisId(null)}
+                  className="cursor-pointer transition-all"
+                />
+              );
+            })}
+          </svg>
+
+          {/* Compact Axis Telemetry */}
+          <div className="mt-2 grid w-full grid-cols-5 gap-1.5 text-center font-mono text-[10px] tabular-nums">
+            {axes.map((ax) => (
               <div
-                className="h-full bg-[var(--accent-primary)] transition-all duration-300"
-                style={{
-                  width: `${checklistSteps.length ? (checklistDoneCount / checklistSteps.length) * 100 : 0}%`,
-                }}
-              />
-            </div>
+                key={ax.id}
+                onMouseEnter={() => setHoveredAxisId(ax.id)}
+                onMouseLeave={() => setHoveredAxisId(null)}
+                className={`rounded-xl px-1.5 py-2 transition-colors ${
+                  hoveredAxisId === ax.id ? 'bg-[rgba(200,155,110,0.16)]' : 'bg-[rgba(255,248,238,0.03)]'
+                }`}
+              >
+                <span className="block truncate text-[8.5px] uppercase text-[var(--text-faint)]">
+                  {ax.label.split(' ')[0]}
+                </span>
+                <span className="mt-0.5 block text-[13px] font-semibold text-[var(--text-primary)]">
+                  {ax.currentScore}%
+                </span>
+              </div>
+            ))}
+          </div>
 
-            <div className="p-2 space-y-1">
-              {checklistSteps.map((step) => {
-                const checked = activeReview.stepDoneIds.includes(step.id);
-                return (
-                  <button
-                    key={step.id}
-                    type="button"
-                    role="checkbox"
-                    aria-checked={checked}
-                    onClick={() => handleToggleChecklistStep(step.id)}
-                    className="flex min-h-11 w-full items-start gap-2.5 rounded-[4px] px-3 py-2.5 text-left hover:bg-[var(--bg-hover)]/75 transition-colors cursor-pointer"
-                  >
-                    <span
-                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border transition-colors ${
-                        checked
-                          ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
-                          : 'border-[var(--border-strong)] bg-transparent'
-                      }`}
-                    >
-                      {checked && <Check className="h-2.5 w-2.5" strokeWidth={2.5} />}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p
-                        className={`text-[12px] font-medium leading-snug ${
-                          checked
-                            ? 'line-through text-[var(--text-muted)]'
-                            : 'text-[var(--text-primary)]'
-                        }`}
-                      >
-                        {step.title}
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-[var(--text-faint)] leading-snug">
-                        {step.detail}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        </aside>
+          <div className="mt-4 flex w-full items-center justify-between font-mono text-[10.5px] text-[var(--text-muted)]">
+            <span>Habits tracked: {habitAdherence.length}</span>
+            {onOpenAssistant && (
+              <button
+                type="button"
+                onClick={onOpenAssistant}
+                className="inline-flex items-center gap-1 text-[var(--accent-primary)] hover:underline cursor-pointer"
+              >
+                <Sparkles size={12} /> Ask Assistant
+              </button>
+            )}
+          </div>
+        </section>
 
-        {/* MAIN LEFT COLUMN — LIVE AUDIT & CARRY-OVER TRIAGE */}
-        <div className="xl:col-span-5 space-y-6">
-          <PerformanceStudio
-            data={data}
-            currencyCode={currencyCode}
-            enabledModules={enabledModules}
-            bounds={bounds}
-            prevBounds={prevBounds}
-            analytics={analytics}
-            habitAdherence={habitAdherence}
-            focusTelemetry={focusTelemetry}
-            prevFocusTelemetry={prevFocusTelemetry}
-            focusBlocks={plannerOverrides.focusBlocks}
-            domainFilter={studioDomainFilter}
-            onChangeDomainFilter={setStudioDomainFilter}
-            sectionMode="audit"
-            onUpdateProjectStatus={onUpdateProjectStatus}
-            onNavigate={onNavigate}
-          />
-
-          {/* Carry-Over Triage Board */}
-          <section
-            ref={triageSectionRef}
-            aria-label="Carry-over triage board"
-            className="oryn-surface overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-5 py-4">
-              <div>
-                <p className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                  CARRY-OVER TRIAGE BOARD
+        {/* Right: Flick-to-Triage Gravity Well */}
+        <section ref={wellHostRef} className="lg:col-span-7">
+          <SpatialViewportStage
+            minHeight={480}
+            enablePanZoom={false}
+            ariaLabel="Flick-to-Triage Gravity Well"
+            topLeftHud={
+              <div className="rounded-2xl bg-[rgba(10,10,15,0.68)] px-4 py-2 backdrop-blur-xl">
+                <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-[var(--accent-primary)]">
+                  FLICK-TO-TRIAGE WELL
                 </p>
-                <h2 className="mt-0.5 text-[13px] font-semibold text-[var(--text-primary)]">
-                  Unfinished &amp; overdue items ({triageTasks.length})
-                </h2>
+                <p className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                  {unfinishedTasks.length} unfinished orbs · Flick downward into a gravity pocket
+                </p>
               </div>
-              {inboxWaitingCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('inbox')}
-                  className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--accent-primary)] hover:underline cursor-pointer"
-                >
-                  {inboxWaitingCount} in Inbox <ArrowUpRight className="h-3 w-3" />
-                </button>
-              )}
-            </div>
+            }
+          >
+            {({ width, height }) => (
+              <div
+                className="relative h-full w-full"
+                style={{ minHeight: height }}
+                onPointerMove={(event) => {
+                  const r = event.currentTarget.getBoundingClientRect();
+                  const lx = event.clientX - r.left;
+                  const ly = event.clientY - r.top;
+                  setPointer(lx, ly, true);
 
-            {triageTasks.length === 0 ? (
-              <div className="px-5 py-6 text-[12px] text-[var(--text-muted)]">
-                Zero carry-over or overdue tasks for {bounds.shortLabel}. Runway is clear.
-              </div>
-            ) : (
-              <div className="p-2 space-y-1">
-                {triageTasks.slice(0, 12).map((task) => {
-                  const isOverdue = task.dueDate < todayIso;
-                  const targetDate = horizon === 'daily' ? tomorrowIso : nextMondayIso;
+                  if (dragRef.current) {
+                    const d = dragRef.current;
+                    if (Math.hypot(event.clientX - d.startX, event.clientY - d.startY) > 5) {
+                      d.moved = true;
+                    }
+                    d.vx = lx - d.lastX;
+                    d.vy = ly - d.lastY;
+                    d.lastX = lx;
+                    d.lastY = ly;
+                    pinBody(d.taskId, lx, ly);
+                    setHoveredWell(detectPocketFromY(lx, ly, width, height));
+                  }
+                }}
+                onPointerLeave={() => setPointer(width / 2, height / 2, false)}
+                onPointerUp={(event) => {
+                  const active = dragRef.current;
+                  if (!active) return;
+                  dragRef.current = null;
+
+                  const r = event.currentTarget.getBoundingClientRect();
+                  const lx = event.clientX - r.left;
+                  const ly = event.clientY - r.top;
+                  const projectedY = ly + active.vy * 4.5;
+                  const projectedX = lx + active.vx * 4.5;
+                  const pocket =
+                    detectPocketFromY(lx, ly, width, height) ??
+                    (active.vy > 4 ? detectPocketFromY(projectedX, projectedY, width, height) : null);
+                  const task = unfinishedTasks.find((t) => t.id === active.taskId);
+
+                  if (active.moved && pocket && task) {
+                    executeTriage(task, pocket, event.clientX, event.clientY);
+                  } else {
+                    releaseBody(active.taskId, active.vx * 0.5, active.vy * 0.5);
+                  }
+                  setHoveredWell(null);
+                }}
+              >
+                {/* Floating Unfinished Task Orbs */}
+                {unfinishedTasks.map((task) => {
+                  const pos = positions[task.id] ?? { x: width / 2, y: 120 };
                   return (
                     <div
                       key={task.id}
-                      className="group flex min-h-11 flex-wrap sm:flex-nowrap items-center justify-between gap-3 rounded-[4px] px-3 py-2.5 text-[12px] transition-colors hover:bg-[var(--bg-hover)]/75"
+                      data-spatial-interactive="true"
+                      style={{ left: pos.x, top: pos.y }}
+                      onPointerDown={(event) => {
+                        event.stopPropagation();
+                        dragRef.current = {
+                          taskId: task.id,
+                          startX: event.clientX,
+                          startY: event.clientY,
+                          lastX: pos.x,
+                          lastY: pos.y,
+                          vx: 0,
+                          vy: 0,
+                          moved: false,
+                        };
+                      }}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (dragRef.current?.moved) return;
+                        setSelectedOrbId(task.id);
+                      }}
+                      className="absolute z-20 -translate-x-1/2 -translate-y-1/2 flex max-w-[180px] items-center gap-2 rounded-full bg-[rgba(16,16,24,0.86)] px-3.5 py-2 backdrop-blur-xl shadow-[0_12px_28px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,248,238,0.14)] hover:scale-105 cursor-grab active:cursor-grabbing"
                     >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-medium text-[var(--text-primary)]">
-                          {task.title}
-                        </p>
-                        <p className="mt-0.5 font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
-                          <span className="uppercase">{task.domain}</span>
-                          <span> · </span>
-                          <span className={isOverdue ? 'text-[var(--chart-expense)]' : ''}>
-                            Due {task.dueDate || 'unscheduled'}
-                          </span>
-                          {task.priority !== 'normal' && <span> · {task.priority.toUpperCase()}</span>}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-1 shrink-0 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
-                        {onToggleTask && (
-                          <button
-                            type="button"
-                            onClick={() => onToggleTask(task.id)}
-                            title="Mark done"
-                            className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-sunken)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-                          >
-                            <Check className="h-3 w-3" /> Done
-                          </button>
-                        )}
-                        {onRescheduleTask && (
-                          <button
-                            type="button"
-                            onClick={() => onRescheduleTask(task.id, targetDate)}
-                            title={`Reschedule to ${targetDate}`}
-                            className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-sunken)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-                          >
-                            <CalendarClock className="h-3 w-3" /> {promptSpec.triageActionLabel}
-                          </button>
-                        )}
-                        {onAddVault && onDeleteTask && (
-                          <button
-                            type="button"
-                            onClick={() => handleMoveTaskToInbox(task)}
-                            title="Move back to Inbox"
-                            className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-sunken)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-                          >
-                            <Inbox className="h-3 w-3" /> Inbox
-                          </button>
-                        )}
-                        {onDeleteTask && (
-                          <button
-                            type="button"
-                            onClick={() => handleDropTriageTask(task)}
-                            title="Drop task"
-                            aria-label={`Drop ${task.title}`}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-sunken)] text-[var(--text-muted)] hover:border-[var(--semantic-danger)]/50 hover:text-[var(--semantic-danger)] cursor-pointer transition-colors"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        )}
-                      </div>
+                      <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-primary)] shadow-[0_0_8px_var(--accent-primary)]" />
+                      <span className="truncate text-[12px] font-medium text-[var(--text-primary)]">
+                        {task.title}
+                      </span>
                     </div>
                   );
                 })}
-              </div>
-            )}
-          </section>
-        </div>
 
-        {/* MAIN RIGHT COLUMN — STRUCTURED REFLECTION & COMMITMENTS */}
-        <div className="xl:col-span-4 space-y-6">
-          {/* Guided Reflection Prompts */}
-          <section
-            aria-label="Structured reflection"
-            className="oryn-surface overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-5 py-4">
-              <div>
-                <p className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                  STRUCTURED REFLECTION
-                </p>
-                <h2 className="mt-0.5 text-[13px] font-semibold text-[var(--text-primary)]">
-                  {promptSpec.label} debrief
-                </h2>
-              </div>
-              <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-faint)]">
-                Synced · {activeReview.updatedDate || todayIso}
-              </span>
-            </div>
+                {unfinishedTasks.length === 0 && (
+                  <div className="pointer-events-none absolute inset-x-0 top-36 text-center">
+                    <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--semantic-success)]">
+                      Zero carry-over orbs · Gravity well balanced
+                    </p>
+                  </div>
+                )}
 
-            <StructuredListEditor
-              title={promptSpec.winsTitle}
-              items={activeReview.wins}
-              placeholder={promptSpec.winsPlaceholder}
-              onChange={(wins) => saveReviewPatch({ wins })}
-            />
-            <StructuredListEditor
-              title={promptSpec.obstaclesTitle}
-              items={activeReview.obstacles}
-              placeholder={promptSpec.obstaclesPlaceholder}
-              onChange={(obstacles) => saveReviewPatch({ obstacles })}
-            />
-            <StructuredListEditor
-              title={promptSpec.lessonsTitle}
-              items={activeReview.lessons}
-              placeholder={promptSpec.lessonsPlaceholder}
-              onChange={(lessons) => saveReviewPatch({ lessons })}
-            />
-            <StructuredListEditor
-              title={promptSpec.decisionsTitle}
-              items={activeReview.decisions}
-              placeholder={promptSpec.decisionsPlaceholder}
-              onChange={(decisions) => saveReviewPatch({ decisions })}
-            />
-
-            <div className="border-t border-[var(--border-subtle)] px-5 py-4 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                  {promptSpec.summaryTitle}
-                </span>
-                <span className="font-mono text-[10px] tabular-nums text-[var(--text-faint)]">
-                  {summaryDraft.length}/2000
-                </span>
-              </div>
-              <textarea
-                rows={3}
-                value={summaryDraft}
-                onChange={(e) =>
-                  setSummaryDraftState({
-                    reviewId: activeReview.id,
-                    text: e.target.value.slice(0, 2000),
-                  })
-                }
-                onBlur={() => {
-                  if (summaryDraft !== activeReview.reflectionSummary) {
-                    saveReviewPatch({ reflectionSummary: summaryDraft });
-                  }
-                  setSummaryDraftState(null);
-                }}
-                placeholder={promptSpec.summaryPlaceholder}
-                className="ui-input w-full rounded-[4px] px-3 py-2.5 text-[12px] leading-relaxed"
-              />
-            </div>
-
-            {/* Energy / Focus / Alignment Calibration for Weekly+ */}
-            {promptSpec.showRatings && (
-              <div className="border-t border-[var(--border-subtle)] px-5 py-4 space-y-3">
-                <p className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                  Self-calibration (1–5)
-                </p>
-                <div className="grid grid-cols-3 gap-2.5">
-                  {(
-                    [
-                      { key: 'energyRating', label: 'Energy' },
-                      { key: 'focusRating', label: 'Focus' },
-                      { key: 'alignmentRating', label: 'Align' },
-                    ] as const
-                  ).map((metric) => {
-                    const currentVal = activeReview[metric.key];
+                {/* Bottom 3 Gravity Pockets */}
+                <div className="absolute inset-x-3 bottom-3 grid grid-cols-3 gap-3">
+                  {[
+                    {
+                      id: 'next_week' as const,
+                      label: 'Next Week',
+                      sub: nextMondayIso,
+                      icon: <CalendarClock size={16} />,
+                      color: 'var(--accent-primary)',
+                    },
+                    {
+                      id: 'backlog' as const,
+                      label: 'Backlog',
+                      sub: 'Move to Inbox',
+                      icon: <Inbox size={16} />,
+                      color: 'var(--entity-life)',
+                    },
+                    {
+                      id: 'archive' as const,
+                      label: 'Archive',
+                      sub: 'Complete orb',
+                      icon: <Archive size={16} />,
+                      color: 'var(--semantic-success)',
+                    },
+                  ].map((pocket) => {
+                    const active = hoveredWell === pocket.id;
                     return (
-                      <div key={metric.key} className="space-y-1.5">
-                        <span className="block font-mono text-[10px] uppercase text-[var(--text-faint)]">
-                          {metric.label}
+                      <div
+                        key={pocket.id}
+                        className={`flex flex-col items-center justify-center rounded-2xl py-4 backdrop-blur-xl transition-all ${
+                          active
+                            ? 'scale-105 bg-[rgba(200,155,110,0.2)]'
+                            : 'bg-[rgba(12,12,18,0.68)]'
+                        }`}
+                        style={{
+                          boxShadow: active
+                            ? `0 0 36px ${pocket.color}, inset 0 1px 0 rgba(255,248,238,0.2)`
+                            : 'inset 0 1px 0 rgba(255,248,238,0.06)',
+                        }}
+                      >
+                        <span style={{ color: pocket.color }}>{pocket.icon}</span>
+                        <span className="mt-1 font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[var(--text-primary)]">
+                          {pocket.label}
                         </span>
-                        <div className="grid grid-cols-5 gap-0.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sunken)] p-0.5">
-                          {[1, 2, 3, 4, 5].map((n) => {
-                            const selected = currentVal === n;
-                            return (
-                              <button
-                                key={n}
-                                type="button"
-                                onClick={() => saveReviewPatch({ [metric.key]: n })}
-                                className={`h-6 rounded-[3px] font-mono text-[10px] tabular-nums cursor-pointer transition-colors ${
-                                  selected
-                                    ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] font-semibold'
-                                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                                }`}
-                              >
-                                {n}
-                              </button>
-                            );
-                          })}
-                        </div>
+                        <span className="text-[10px] text-[var(--text-faint)]">{pocket.sub}</span>
                       </div>
                     );
                   })}
                 </div>
               </div>
             )}
-
-            {/* Quarterly / Annual Life-Area Matrix */}
-            {promptSpec.showAreaScores && (
-              <div className="border-t border-[var(--border-subtle)] px-5 py-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                    Life-area calibration (1–10)
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowAreaRadar((v) => !v)}
-                    className="font-mono text-[10px] uppercase text-[var(--accent-primary)] hover:underline cursor-pointer"
-                  >
-                    {showAreaRadar ? 'Sliders' : 'Radar'}
-                  </button>
-                </div>
-
-                {showAreaRadar ? (
-                  <WheelOfLifeRadar points={areaRadarPoints} compact />
-                ) : (
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-2.5">
-                    {LIFE_AREA_SCORE_META.map((area) => {
-                      const val = activeReview.areaScores?.[area.key] ?? 5;
-                      return (
-                        <label key={area.key} className="space-y-1 text-[11px]">
-                          <span className="flex items-center justify-between text-[var(--text-secondary)]">
-                            <span>{area.shortLabel}</span>
-                            <span className="font-mono tabular-nums text-[var(--text-primary)]">
-                              {val}/10
-                            </span>
-                          </span>
-                          <input
-                            type="range"
-                            min={1}
-                            max={10}
-                            value={val}
-                            onChange={(e) => {
-                              const nextScores: ReviewLifeAreaScores = {
-                                ...(activeReview.areaScores ?? {}),
-                                [area.key]: Number(e.target.value),
-                              };
-                              saveReviewPatch({ areaScores: nextScores });
-                            }}
-                            className="w-full accent-[var(--accent-primary)]"
-                          />
-                        </label>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-          </section>
-
-          {/* Actionable Next-Period Priorities */}
-          <section
-            aria-label="Actionable next-period priorities"
-            className="oryn-surface overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-5 py-4">
-              <div>
-                <p className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                  NEXT-PERIOD COMMITMENTS
-                </p>
-                <h2 className="mt-0.5 text-[13px] font-semibold text-[var(--text-primary)]">
-                  Convert priorities into tasks or goals
-                </h2>
-              </div>
-              <select
-                value={commitmentDomain}
-                onChange={(e) => setCommitmentDomain(e.target.value as DomainType)}
-                aria-label="Default domain for created tasks"
-                className="ui-input h-7 rounded-[4px] px-2.5 font-mono text-[10px] uppercase"
-              >
-                <option value="life">Personal</option>
-                {enabledModules.includes('academics') && <option value="student">Study</option>}
-                {enabledModules.includes('agency') && <option value="agency">Agency</option>}
-              </select>
-            </div>
-
-            <StructuredListEditor
-              title={promptSpec.prioritiesTitle}
-              items={activeReview.nextPriorities}
-              placeholder={promptSpec.prioritiesPlaceholder}
-              onChange={(nextPriorities) => saveReviewPatch({ nextPriorities })}
-              renderRowAction={(priorityText, idx) => {
-                const badge = convertedPriorityIdx[`${activeReview.id}:${idx}`];
-                return (
-                  <div className="flex items-center gap-1">
-                    {badge && (
-                      <span className="font-mono text-[10px] text-[var(--chart-income)] mr-1">
-                        {badge}
-                      </span>
-                    )}
-                    {onAddTask && (
-                      <button
-                        type="button"
-                        onClick={() => handleCreateTaskFromPriority(priorityText, idx)}
-                        title="Create scheduled task"
-                        className="inline-flex h-6 items-center gap-1 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-sunken)] px-2 font-mono text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-                      >
-                        + Task
-                      </button>
-                    )}
-                    {onUpdateProject && activeGoalsList.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setGoalStepPicker(
-                            goalStepPickerIdx === idx
-                              ? null
-                              : { reviewId: activeReview.id, idx },
-                          )
-                        }
-                        title="Attach as step on an active goal"
-                        className="inline-flex h-6 items-center gap-1 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-sunken)] px-2 font-mono text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-                      >
-                        <Target className="h-2.5 w-2.5" /> Goal
-                      </button>
-                    )}
-                  </div>
-                );
-              }}
-            />
-
-            {goalStepPickerIdx !== null && activeGoalsList.length > 0 && (
-              <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-sunken)] px-5 py-3.5 space-y-2">
-                <p className="font-mono text-[10px] uppercase tracking-[0.07em] text-[var(--text-muted)]">
-                  Append step #{goalStepPickerIdx + 1} to active goal
-                </p>
-                <div className="flex items-center gap-2">
-                  <select
-                    value={effectiveSelectedGoalId}
-                    onChange={(e) => setSelectedGoalId(e.target.value)}
-                    className="ui-input h-8 min-w-0 flex-1 rounded-[4px] px-2.5 text-[11px]"
-                  >
-                    {activeGoalsList.map((proj) => (
-                      <option key={proj.id} value={proj.id}>
-                        {proj.title} ({proj.actionSteps.length}/15 steps)
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleAttachPriorityToGoal(
-                        activeReview.nextPriorities[goalStepPickerIdx] ?? '',
-                        goalStepPickerIdx,
-                      )
-                    }
-                    className="h-8 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
-                  >
-                    Attach
-                  </button>
-                </div>
-              </div>
-            )}
-          </section>
-
-          {/* Optional AI Period Synthesis (strictly separated from recorded data) */}
-          <section
-            aria-label="AI period synthesis"
-            className="oryn-surface overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-5 py-4">
-              <div>
-                <p className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                  AI SYNTHESIS · SEPARATE FROM TELEMETRY
-                </p>
-                <h2 className="mt-0.5 text-[13px] font-semibold text-[var(--text-primary)]">
-                  Period executive brief
-                </h2>
-              </div>
-              <div className="flex items-center gap-1.5">
-                {onOpenAssistant && (
-                  <button
-                    type="button"
-                    onClick={onOpenAssistant}
-                    className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-[var(--border-default)] px-2.5 font-mono text-[10px] uppercase text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-                  >
-                    Assistant
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleGenerateAiSynthesis}
-                  disabled={aiLoading}
-                  className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-floating)] px-2.5 font-mono text-[10px] uppercase text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer transition-colors"
-                >
-                  <Sparkles className="h-3 w-3 text-[var(--accent-primary)]" />
-                  {aiLoading ? 'Synthesizing...' : activeReview.aiObservation ? 'Refresh' : 'Synthesize'}
-                </button>
-              </div>
-            </div>
-
-            <div className="px-5 py-4 text-[12px]">
-              {aiError && (
-                <p className="text-[11px] text-[var(--semantic-danger)]">{aiError}</p>
-              )}
-              {activeReview.aiObservation ? (
-                <div className="space-y-3">
-                  <p className="whitespace-pre-wrap leading-relaxed text-[var(--text-secondary)]">
-                    {activeReview.aiObservation}
-                  </p>
-                  <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-2.5 font-mono text-[10px] text-[var(--text-faint)]">
-                    <span>AI-generated interpretation of recorded metrics</span>
-                    <button
-                      type="button"
-                      onClick={() => saveReviewPatch({ aiObservation: '' })}
-                      className="hover:text-[var(--text-primary)] cursor-pointer"
-                    >
-                      Clear
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                !aiError && (
-                  <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
-                    Optionally synthesize recorded execution metrics and your written debrief into a concise 3-point brief.
-                  </p>
-                )
-              )}
-            </div>
-          </section>
-        </div>
+          </SpatialViewportStage>
+        </section>
       </div>
 
-      {/* Preserve unused import guard check if any horizon metadata is referenced */}
-      <span className="sr-only">{REVIEW_HORIZONS.length}</span>
+      {/* Accessible Orb Triage Drawer */}
+      <GlassHudDrawer
+        open={Boolean(selectedOrb)}
+        onClose={() => setSelectedOrbId(null)}
+        badge="Gravity Triage"
+        title={selectedOrb?.title ?? ''}
+        subtitle={`Due ${selectedOrb?.dueDate || 'Unscheduled'}`}
+      >
+        {selectedOrb && (
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => executeTriage(selectedOrb, 'next_week')}
+              className="w-full rounded-full bg-[var(--accent-primary)] py-2.5 font-mono text-[11px] font-semibold uppercase text-[var(--text-on-accent)] cursor-pointer"
+            >
+              Shift to Next Week ({nextMondayIso})
+            </button>
+            <button
+              type="button"
+              onClick={() => executeTriage(selectedOrb, 'backlog')}
+              className="w-full rounded-full bg-[rgba(255,248,238,0.08)] py-2.5 font-mono text-[11px] uppercase text-[var(--text-primary)] cursor-pointer"
+            >
+              Move to Inbox Backlog
+            </button>
+            <button
+              type="button"
+              onClick={() => executeTriage(selectedOrb, 'archive')}
+              className="w-full rounded-full bg-[rgba(107,158,126,0.22)] py-2.5 font-mono text-[11px] uppercase text-[var(--semantic-success)] cursor-pointer"
+            >
+              Archive &amp; Mark Done
+            </button>
+          </div>
+        )}
+      </GlassHudDrawer>
+
+      {/* Debrief & Review Persistence Drawer */}
+      <GlassHudDrawer
+        open={debriefOpen}
+        onClose={() => setDebriefOpen(false)}
+        badge={`${horizon} review`}
+        title={bounds.periodLabel}
+        widthClassName="max-w-[520px]"
+      >
+        <div className="space-y-5">
+          {/* Cadence Checklist */}
+          <div className="space-y-2">
+            <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              Cadence Ritual
+            </p>
+            {checklist.map((step) => {
+              const done = activeReview.stepDoneIds.includes(step.id);
+              return (
+                <button
+                  key={step.id}
+                  type="button"
+                  onClick={(e) => {
+                    if (horizon === 'weekly' && bounds.isCurrentPeriod) {
+                      onToggleResetStep(step.id);
+                    }
+                    const nextSteps = done
+                      ? activeReview.stepDoneIds.filter((id) => id !== step.id)
+                      : [...activeReview.stepDoneIds, step.id];
+                    persistReviewPatch({ stepDoneIds: nextSteps });
+                    if (!done) dispatchShockwaveFromElement(e.currentTarget, { tone: 'success', count: 10 });
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl bg-[rgba(255,248,238,0.04)] px-3 py-2 text-left text-[12.5px] cursor-pointer"
+                >
+                  <span
+                    className={`grid h-4 w-4 place-items-center rounded-full ${
+                      done
+                        ? 'bg-[var(--semantic-success)] text-[var(--text-on-accent)]'
+                        : 'bg-[rgba(255,248,238,0.1)] text-transparent'
+                    }`}
+                  >
+                    <Check size={10} strokeWidth={2.5} />
+                  </span>
+                  <span className={done ? 'line-through text-[var(--text-muted)]' : 'text-[var(--text-primary)]'}>
+                    {step.title}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Reflection Summary */}
+          <label className="block space-y-1.5">
+            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              {promptSpec.summaryTitle}
+            </span>
+            <textarea
+              rows={4}
+              value={activeReview.reflectionSummary}
+              onChange={(event) => persistReviewPatch({ reflectionSummary: event.target.value })}
+              placeholder="Synthesize signal vs noise..."
+              className="w-full rounded-xl bg-[rgba(255,248,238,0.05)] p-3 text-[13px] text-[var(--text-primary)] outline-none"
+            />
+          </label>
+
+          {/* Wins */}
+          <div className="space-y-2">
+            <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              Key Wins ({activeReview.wins.length})
+            </p>
+            {activeReview.wins.map((w, idx) => (
+              <div key={idx} className="flex items-center justify-between gap-2 rounded-xl bg-[rgba(255,248,238,0.04)] px-3 py-2 text-[12.5px]">
+                <span className="text-[var(--text-primary)]">{w}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    persistReviewPatch({ wins: activeReview.wins.filter((_, i) => i !== idx) })
+                  }
+                  className="text-[var(--text-faint)] hover:text-[var(--semantic-danger)] cursor-pointer"
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+            ))}
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!newWinDraft.trim()) return;
+                persistReviewPatch({ wins: [...activeReview.wins, newWinDraft.trim()] });
+                setNewWinDraft('');
+              }}
+              className="flex gap-2"
+            >
+              <input
+                value={newWinDraft}
+                onChange={(e) => setNewWinDraft(e.target.value)}
+                placeholder="Log win..."
+                className="flex-1 rounded-full bg-[rgba(255,248,238,0.05)] px-3.5 py-1.5 text-[12px] text-[var(--text-primary)] outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!newWinDraft.trim()}
+                className="rounded-full bg-[rgba(255,248,238,0.1)] px-3 py-1.5 font-mono text-[10px] uppercase text-[var(--text-primary)] cursor-pointer"
+              >
+                <Plus size={12} />
+              </button>
+            </form>
+          </div>
+
+          {/* Next Commitments */}
+          <div className="space-y-2">
+            <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              Next Period Priorities ({activeReview.nextPriorities.length})
+            </p>
+            {activeReview.nextPriorities.map((p, idx) => (
+              <div key={idx} className="flex items-center justify-between gap-2 rounded-xl bg-[rgba(255,248,238,0.04)] px-3 py-2 text-[12.5px]">
+                <span className="text-[var(--text-primary)]">{p}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    persistReviewPatch({
+                      nextPriorities: activeReview.nextPriorities.filter((_, i) => i !== idx),
+                    })
+                  }
+                  className="text-[var(--text-faint)] hover:text-[var(--semantic-danger)] cursor-pointer"
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+            ))}
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!newPriorityDraft.trim()) return;
+                persistReviewPatch({
+                  nextPriorities: [...activeReview.nextPriorities, newPriorityDraft.trim()],
+                });
+                setNewPriorityDraft('');
+              }}
+              className="flex gap-2"
+            >
+              <input
+                value={newPriorityDraft}
+                onChange={(e) => setNewPriorityDraft(e.target.value)}
+                placeholder="Lock next commitment..."
+                className="flex-1 rounded-full bg-[rgba(255,248,238,0.05)] px-3.5 py-1.5 text-[12px] text-[var(--text-primary)] outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!newPriorityDraft.trim()}
+                className="rounded-full bg-[rgba(255,248,238,0.1)] px-3 py-1.5 font-mono text-[10px] uppercase text-[var(--text-primary)] cursor-pointer"
+              >
+                <Plus size={12} />
+              </button>
+            </form>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              persistReviewPatch(
+                { status: 'completed' },
+                `Saved ${bounds.periodLabel} review.`,
+              );
+              setDebriefOpen(false);
+              dispatchShockwave({
+                x: window.innerWidth / 2,
+                y: window.innerHeight / 2,
+                tone: 'success',
+                count: 18,
+              });
+            }}
+            className="w-full rounded-full bg-[var(--accent-primary)] py-2.5 font-mono text-[11px] font-semibold uppercase text-[var(--text-on-accent)] cursor-pointer"
+          >
+            Seal &amp; Persist Review
+          </button>
+        </div>
+      </GlassHudDrawer>
     </div>
   );
 };

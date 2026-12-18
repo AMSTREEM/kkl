@@ -20,16 +20,16 @@
   --font-mono: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-display: var(--font-sans);
 
-  --bg-shell: #0E0D0C;
-  --bg-canvas: #151412;
-  --bg-surface: #1C1A17;
-  --bg-floating: #24211D;
-  --bg-elevated: #24211D;
-  --bg-sunken: #12110F;
-  --bg-recessed: #12110F;
-  --bg-hover: #24211D;
-  --bg-active: #2B2722;
-  --bg-backdrop: rgba(8, 7, 6, 0.72);
+  --bg-shell: #060608;
+  --bg-canvas: #060608;
+  --bg-surface: rgba(12, 12, 17, 0.72);
+  --bg-floating: #101014;
+  --bg-elevated: #16161D;
+  --bg-sunken: #09090D;
+  --bg-recessed: #09090D;
+  --bg-hover: rgba(255, 248, 238, 0.06);
+  --bg-active: rgba(255, 248, 238, 0.10);
+  --bg-backdrop: rgba(4, 4, 7, 0.72);
 
   --border-subtle: rgba(255, 248, 238, 0.06);
   --border-default: rgba(255, 248, 238, 0.09);
@@ -1086,37 +1086,32 @@ html[data-motion="reduced"] *::after {
 
 @media (min-width: 1024px) {
   .oryn-inset {
-    margin: 8px 8px 8px 0;
-    min-height: calc(100dvh - 16px);
-    border: 1px solid var(--border-subtle);
-    border-radius: 8px;
+    margin: 0;
+    min-height: 100dvh;
+    border: none;
+    border-radius: 0;
     background-color: var(--bg-canvas);
-    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, var(--shadow-md);
+    box-shadow: none;
     overflow: clip;
   }
 }
 
 .oryn-inset > header,
 .oryn-inset header:first-child {
-  backdrop-filter: saturate(140%) blur(10px);
+  backdrop-filter: saturate(140%) blur(16px);
 }
 
-/* Cards read like shadcn "section cards": tinted gradient from the accent */
 .oryn-shell .surface-card,
 .oryn-shell .oryn-surface {
-  background-image: linear-gradient(
-    to top,
-    color-mix(in oklab, var(--accent-primary) 4%, transparent),
-    transparent 65%
-  ), var(--surface-sheen);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  background-color: rgba(12, 12, 18, 0.62);
+  backdrop-filter: blur(22px) saturate(135%);
+  box-shadow: inset 0 1px 0 rgba(255, 248, 238, 0.06), 0 18px 42px -18px rgba(0, 0, 0, 0.7);
 }
 
 .oryn-main::before {
   background-image:
-    radial-gradient(60% 100% at 50% 0%, color-mix(in oklab, var(--accent-primary) 9%, transparent), transparent 70%),
-    radial-gradient(var(--grid-dot) 1px, transparent 1px);
-  background-size: 100% 100%, 22px 22px;
+    radial-gradient(60% 100% at 50% 0%, color-mix(in oklab, var(--accent-primary) 5%, transparent), transparent 70%);
+  background-size: 100% 100%;
 }
 
 /* ==========================================================================
@@ -1298,13 +1293,35 @@ html[data-motion="reduced"] *::after {
   animation: orynNodeDrift 9s ease-in-out infinite;
 }
 
+@keyframes orynShockwave {
+  0% { transform: translate(-50%, -50%) scale(0.35); opacity: 0.92; }
+  100% { transform: translate(-50%, -50%) scale(3.4); opacity: 0; }
+}
+@keyframes orynPlasmaPulse {
+  0%, 100% { transform: scale(1); opacity: 0.55; }
+  50% { transform: scale(1.12); opacity: 0.95; }
+}
+
+.oryn-shockwave-ring {
+  animation: orynShockwave 740ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.oryn-shockwave-ring-secondary {
+  animation: orynShockwave 860ms cubic-bezier(0.16, 1, 0.3, 1) 70ms forwards;
+}
+.oryn-plasma-ring {
+  animation: orynPlasmaPulse 2.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .oryn-filament-flow,
   .oryn-star-ripple,
   .oryn-orb-breathe,
   .oryn-orbit-spin,
   .oryn-orbit-spin-reverse,
-  .oryn-node-drift {
+  .oryn-node-drift,
+  .oryn-shockwave-ring,
+  .oryn-shockwave-ring-secondary,
+  .oryn-plasma-ring {
     animation: none !important;
   }
 }
@@ -1313,7 +1330,10 @@ html[data-motion="reduced"] .oryn-star-ripple,
 html[data-motion="reduced"] .oryn-orb-breathe,
 html[data-motion="reduced"] .oryn-orbit-spin,
 html[data-motion="reduced"] .oryn-orbit-spin-reverse,
-html[data-motion="reduced"] .oryn-node-drift {
+html[data-motion="reduced"] .oryn-node-drift,
+html[data-motion="reduced"] .oryn-shockwave-ring,
+html[data-motion="reduced"] .oryn-shockwave-ring-secondary,
+html[data-motion="reduced"] .oryn-plasma-ring {
   animation: none !important;
 }
 

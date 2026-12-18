@@ -1,29 +1,27 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
 import {
-  Archive,
   ArrowUpRight,
-  BookMarked,
+  BookOpen,
+  CheckSquare,
+  FolderKanban,
   Inbox,
-  Pencil,
   Plus,
   Search,
+  Sparkles,
   Star,
   Trash2,
-  X,
 } from 'lucide-react';
 import { LIFE_AREAS } from '../data/seedData';
 import { ProjectOrGoal, TaskItem, VaultEntry, VaultKind } from '../types/os';
 import { makeSafeId, toLocalIsoDate } from '../utils/osLogic';
-import { EASE_SETTLE, SPRING_SNAPPY } from '../utils/motionConfig';
-import { CollapsiblePanel, SegmentedControl } from './MotionPrimitives';
 import {
-  ActionButton,
-  EmptyState,
-  PillSelect,
-  ViewHeader,
-} from './DesignSystem';
-import { KnowledgeConstellationMap } from './VisualCharts';
+  dispatchShockwave,
+  dispatchShockwaveFromElement,
+  GlassHudDrawer,
+  PhysicsBodySeed,
+  SpatialViewportStage,
+  useSpatialPhysics,
+} from './SpatialPhysicsEngine';
 
 interface InboxViewProps {
   entries: VaultEntry[];
@@ -44,34 +42,76 @@ export const InboxView: React.FC<InboxViewProps> = ({
 }) => {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
-  const [captureUrl, setCaptureUrl] = useState('');
-  const [topic, setTopic] = useState('Agency');
-  const [areaId, setAreaId] = useState('business_agency');
-  const [errorMsg, setErrorMsg] = useState('');
-  const [inboxSearch, setInboxSearch] = useState('');
+  const [topic, setTopic] = useState('Ideas');
+  const [areaId, setAreaId] = useState('personal_dev');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [hoveredWell, setHoveredWell] = useState<string | null>(null);
 
-  const inboxItems = entries.filter((e) => e.kind === 'inbox');
-  const visibleInboxItems = inboxItems.filter(
-    (entry) =>
-      !inboxSearch.trim() ||
-      (entry.title + ' ' + entry.body + ' ' + entry.topic + ' ' + (entry.url ?? ''))
-        .toLowerCase()
-        .includes(inboxSearch.trim().toLowerCase()),
+  const inboxItems = useMemo(
+    () => entries.filter((e) => e.kind === 'inbox'),
+    [entries],
+  );
+  const selectedEntry = useMemo(
+    () => inboxItems.find((e) => e.id === selectedId) ?? null,
+    [inboxItems, selectedId],
   );
 
-  const handleCapture = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim()) {
-      setErrorMsg('Enter an idea, link, or thought to capture.');
-      return;
-    }
-    setErrorMsg('');
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [dims, setDims] = useState({ width: 1060, height: 560 });
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 120) {
+        setDims({ width: Math.round(r.width), height: Math.max(540, Math.round(r.height)) });
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const bodySeeds: PhysicsBodySeed[] = useMemo(() => {
+    const cx = dims.width / 2;
+    const cy = dims.height * 0.44;
+    return inboxItems.slice(0, 20).map((item, idx) => {
+      const angle = (idx / Math.max(1, Math.min(20, inboxItems.length))) * Math.PI * 2;
+      const rx = Math.min(340, dims.width * 0.34);
+      const ry = Math.min(165, dims.height * 0.28);
+      return {
+        id: item.id,
+        anchorX: cx + Math.cos(angle) * rx,
+        anchorY: cy + Math.sin(angle) * ry,
+        radius: 34,
+        orbitRadius: 11,
+        orbitSpeed: 0.45 + (idx % 4) * 0.14,
+        phase: idx * 1.3,
+      };
+    });
+  }, [dims.height, dims.width, inboxItems]);
+
+  const { positions, setPointer } = useSpatialPhysics({
+    bodies: bodySeeds,
+    width: dims.width,
+    height: dims.height,
+    attractCursor: true,
+    magneticRadius: 180,
+    magneticForce: 0.045,
+  });
+
+  const handleCapture = (event: React.FormEvent) => {
+    event.preventDefault();
+    const clean = title.trim();
+    if (!clean) return;
     onAddVault({
       id: makeSafeId('vault'),
       kind: 'inbox',
-      title: title.trim(),
+      title: clean,
       body: body.trim(),
-      url: captureUrl.trim() || undefined,
       topic: topic.trim() || 'General',
       areaId,
       favorite: false,
@@ -80,803 +120,790 @@ export const InboxView: React.FC<InboxViewProps> = ({
     });
     setTitle('');
     setBody('');
-    setCaptureUrl('');
+    dispatchShockwave({
+      x: window.innerWidth / 2,
+      y: window.innerHeight / 3,
+      tone: 'accent',
+      count: 14,
+    });
+  };
+
+  const triageEntry = (entry: VaultEntry, target: 'task' | 'project' | 'note' | 'resource' | 'delete', el?: HTMLElement | null) => {
+    dispatchShockwaveFromElement(el, {
+      tone: target === 'delete' ? 'danger' : 'success',
+      count: 16,
+    });
+    if (target === 'task') onPromoteToTask(entry);
+    else if (target === 'project') onPromoteToProject(entry);
+    else if (target === 'note') onMoveToVault(entry.id, 'note');
+    else if (target === 'resource') onMoveToVault(entry.id, 'resource');
+    else if (target === 'delete') onDeleteVault(entry.id);
+    setSelectedId(null);
   };
 
   return (
-    <div className="oryn-module oryn-module--inbox oryn-doc-wide space-y-8 pb-12">
-      <ViewHeader
-        entity="vault"
-        icon={<Inbox className="h-5 w-5" strokeWidth={1.6} />}
-        title="Capture Inbox"
-        subtitle="Pre-categorize raw thoughts, product ideas, study notes, and links before routing them."
-      />
+    <div ref={stageRef} className="oryn-module oryn-module--inbox space-y-5">
+      {/* Floating Comet Capture Bar */}
+      <form
+        onSubmit={handleCapture}
+        className="mx-auto flex max-w-[820px] flex-wrap items-center gap-2 rounded-full bg-[rgba(12,12,18,0.74)] px-4 py-2 backdrop-blur-2xl shadow-[0_20px_50px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,248,238,0.08)]"
+      >
+        <Inbox className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
+        <input
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          placeholder="Launch raw thought, link, or idea into the comet belt..."
+          className="min-w-[180px] flex-1 bg-transparent py-1 text-[13px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-faint)]"
+        />
+        <input
+          value={topic}
+          onChange={(event) => setTopic(event.target.value)}
+          placeholder="Topic"
+          className="w-24 rounded-full bg-[rgba(255,248,238,0.05)] px-3 py-1 font-mono text-[10.5px] text-[var(--text-secondary)] outline-none"
+        />
+        <select
+          value={areaId}
+          onChange={(event) => setAreaId(event.target.value)}
+          className="rounded-full bg-[rgba(255,248,238,0.05)] px-2.5 py-1 font-mono text-[10.5px] text-[var(--text-secondary)] outline-none cursor-pointer"
+        >
+          {LIFE_AREAS.map((area) => (
+            <option key={area.id} value={area.id} className="bg-[#101014]">
+              {area.name}
+            </option>
+          ))}
+        </select>
+        <button
+          type="submit"
+          disabled={!title.trim()}
+          className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-primary)] px-3.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] disabled:opacity-40 cursor-pointer"
+        >
+          <Plus size={12} /> Capture
+        </button>
+      </form>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <aside className="lg:col-span-4 lg:sticky lg:top-6 border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
-          <div className="px-4 py-3 border-b border-[var(--border-subtle)]">
-            <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
-              Quick capture
-            </h2>
-            <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-              Drop a raw note, URL, or task candidate for later triage.
+      {/* Zero-Gravity Comet Field & Absorption Wells */}
+      <SpatialViewportStage
+        minHeight={560}
+        enablePanZoom={false}
+        ariaLabel="Inbox Thought Comet Field"
+        topLeftHud={
+          <div className="rounded-2xl bg-[rgba(10,10,15,0.68)] px-4 py-2 backdrop-blur-xl">
+            <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-[var(--accent-primary)]">
+              01 / COMET INBOX
+            </p>
+            <p className="text-[13px] font-semibold text-[var(--text-primary)]">
+              {inboxItems.length} floating {inboxItems.length === 1 ? 'comet' : 'comets'}
             </p>
           </div>
-          <form onSubmit={handleCapture} className="p-4 space-y-2.5">
-            <input
-              type="text"
-              aria-label="Capture title"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Capture an idea, content hook, or bookmark..."
-              className="ui-input h-8 w-full px-2.5 text-[13px]"
-            />
-            <PillSelect
-              aria-label="Capture life area"
-              value={areaId}
-              onChange={(e) => setAreaId(e.target.value)}
-              containerClassName="h-8 w-full"
-              options={LIFE_AREAS.map((a) => ({ value: a.id, label: a.name }))}
-            />
-            <textarea
-              rows={3}
-              aria-label="Capture notes"
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              placeholder="Optional context or notes..."
-              className="ui-input w-full px-2.5 py-1.5 text-[12px]"
-            />
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-2">
-              <input
-                type="url"
-                aria-label="Capture URL"
-                value={captureUrl}
-                onChange={(e) => setCaptureUrl(e.target.value)}
-                placeholder="https://... (optional)"
-                className="ui-input h-8 w-full px-2.5 text-[12px]"
-              />
-              <input
-                type="text"
-                aria-label="Capture topic"
-                value={topic}
-                onChange={(e) => setTopic(e.target.value)}
-                placeholder="Topic"
-                className="ui-input h-8 w-full px-2.5 text-[12px]"
-              />
-            </div>
-            <ActionButton type="submit" variant="primary" size="md" className="w-full justify-center">
-              <Plus className="h-3.5 w-3.5" />
-              <span>Add to Inbox</span>
-            </ActionButton>
-            {errorMsg && (
-              <p role="alert" className="text-[12px] text-[var(--semantic-danger)]">
-                {errorMsg}
+        }
+        bottomHud={
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            {[
+              { id: 'task', label: 'Promote → Task', icon: <CheckSquare size={13} />, tone: 'var(--accent-primary)' },
+              { id: 'project', label: 'Promote → Project', icon: <FolderKanban size={13} />, tone: 'var(--entity-life)' },
+              { id: 'note', label: 'Absorb → Vault Note', icon: <BookOpen size={13} />, tone: 'var(--semantic-success)' },
+              { id: 'delete', label: 'Dissolve', icon: <Trash2 size={13} />, tone: 'var(--semantic-danger)' },
+            ].map((well) => (
+              <div
+                key={well.id}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  setHoveredWell(well.id);
+                }}
+                onDragLeave={() => setHoveredWell((prev) => (prev === well.id ? null : prev))}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  const id = event.dataTransfer.getData('text/plain') || draggingId;
+                  const entry = inboxItems.find((e) => e.id === id);
+                  if (entry) {
+                    triageEntry(
+                      entry,
+                      well.id as 'task' | 'project' | 'note' | 'delete',
+                      event.currentTarget,
+                    );
+                  }
+                  setHoveredWell(null);
+                  setDraggingId(null);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 font-mono text-[10px] uppercase tracking-[0.08em] backdrop-blur-xl transition-all ${
+                  hoveredWell === well.id
+                    ? 'scale-110 bg-[rgba(200,155,110,0.28)] text-[var(--text-primary)] shadow-[0_0_28px_rgba(200,155,110,0.45)]'
+                    : 'bg-[rgba(12,12,18,0.72)] text-[var(--text-secondary)]'
+                }`}
+                style={{
+                  boxShadow:
+                    hoveredWell === well.id
+                      ? `0 0 28px ${well.tone}`
+                      : 'inset 0 1px 0 rgba(255,248,238,0.07)',
+                }}
+              >
+                <span style={{ color: well.tone }}>{well.icon}</span>
+                <span>{well.label}</span>
+              </div>
+            ))}
+          </div>
+        }
+      >
+        {({ width, height }) => (
+          <div
+            className="relative h-full w-full"
+            style={{ minHeight: height }}
+            onPointerMove={(event) => {
+              const r = event.currentTarget.getBoundingClientRect();
+              setPointer(event.clientX - r.left, event.clientY - r.top, true);
+            }}
+            onPointerLeave={() => setPointer(width / 2, height / 2, false)}
+          >
+            {inboxItems.map((entry) => {
+              const pos = positions[entry.id] ?? { x: width / 2, y: height / 2 };
+              return (
+                <div
+                  key={entry.id}
+                  data-spatial-interactive="true"
+                  draggable
+                  onDragStart={(event) => {
+                    setDraggingId(entry.id);
+                    event.dataTransfer.setData('text/plain', entry.id);
+                  }}
+                  onDragEnd={() => {
+                    setDraggingId(null);
+                    setHoveredWell(null);
+                  }}
+                  onClick={() => setSelectedId(entry.id)}
+                  style={{ left: pos.x, top: pos.y }}
+                  className={`absolute z-20 -translate-x-1/2 -translate-y-1/2 flex max-w-[190px] items-center gap-2 rounded-full bg-[rgba(14,14,22,0.82)] px-3.5 py-2 backdrop-blur-xl shadow-[0_12px_28px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,248,238,0.12)] hover:scale-105 transition-transform cursor-grab active:cursor-grabbing ${
+                    draggingId === entry.id ? 'opacity-40' : ''
+                  }`}
+                >
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-primary)] shadow-[0_0_10px_var(--accent-primary)]" />
+                  <span className="truncate text-[12px] font-medium text-[var(--text-primary)]">
+                    {entry.title}
+                  </span>
+                </div>
+              );
+            })}
+
+            {inboxItems.length === 0 && (
+              <div className="pointer-events-none absolute inset-0 grid place-items-center">
+                <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-faint)]">
+                  Comet belt clear · Capture above
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+      </SpatialViewportStage>
+
+      {/* Glass HUD Triage Inspector */}
+      <GlassHudDrawer
+        open={Boolean(selectedEntry)}
+        onClose={() => setSelectedId(null)}
+        badge={selectedEntry ? `Comet · ${selectedEntry.topic || 'General'}` : undefined}
+        title={selectedEntry?.title ?? ''}
+        subtitle={selectedEntry?.createdDate}
+      >
+        {selectedEntry && (
+          <div className="space-y-4">
+            {selectedEntry.body && (
+              <p className="rounded-xl bg-[rgba(255,248,238,0.04)] p-3.5 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+                {selectedEntry.body}
               </p>
             )}
-          </form>
-
-          <div className="grid grid-cols-2 border-t border-[var(--border-subtle)] divide-x divide-[var(--border-subtle)]">
-            <div className="px-4 py-3">
-              <span className="block font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                Awaiting triage
-              </span>
-              <span className="mt-1 block font-mono text-[20px] font-semibold leading-none tabular-nums text-[var(--text-primary)]">
-                {inboxItems.length}
-              </span>
-            </div>
-            <div className="px-4 py-3">
-              <span className="block font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                Saved links
-              </span>
-              <span className="mt-1 block font-mono text-[20px] font-semibold leading-none tabular-nums text-[var(--text-primary)]">
-                {inboxItems.filter((item) => Boolean(item.url)).length}
-              </span>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={(e) => triageEntry(selectedEntry, 'task', e.currentTarget)}
+                className="rounded-full bg-[var(--accent-primary)] py-2 font-mono text-[10.5px] font-semibold uppercase text-[var(--text-on-accent)] cursor-pointer"
+              >
+                → Task Orb
+              </button>
+              <button
+                type="button"
+                onClick={(e) => triageEntry(selectedEntry, 'project', e.currentTarget)}
+                className="rounded-full bg-[rgba(255,248,238,0.09)] py-2 font-mono text-[10.5px] uppercase text-[var(--text-primary)] cursor-pointer"
+              >
+                → Project Sun
+              </button>
+              <button
+                type="button"
+                onClick={(e) => triageEntry(selectedEntry, 'note', e.currentTarget)}
+                className="rounded-full bg-[rgba(107,158,126,0.2)] py-2 font-mono text-[10.5px] uppercase text-[var(--semantic-success)] cursor-pointer"
+              >
+                → Vault Note
+              </button>
+              <button
+                type="button"
+                onClick={(e) => triageEntry(selectedEntry, 'delete', e.currentTarget)}
+                className="rounded-full bg-[var(--semantic-danger-soft)] py-2 font-mono text-[10.5px] uppercase text-[var(--semantic-danger)] cursor-pointer"
+              >
+                Dissolve
+              </button>
             </div>
           </div>
-        </aside>
-
-        <section className="lg:col-span-8 min-w-0 border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 border-b border-[var(--border-subtle)]">
-            <div className="flex items-baseline gap-2">
-              <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
-                Items awaiting triage
-              </h2>
-              <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                {inboxItems.length}
-              </span>
-            </div>
-            <label className="relative block w-full sm:max-w-xs">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
-              <input
-                type="search"
-                aria-label="Search inbox items"
-                value={inboxSearch}
-                onChange={(e) => setInboxSearch(e.target.value)}
-                placeholder="Find something to process..."
-                className="ui-input h-7 w-full pl-8 pr-2.5 text-[12px]"
-              />
-            </label>
-          </div>
-
-          {inboxItems.length === 0 ? (
-            <div className="p-6">
-              <EmptyState
-                artwork="inbox"
-                title="Inbox zero achieved"
-                description="Capture raw thoughts on the left whenever inspiration strikes."
-              />
-            </div>
-          ) : visibleInboxItems.length === 0 ? (
-            <div className="p-6">
-              <EmptyState
-                artwork="inbox"
-                title="No matching captures"
-                description="Try a different search term."
-              />
-            </div>
-          ) : (
-            <ul className="divide-y divide-[var(--border-subtle)]">
-              <AnimatePresence initial={false}>
-                {visibleInboxItems.map((item) => (
-                  <motion.li
-                    key={item.id}
-                    layout
-                    initial={{ opacity: 0, y: 4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, height: 0, paddingTop: 0, paddingBottom: 0 }}
-                    transition={{ duration: 0.16, ease: EASE_SETTLE }}
-                    className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3.5 overflow-hidden hover:bg-[var(--bg-hover)]/35 transition-colors"
-                  >
-                    <div className="space-y-1 min-w-0">
-                      <p className="text-[13px] font-medium text-[var(--text-primary)]">
-                        {item.title}
-                      </p>
-                      {item.body && (
-                        <p className="text-[12px] text-[var(--text-secondary)] leading-relaxed line-clamp-2">
-                          {item.body}
-                        </p>
-                      )}
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--text-muted)]">
-                        <span>{item.topic || 'General'}</span>
-                        <span>·</span>
-                        <span>
-                          {LIFE_AREAS.find((a) => a.id === item.areaId)?.name ?? item.areaId}
-                        </span>
-                        {item.url && (
-                          <>
-                            <span>·</span>
-                            <a
-                              href={item.url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-0.5 font-medium text-[var(--text-primary)] underline hover:opacity-80"
-                            >
-                              Open captured link
-                              <ArrowUpRight className="h-3 w-3" />
-                            </a>
-                          </>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap xl:flex-nowrap items-center xl:justify-end gap-1.5 shrink-0">
-                      <ActionButton size="xs" onClick={() => onPromoteToTask(item)}>
-                        Promote to Task
-                      </ActionButton>
-                      <ActionButton size="xs" onClick={() => onPromoteToProject(item)}>
-                        Promote to Project
-                      </ActionButton>
-                      <ActionButton size="xs" onClick={() => onMoveToVault(item.id, 'resource')}>
-                        Save to Vault
-                      </ActionButton>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteVault(item.id)}
-                        aria-label={`Delete inbox item ${item.title}`}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--semantic-danger)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </motion.li>
-                ))}
-              </AnimatePresence>
-            </ul>
-          )}
-        </section>
-      </div>
+        )}
+      </GlassHudDrawer>
     </div>
   );
 };
 
 interface VaultViewProps {
   entries: VaultEntry[];
-  projects?: ProjectOrGoal[];
+  projects: ProjectOrGoal[];
   onAddVault: (entry: VaultEntry) => void;
   onUpdateVault: (entryId: string, patch: Partial<VaultEntry>) => void;
   onToggleFavorite: (entryId: string) => void;
   onDeleteVault: (entryId: string) => void;
 }
 
-type VaultFilter = 'all' | 'note' | 'book' | 'resource' | 'journal' | 'health' | 'idea';
-type VaultScope = 'active' | 'favorites' | 'archived' | 'all';
-type VaultSort = 'recent' | 'oldest' | 'title';
-type VaultViewMode = 'list' | 'graph';
+const VAULT_CLUSTER_META: Array<{ kind: VaultKind; label: string; color: string }> = [
+  { kind: 'note', label: 'Notes', color: 'var(--accent-primary)' },
+  { kind: 'idea', label: 'Ideas', color: 'var(--entity-life)' },
+  { kind: 'resource', label: 'Resources', color: 'var(--entity-student)' },
+  { kind: 'book', label: 'Books', color: 'var(--entity-agency)' },
+  { kind: 'journal', label: 'Journal', color: 'var(--entity-finance)' },
+];
 
 export const VaultView: React.FC<VaultViewProps> = ({
   entries,
-  projects = [],
   onAddVault,
   onUpdateVault,
   onToggleFavorite,
   onDeleteVault,
 }) => {
-  const [vaultMode, setVaultMode] = useState<VaultViewMode>('graph');
-  const [filter, setFilter] = useState<VaultFilter>('all');
-  const [scope, setScope] = useState<VaultScope>('active');
   const [search, setSearch] = useState('');
-  const [areaFilter, setAreaFilter] = useState('all');
-  const [sort, setSort] = useState<VaultSort>('recent');
-  const [expandedIds, setExpandedIds] = useState<string[]>([]);
-  const [showAddVault, setShowAddVault] = useState(false);
-  const vaultTitleInputRef = useRef<HTMLInputElement | null>(null);
-  useEffect(() => {
-    if (showAddVault) {
-      vaultTitleInputRef.current?.focus({ preventScroll: true });
-    }
-  }, [showAddVault]);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const editVaultTitleInputRef = useRef<HTMLInputElement | null>(null);
-  useEffect(() => {
-    if (editingId) {
-      editVaultTitleInputRef.current?.focus({ preventScroll: true });
-    }
-  }, [editingId]);
-  const [editTitle, setEditTitle] = useState('');
-  const [editTopic, setEditTopic] = useState('');
-  const [editBody, setEditBody] = useState('');
-  const [editUrl, setEditUrl] = useState('');
-  const [editAreaId, setEditAreaId] = useState('knowledge');
-  const [newKind, setNewKind] = useState<VaultKind>('note');
-  const [newTitle, setNewTitle] = useState('');
-  const [newTopic, setNewTopic] = useState('');
-  const [newBody, setNewBody] = useState('');
-  const [newUrl, setNewUrl] = useState('');
-  const [newAreaId, setNewAreaId] = useState('knowledge');
-  const [errorMsg, setErrorMsg] = useState('');
+  const [activeCluster, setActiveCluster] = useState<'all' | VaultKind>('all');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [draggingCometId, setDraggingCometId] = useState<string | null>(null);
+  const [hoverClusterKind, setHoverClusterKind] = useState<VaultKind | null>(null);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return entries
-      .filter((e) => e.kind !== 'inbox')
-      .filter((e) => {
-        if (scope === 'favorites') return e.favorite && e.status !== 'archived';
-        if (scope === 'archived') return e.status === 'archived';
-        if (scope === 'active') return e.status !== 'archived';
+  // Create draft
+  const [draftTitle, setDraftTitle] = useState('');
+  const [draftKind, setDraftKind] = useState<VaultKind>('note');
+  const [draftTopic, setDraftTopic] = useState('Strategy');
+  const [draftBody, setDraftBody] = useState('');
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [dims, setDims] = useState({ width: 1100, height: 660 });
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 120) {
+        setDims({ width: Math.round(r.width), height: Math.max(640, Math.round(r.height)) });
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const vaultNotes = useMemo(
+    () =>
+      entries.filter((e) => {
+        if (e.kind === 'inbox' || e.kind === 'contact' || e.kind === 'health') return false;
+        if (activeCluster !== 'all' && e.kind !== activeCluster) return false;
+        if (
+          search.trim() &&
+          !(e.title + ' ' + e.body + ' ' + e.topic)
+            .toLowerCase()
+            .includes(search.trim().toLowerCase())
+        ) {
+          return false;
+        }
         return true;
-      })
-      .filter((e) => (filter === 'all' ? true : e.kind === filter))
-      .filter((e) => areaFilter === 'all' || e.areaId === areaFilter)
-      .filter((e) => {
-        if (!q) return true;
-        return (
-          e.title.toLowerCase().includes(q) ||
-          e.body.toLowerCase().includes(q) ||
-          e.topic.toLowerCase().includes(q) ||
-          (e.url ?? '').toLowerCase().includes(q)
-        );
-      })
-      .sort((a, b) => {
-        if (sort === 'title') return a.title.localeCompare(b.title);
-        const order = b.createdDate.localeCompare(a.createdDate);
-        return sort === 'recent' ? order : -order;
-      });
-  }, [entries, filter, scope, search, areaFilter, sort]);
+      }),
+    [activeCluster, entries, search],
+  );
 
-  const handleCreate = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newTitle.trim()) {
-      setErrorMsg('Enter a title for this vault entry.');
-      return;
-    }
-    setErrorMsg('');
+  const inboxComets = useMemo(
+    () => entries.filter((e) => e.kind === 'inbox').slice(0, 8),
+    [entries],
+  );
+
+  const selectedNote = useMemo(
+    () => entries.find((e) => e.id === selectedId) ?? null,
+    [entries, selectedId],
+  );
+
+  // Compute cluster centers + note node anchors
+  const { bodySeeds, clusterCenters } = useMemo(() => {
+    const cx = dims.width / 2;
+    const cy = dims.height / 2;
+    const centers = new Map<VaultKind, { x: number; y: number; color: string; label: string }>();
+    const rx = Math.min(310, dims.width * 0.29);
+    const ry = Math.min(185, dims.height * 0.27);
+
+    VAULT_CLUSTER_META.forEach((meta, idx) => {
+      const angle = -Math.PI / 2 + (idx / VAULT_CLUSTER_META.length) * Math.PI * 2;
+      centers.set(meta.kind, {
+        x: cx + Math.cos(angle) * rx,
+        y: cy + Math.sin(angle) * ry,
+        color: meta.color,
+        label: meta.label,
+      });
+    });
+
+    const seeds: PhysicsBodySeed[] = vaultNotes.slice(0, 26).map((note, idx) => {
+      const cluster = centers.get(note.kind) ?? { x: cx, y: cy };
+      const siblings = vaultNotes.filter((n) => n.kind === note.kind);
+      const sIdx = Math.max(0, siblings.findIndex((n) => n.id === note.id));
+      const angle = (sIdx / Math.max(1, siblings.length)) * Math.PI * 2 + idx * 0.2;
+      const dist = 58 + (sIdx % 3) * 26;
+      return {
+        id: note.id,
+        anchorX: cluster.x + Math.cos(angle) * dist,
+        anchorY: cluster.y + Math.sin(angle) * (dist * 0.8),
+        radius: note.favorite ? 28 : 22,
+        orbitRadius: 9,
+        orbitSpeed: 0.36 + (idx % 5) * 0.08,
+        phase: idx * 1.1,
+      };
+    });
+
+    return { bodySeeds: seeds, clusterCenters: centers };
+  }, [dims.height, dims.width, vaultNotes]);
+
+  const { positions, setPointer } = useSpatialPhysics({
+    bodies: bodySeeds,
+    width: dims.width,
+    height: dims.height,
+    attractCursor: true,
+    magneticRadius: 165,
+    magneticForce: 0.04,
+  });
+
+  const handleAbsorbComet = (entryId: string, kind: VaultKind, el?: HTMLElement | null) => {
+    onUpdateVault(entryId, { kind, status: 'active' });
+    dispatchShockwaveFromElement(el, { tone: 'accent', count: 18 });
+    setDraggingCometId(null);
+    setHoverClusterKind(null);
+  };
+
+  const handleCreateNote = (event: React.FormEvent) => {
+    event.preventDefault();
+    const clean = draftTitle.trim();
+    if (!clean) return;
     onAddVault({
       id: makeSafeId('vault'),
-      kind: newKind,
-      title: newTitle.trim(),
-      body: newBody.trim(),
-      topic: newTopic.trim() || 'General',
-      url: newUrl.trim() || undefined,
-      areaId: newKind === 'health' ? 'health_fitness' : newAreaId,
+      kind: draftKind,
+      title: clean,
+      body: draftBody.trim(),
+      topic: draftTopic.trim() || 'General',
+      areaId: 'knowledge',
       favorite: false,
       status: 'active',
       createdDate: toLocalIsoDate(),
     });
-    setNewTitle('');
-    setNewTopic('');
-    setNewBody('');
-    setNewUrl('');
-    setNewAreaId('knowledge');
-    setShowAddVault(false);
+    setDraftTitle('');
+    setDraftBody('');
+    setCreateOpen(false);
+    dispatchShockwave({
+      x: window.innerWidth / 2,
+      y: window.innerHeight / 2.4,
+      tone: 'accent',
+      count: 14,
+    });
   };
 
-  const knowledgeEntries = entries.filter((entry) => entry.kind !== 'inbox');
-  const activeCount = knowledgeEntries.filter((entry) => entry.status !== 'archived').length;
-  const favoriteCount = knowledgeEntries.filter(
-    (entry) => entry.favorite && entry.status !== 'archived',
-  ).length;
-  const archivedCount = knowledgeEntries.filter((entry) => entry.status === 'archived').length;
-
   return (
-    <div className="oryn-module oryn-module--vault oryn-doc-wide space-y-7 pb-12">
-      <ViewHeader
-        entity="vault"
-        icon={<BookMarked className="h-5 w-5" strokeWidth={1.6} />}
-        title="Knowledge Vault"
-        subtitle="A searchable library for the information worth keeping."
-        rightSlot={
-          <>
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-muted)]" />
-              <input
-                type="search"
-                aria-label="Search knowledge vault"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search notes, books..."
-                className="ui-input h-7 w-44 sm:w-56 pl-8 pr-2.5 text-[12px]"
-              />
-            </div>
-            <ActionButton
-              variant="primary"
-              size="sm"
-              onClick={() => setShowAddVault((v) => !v)}
-              aria-expanded={showAddVault}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{showAddVault ? 'Close' : 'Add Entry'}</span>
-            </ActionButton>
-          </>
-        }
-      />
-
-      <div className="grid grid-cols-2 lg:grid-cols-4 border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-        {(
-          [
-            { id: 'active' as VaultScope, label: 'Active', count: activeCount },
-            { id: 'favorites' as VaultScope, label: 'Favorites', count: favoriteCount },
-            { id: 'archived' as VaultScope, label: 'Archived', count: archivedCount },
-            { id: 'all' as VaultScope, label: 'All entries', count: knowledgeEntries.length },
-          ]
-        ).map((tab, idx) => {
-          const isCurrent = scope === tab.id;
-          const borderClass = [
-            idx < 2 ? 'border-b lg:border-b-0' : '',
-            idx % 2 === 0 ? 'border-r' : '',
-            idx < 3 ? 'lg:border-r' : '',
-          ]
-            .filter(Boolean)
-            .join(' ');
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setScope(tab.id)}
-              aria-pressed={isCurrent}
-              className={`px-4 py-3.5 text-left transition-colors cursor-pointer relative border-[var(--border-subtle)] ${borderClass} ${
-                isCurrent ? 'bg-[var(--bg-hover)]/45' : 'hover:bg-[var(--bg-hover)]/30'
-              }`}
-            >
-              <span className="block font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                {tab.label}
-              </span>
-              <span className="mt-1.5 block font-mono text-[26px] font-semibold leading-none tabular-nums text-[var(--text-primary)]">
-                {tab.count}
-              </span>
-              {isCurrent && (
-                <span
-                  aria-hidden="true"
-                  className="absolute bottom-0 left-0 right-0 h-0.5 bg-[var(--accent-primary)]"
-                />
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-        <div className="overflow-x-auto no-scrollbar">
-          <SegmentedControl<VaultFilter>
-            layoutId="vault-kind-filter"
-            ariaLabel="Filter vault entries by kind"
-            value={filter}
-            onChange={setFilter}
-            options={[
-              { id: 'all', label: 'All' },
-              { id: 'note', label: 'Notes' },
-              { id: 'book', label: 'Books' },
-              { id: 'resource', label: 'Resources' },
-              { id: 'journal', label: 'Journals' },
-              { id: 'health', label: 'Health' },
-              { id: 'idea', label: 'Ideas' },
-            ]}
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <PillSelect
-            aria-label="Filter by life area"
-            value={areaFilter}
-            onChange={(e) => setAreaFilter(e.target.value)}
-            options={[
-              { value: 'all', label: 'Every life area' },
-              ...LIFE_AREAS.map((area) => ({ value: area.id, label: area.name })),
-            ]}
-          />
-          <PillSelect
-            aria-label="Sort knowledge entries"
-            value={sort}
-            onChange={(e) => setSort(e.target.value as VaultSort)}
-            options={[
-              { value: 'recent', label: 'Newest first' },
-              { value: 'oldest', label: 'Oldest first' },
-              { value: 'title', label: 'Title A–Z' },
-            ]}
-          />
-          <SegmentedControl<VaultViewMode>
-            layoutId="vault-view-mode"
-            ariaLabel="Knowledge vault view mode"
-            controlsPanels
-            panelIdPrefix="vault-view"
-            value={vaultMode}
-            onChange={setVaultMode}
-            options={[
-              { id: 'graph', label: 'Star-Map' },
-              { id: 'list', label: 'List' },
-            ]}
-          />
-          <span className="text-[11px] text-[var(--text-muted)] pl-1">
-            <span className="font-mono tabular-nums text-[var(--text-secondary)]">
-              {filtered.length}
-            </span>{' '}
-            /{' '}
-            <span className="font-mono tabular-nums">{knowledgeEntries.length}</span>
-          </span>
-        </div>
-      </div>
-
-      <CollapsiblePanel open={showAddVault}>
-        <div className="py-4 border-t border-b border-[var(--border-subtle)] space-y-3">
-          <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
-            Add to Knowledge Vault
-          </h2>
-          <form onSubmit={handleCreate} className="space-y-2.5">
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
-              <PillSelect
-                aria-label="Entry kind"
-                value={newKind}
-                onChange={(e) => setNewKind(e.target.value as VaultKind)}
-                containerClassName="h-8 w-full"
-                options={[
-                  { value: 'note', label: 'Note' },
-                  { value: 'book', label: 'Book / Reading Log' },
-                  { value: 'resource', label: 'Resource / Link' },
-                  { value: 'journal', label: 'Daily Journal' },
-                  { value: 'health', label: 'Health / Workout Log' },
-                  { value: 'idea', label: 'Idea' },
-                ]}
-              />
-              <input
-                ref={vaultTitleInputRef}
-                type="text"
-                aria-label="Entry title"
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                placeholder="Title..."
-                className="ui-input h-8 md:col-span-2 px-2.5 text-[13px]"
-              />
-              <input
-                type="text"
-                aria-label="Entry topic"
-                value={newTopic}
-                onChange={(e) => setNewTopic(e.target.value)}
-                placeholder="Topic (e.g. CS 301, Agency)"
-                className="ui-input h-8 px-2.5 text-[12px]"
-              />
-              <PillSelect
-                aria-label="Entry life area"
-                value={newAreaId}
-                onChange={(e) => setNewAreaId(e.target.value)}
-                disabled={newKind === 'health'}
-                containerClassName="h-8 w-full"
-                options={LIFE_AREAS.map((area) => ({ value: area.id, label: area.name }))}
-              />
-            </div>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <textarea
-                rows={2}
-                aria-label="Entry body"
-                value={newBody}
-                onChange={(e) => setNewBody(e.target.value)}
-                placeholder="Write your notes, reflection, workout split, or book takeaways..."
-                className="ui-input flex-1 px-2.5 py-1.5 text-[12px]"
-              />
-              <div className="flex flex-col justify-between gap-2 sm:w-56">
-                <input
-                  type="url"
-                  aria-label="Optional URL"
-                  value={newUrl}
-                  onChange={(e) => setNewUrl(e.target.value)}
-                  placeholder="https://... (optional)"
-                  className="ui-input h-8 px-2.5 text-[12px]"
-                />
-                <ActionButton type="submit" variant="primary" size="md">
-                  Save Entry
-                </ActionButton>
-              </div>
-            </div>
-            {errorMsg && (
-              <p role="alert" className="text-[12px] text-[var(--semantic-danger)]">
-                {errorMsg}
+    <div ref={stageRef} className="oryn-module oryn-module--vault">
+      <SpatialViewportStage
+        minHeight={660}
+        enablePanZoom
+        ariaLabel="Zero-Gravity Thought Nebula"
+        topLeftHud={
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="rounded-2xl bg-[rgba(10,10,15,0.68)] px-4 py-2.5 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,248,238,0.07)]">
+              <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-[var(--accent-primary)]">
+                05 / THOUGHT NEBULA
               </p>
-            )}
-          </form>
-        </div>
-      </CollapsiblePanel>
+              <h1 className="mt-0.5 text-[16px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+                Zero-Gravity Knowledge Vault
+              </h1>
+            </div>
 
-      <div
-        key={vaultMode}
-        role="tabpanel"
-        id={`vault-view-panel-${vaultMode}`}
-        aria-labelledby={`vault-view-tab-${vaultMode}`}
-        className={`oryn-view-enter space-y-6 ${
-          vaultMode === 'graph'
-            ? 'py-1'
-            : 'p-5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[6px]'
-        }`}
+            <div className="flex items-center gap-2 rounded-full bg-[rgba(10,10,15,0.68)] px-3.5 py-1.5 backdrop-blur-xl">
+              <Search className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search nebula..."
+                className="w-32 sm:w-44 bg-transparent text-[12px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-faint)]"
+              />
+            </div>
+          </div>
+        }
+        topRightHud={
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="hidden md:inline-flex rounded-full bg-[rgba(10,10,15,0.68)] p-1 backdrop-blur-xl">
+              <button
+                type="button"
+                onClick={() => setActiveCluster('all')}
+                className={`rounded-full px-2.5 py-1 font-mono text-[10px] uppercase cursor-pointer ${
+                  activeCluster === 'all'
+                    ? 'bg-[rgba(200,155,110,0.2)] text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)]'
+                }`}
+              >
+                All
+              </button>
+              {VAULT_CLUSTER_META.map((c) => (
+                <button
+                  key={c.kind}
+                  type="button"
+                  onClick={() => setActiveCluster(c.kind)}
+                  className={`rounded-full px-2.5 py-1 font-mono text-[10px] uppercase cursor-pointer ${
+                    activeCluster === c.kind
+                      ? 'bg-[rgba(200,155,110,0.2)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-3.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-on-accent)] cursor-pointer"
+            >
+              <Plus size={13} /> New Thought
+            </button>
+          </div>
+        }
+        bottomHud={
+          inboxComets.length > 0 ? (
+            <div className="flex flex-wrap items-center justify-center gap-2 rounded-2xl bg-[rgba(10,10,15,0.74)] px-4 py-2 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,248,238,0.08)]">
+              <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-[var(--accent-primary)]">
+                Drag Inbox Comets into Clusters
+              </span>
+              {inboxComets.map((comet) => (
+                <div
+                  key={comet.id}
+                  draggable
+                  onDragStart={(event) => {
+                    setDraggingCometId(comet.id);
+                    event.dataTransfer.setData('text/plain', comet.id);
+                  }}
+                  onDragEnd={() => {
+                    setDraggingCometId(null);
+                    setHoverClusterKind(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[rgba(200,155,110,0.16)] px-2.5 py-1 text-[11px] text-[var(--text-primary)] cursor-grab active:cursor-grabbing"
+                >
+                  <Sparkles className="h-3 w-3 text-[var(--accent-primary)]" />
+                  <span className="max-w-[130px] truncate">{comet.title}</span>
+                </div>
+              ))}
+            </div>
+          ) : null
+        }
       >
-        {vaultMode === 'graph' ? (
-          <KnowledgeConstellationMap
-            entries={filtered}
-            projects={projects}
-            onToggleFavorite={onToggleFavorite}
-            onUpdateVault={onUpdateVault}
-            onStartEdit={(entry) => {
-              setVaultMode('list');
-              setEditingId(entry.id);
-              setEditTitle(entry.title);
-              setEditTopic(entry.topic);
-              setEditBody(entry.body);
-              setEditUrl(entry.url ?? '');
-              setEditAreaId(entry.areaId || 'knowledge');
+        {({ width, height }) => (
+          <div
+            className="relative h-full w-full"
+            style={{ minHeight: height }}
+            onPointerMove={(event) => {
+              const r = event.currentTarget.getBoundingClientRect();
+              setPointer(event.clientX - r.left, event.clientY - r.top, true);
             }}
-          />
-        ) : filtered.length === 0 ? (
-          <EmptyState
-            artwork="vault"
-            title="No entries match this filter"
-            description="Try clearing your search or adding a new note, book summary, or journal entry."
-          />
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
-          {filtered.map((entry) => {
-            const isEditing = editingId === entry.id;
-            const kindLabel = entry.kind === 'book' ? 'Reading log' : entry.kind;
-            const areaLabel = LIFE_AREAS.find((a) => a.id === entry.areaId)?.name ?? 'Knowledge';
+            onPointerLeave={() => setPointer(width / 2, height / 2, false)}
+          >
+            {/* Nebula SVG Filaments connecting same-topic notes */}
+            <svg
+              className="pointer-events-none absolute inset-0 h-full w-full"
+              viewBox={`0 0 ${width} ${height}`}
+              aria-hidden="true"
+            >
+              {vaultNotes.map((note, idx) => {
+                const pos = positions[note.id];
+                const cluster = clusterCenters.get(note.kind);
+                if (!pos || !cluster) return null;
+                return (
+                  <g key={`nb-${note.id}`}>
+                    <line
+                      x1={cluster.x}
+                      y1={cluster.y}
+                      x2={pos.x}
+                      y2={pos.y}
+                      stroke={cluster.color}
+                      strokeOpacity={0.22}
+                      strokeWidth={1}
+                    />
+                    {idx > 0 && vaultNotes[idx - 1].topic === note.topic && positions[vaultNotes[idx - 1].id] && (
+                      <line
+                        x1={positions[vaultNotes[idx - 1].id].x}
+                        y1={positions[vaultNotes[idx - 1].id].y}
+                        x2={pos.x}
+                        y2={pos.y}
+                        stroke="rgba(255,248,238,0.16)"
+                        strokeDasharray="3 6"
+                      />
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
 
-            if (isEditing) {
+            {/* Gravity Cluster Wells (Drop targets for Inbox Comets) */}
+            {VAULT_CLUSTER_META.map((meta) => {
+              const center = clusterCenters.get(meta.kind);
+              if (!center) return null;
+              const isDropHover = hoverClusterKind === meta.kind;
               return (
                 <div
-                  key={entry.id}
-                  className="h-full border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4"
+                  key={meta.kind}
+                  data-spatial-interactive="true"
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    setHoverClusterKind(meta.kind);
+                  }}
+                  onDragLeave={() => setHoverClusterKind((prev) => (prev === meta.kind ? null : prev))}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const cometId = event.dataTransfer.getData('text/plain') || draggingCometId;
+                    if (cometId) handleAbsorbComet(cometId, meta.kind, event.currentTarget);
+                  }}
+                  style={{ left: center.x, top: center.y }}
+                  className={`absolute z-10 -translate-x-1/2 -translate-y-1/2 flex h-24 w-24 flex-col items-center justify-center rounded-full transition-all ${
+                    isDropHover ? 'scale-125' : ''
+                  }`}
                 >
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (!editTitle.trim()) return;
-                      onUpdateVault(entry.id, {
-                        title: editTitle.trim(),
-                        topic: editTopic.trim() || 'General',
-                        body: editBody.trim(),
-                        url: editUrl.trim() || undefined,
-                        areaId: editAreaId,
-                      });
-                      setEditingId(null);
+                  <div
+                    className="grid h-14 w-14 place-items-center rounded-full backdrop-blur-xl"
+                    style={{
+                      background: `radial-gradient(circle, color-mix(in oklab, ${meta.color} 28%, transparent), rgba(10,10,16,0.75))`,
+                      boxShadow: isDropHover
+                        ? `0 0 42px ${meta.color}`
+                        : `0 0 24px color-mix(in oklab, ${meta.color} 22%, transparent)`,
                     }}
-                    className="space-y-2.5"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <input
-                        ref={editVaultTitleInputRef}
-                        type="text"
-                        aria-label="Edit vault title"
-                        value={editTitle}
-                        onChange={(e) => setEditTitle(e.target.value)}
-                        className="ui-input h-8 flex-1 px-2.5 text-[13px] font-medium"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setEditingId(null)}
-                        aria-label="Cancel vault edit"
-                        className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <input
-                        type="text"
-                        aria-label="Edit vault topic"
-                        value={editTopic}
-                        onChange={(e) => setEditTopic(e.target.value)}
-                        placeholder="Topic"
-                        className="ui-input h-8 px-2.5 text-[12px]"
-                      />
-                      <PillSelect
-                        aria-label="Edit life area"
-                        value={editAreaId}
-                        onChange={(e) => setEditAreaId(e.target.value)}
-                        containerClassName="h-8 w-full"
-                        options={LIFE_AREAS.map((area) => ({
-                          value: area.id,
-                          label: area.name,
-                        }))}
-                      />
-                      <input
-                        type="url"
-                        aria-label="Edit vault URL"
-                        value={editUrl}
-                        onChange={(e) => setEditUrl(e.target.value)}
-                        placeholder="https://... (optional)"
-                        className="ui-input h-8 px-2.5 text-[12px]"
-                      />
-                    </div>
-                    <textarea
-                      rows={3}
-                      aria-label="Edit vault body"
-                      value={editBody}
-                      onChange={(e) => setEditBody(e.target.value)}
-                      className="ui-input w-full px-2.5 py-1.5 text-[12px]"
-                    />
-                    <div className="flex justify-end">
-                      <ActionButton type="submit" variant="primary" size="sm">
-                        Save Note
-                      </ActionButton>
-                    </div>
-                  </form>
-                </div>
-              );
-            }
-
-            return (
-              <article
-                key={entry.id}
-                className="h-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-col justify-between gap-3 group hover:border-[var(--border-default)] transition-colors"
-              >
-                <div className="space-y-2.5 flex-1">
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
-                    <h3 className="text-[14px] font-semibold text-[var(--text-primary)] leading-snug line-clamp-2">
-                      {entry.title}
-                    </h3>
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingId(entry.id);
-                          setEditTitle(entry.title);
-                          setEditTopic(entry.topic);
-                          setEditBody(entry.body);
-                          setEditUrl(entry.url ?? '');
-                          setEditAreaId(entry.areaId || 'knowledge');
-                        }}
-                        aria-label={`Edit ${entry.title}`}
-                        className="inline-flex h-6 w-6 items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <motion.button
-                        type="button"
-                        whileTap={{ scale: 0.85 }}
-                        transition={SPRING_SNAPPY}
-                        onClick={() => onToggleFavorite(entry.id)}
-                        aria-label={`Favorite ${entry.title}`}
-                        className={`inline-flex h-6 w-6 items-center justify-center transition-colors cursor-pointer ${
-                          entry.favorite
-                            ? 'text-[var(--accent-primary)]'
-                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        <Star
-                          className="h-3.5 w-3.5"
-                          fill={entry.favorite ? 'currentColor' : 'none'}
-                        />
-                      </motion.button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateVault(entry.id, {
-                            status: entry.status === 'archived' ? 'active' : 'archived',
-                          })
-                        }
-                        aria-label={
-                          entry.status === 'archived'
-                            ? 'Restore ' + entry.title
-                            : 'Archive ' + entry.title
-                        }
-                        title={entry.status === 'archived' ? 'Restore' : 'Archive'}
-                        className="inline-flex h-6 w-6 items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                      >
-                        <Archive className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteVault(entry.id)}
-                        aria-label={`Delete ${entry.title}`}
-                        className="inline-flex h-6 w-6 items-center justify-center text-[var(--text-muted)] hover:text-[var(--semantic-danger)] transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {entry.body ? (
-                    <div>
-                      <p
-                        className={`text-[13px] text-[var(--text-secondary)] leading-relaxed whitespace-pre-line ${
-                          expandedIds.includes(entry.id) ? '' : 'line-clamp-3'
-                        }`}
-                      >
-                        {entry.body}
-                      </p>
-                      {entry.body.length > 260 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedIds((ids) =>
-                              ids.includes(entry.id)
-                                ? ids.filter((id) => id !== entry.id)
-                                : [...ids, entry.id],
-                            )
-                          }
-                          className="mt-1.5 text-[11px] font-medium text-[var(--text-primary)] underline hover:opacity-80 cursor-pointer"
-                        >
-                          {expandedIds.includes(entry.id) ? 'Collapse note' : 'Read full note'}
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="text-[12px] italic text-[var(--text-faint)]">
-                      No content yet. Edit this entry to add details.
-                    </p>
-                  )}
-                </div>
-
-                <div className="mt-auto pt-2.5 border-t border-[var(--border-subtle)] grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 text-[11px] text-[var(--text-muted)]">
-                  <span className="truncate capitalize">
-                    {kindLabel} · {entry.topic || 'General'} · {areaLabel}
-                  </span>
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    {entry.url && (
-                      <a
-                        href={entry.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-0.5 font-medium text-[var(--text-primary)] underline hover:opacity-80"
-                      >
-                        <span>Open</span>
-                        <ArrowUpRight className="h-3 w-3" />
-                      </a>
-                    )}
-                    <span className="font-mono tabular-nums text-[var(--text-faint)]">
-                      {entry.createdDate}
+                    <span className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.12em] text-[var(--text-primary)]">
+                      {meta.label}
                     </span>
                   </div>
                 </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
-      </div>
+              );
+            })}
+
+            {/* Floating Thought Stars */}
+            {vaultNotes.map((note) => {
+              const pos = positions[note.id];
+              if (!pos) return null;
+              const cluster = clusterCenters.get(note.kind);
+              const color = cluster?.color ?? 'var(--accent-primary)';
+
+              return (
+                <button
+                  key={note.id}
+                  type="button"
+                  data-spatial-interactive="true"
+                  onClick={() => setSelectedId(note.id)}
+                  style={{ left: pos.x, top: pos.y }}
+                  className="group absolute z-20 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center cursor-pointer"
+                >
+                  <span
+                    className="grid h-9 w-9 place-items-center rounded-full backdrop-blur-xl transition-transform group-hover:scale-125"
+                    style={{
+                      background: `radial-gradient(circle at 30% 30%, color-mix(in oklab, ${color} 35%, transparent), rgba(12,12,18,0.88))`,
+                      boxShadow: `0 8px 20px rgba(0,0,0,0.72), inset 0 1px 0 rgba(255,248,238,0.16)`,
+                    }}
+                  >
+                    {note.favorite ? (
+                      <Star className="h-3.5 w-3.5 fill-current" style={{ color }} />
+                    ) : (
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: color, boxShadow: `0 0 10px ${color}` }}
+                      />
+                    )}
+                  </span>
+                  <span className="mt-1 max-w-[130px] truncate rounded-full bg-[rgba(8,8,12,0.82)] px-2 py-0.5 text-[10.5px] text-[var(--text-primary)] backdrop-blur-md">
+                    {note.title}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </SpatialViewportStage>
+
+      {/* Distraction-Free Floating Glass Note Editor */}
+      <GlassHudDrawer
+        open={Boolean(selectedNote)}
+        onClose={() => setSelectedId(null)}
+        badge={selectedNote ? `${selectedNote.kind} · ${selectedNote.topic}` : undefined}
+        title={selectedNote?.title ?? ''}
+        widthClassName="max-w-[520px]"
+        headerActions={
+          selectedNote ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onToggleFavorite(selectedNote.id)}
+                aria-label="Toggle favorite"
+                className={`grid h-8 w-8 place-items-center rounded-full bg-[rgba(255,248,238,0.06)] cursor-pointer ${
+                  selectedNote.favorite ? 'text-[var(--accent-primary)]' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                <Star className={`h-3.5 w-3.5 ${selectedNote.favorite ? 'fill-current' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteVault(selectedNote.id);
+                  setSelectedId(null);
+                }}
+                aria-label="Delete note"
+                className="grid h-8 w-8 place-items-center rounded-full bg-[var(--semantic-danger-soft)] text-[var(--semantic-danger)] cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : null
+        }
+      >
+        {selectedNote && (
+          <div className="space-y-4">
+            <label className="block space-y-1">
+              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                Title
+              </span>
+              <input
+                value={selectedNote.title}
+                onChange={(event) => onUpdateVault(selectedNote.id, { title: event.target.value })}
+                className="w-full rounded-xl bg-[rgba(255,248,238,0.05)] px-3.5 py-2.5 text-[14px] font-medium text-[var(--text-primary)] outline-none"
+              />
+            </label>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label className="space-y-1">
+                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                  Cluster
+                </span>
+                <select
+                  value={selectedNote.kind}
+                  onChange={(event) =>
+                    onUpdateVault(selectedNote.id, { kind: event.target.value as VaultKind })
+                  }
+                  className="w-full rounded-xl bg-[rgba(255,248,238,0.05)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
+                >
+                  {VAULT_CLUSTER_META.map((c) => (
+                    <option key={c.kind} value={c.kind} className="bg-[#101014]">{c.label}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="space-y-1">
+                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                  Topic Gravity
+                </span>
+                <input
+                  value={selectedNote.topic}
+                  onChange={(event) => onUpdateVault(selectedNote.id, { topic: event.target.value })}
+                  className="w-full rounded-xl bg-[rgba(255,248,238,0.05)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
+                />
+              </label>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                Thought Markdown
+              </span>
+              <textarea
+                rows={10}
+                value={selectedNote.body}
+                onChange={(event) => onUpdateVault(selectedNote.id, { body: event.target.value })}
+                placeholder="Write freely in open obsidian glass..."
+                className="w-full rounded-2xl bg-[rgba(255,248,238,0.04)] p-4 text-[13.5px] leading-relaxed text-[var(--text-primary)] outline-none"
+              />
+            </label>
+
+            {selectedNote.url && (
+              <a
+                href={selectedNote.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--accent-primary)] hover:underline"
+              >
+                Open Source Link <ArrowUpRight className="h-3.5 w-3.5" />
+              </a>
+            )}
+          </div>
+        )}
+      </GlassHudDrawer>
+
+      {/* New Thought Drawer */}
+      <GlassHudDrawer
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        badge="Nebula Seed"
+        title="Release New Thought"
+      >
+        <form onSubmit={handleCreateNote} className="space-y-4">
+          <label className="block space-y-1.5">
+            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              Title
+            </span>
+            <input
+              autoFocus
+              value={draftTitle}
+              onChange={(event) => setDraftTitle(event.target.value)}
+              placeholder="Mental model, synthesis, book highlight..."
+              className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3.5 py-2.5 text-[13.5px] text-[var(--text-primary)] outline-none"
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="space-y-1">
+              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                Cluster
+              </span>
+              <select
+                value={draftKind}
+                onChange={(event) => setDraftKind(event.target.value as VaultKind)}
+                className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
+              >
+                {VAULT_CLUSTER_META.map((c) => (
+                  <option key={c.kind} value={c.kind} className="bg-[#101014]">{c.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                Topic
+              </span>
+              <input
+                value={draftTopic}
+                onChange={(event) => setDraftTopic(event.target.value)}
+                className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none"
+              />
+            </label>
+          </div>
+          <label className="block space-y-1">
+            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              Body
+            </span>
+            <textarea
+              rows={6}
+              value={draftBody}
+              onChange={(event) => setDraftBody(event.target.value)}
+              className="w-full rounded-xl bg-[rgba(255,248,238,0.06)] p-3 text-[13px] text-[var(--text-primary)] outline-none"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={!draftTitle.trim()}
+            className="w-full rounded-full bg-[var(--accent-primary)] py-2.5 font-mono text-[11px] font-semibold uppercase text-[var(--text-on-accent)] disabled:opacity-40 cursor-pointer"
+          >
+            Release into Nebula
+          </button>
+        </form>
+      </GlassHudDrawer>
     </div>
   );
 };

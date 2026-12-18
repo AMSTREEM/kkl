@@ -104,13 +104,10 @@ import {
 } from './components/ToastBanner';
 import { WorkspaceDataModal } from './components/WorkspaceDataModal';
 import {
-  ActionButton,
   CalendarWorkspaceSkeleton,
-  IconButton,
-  Keycap,
   ModuleWorkspaceSkeleton,
-  PageHeader,
 } from './components/DesignSystem';
+import { ShockwaveBurstOverlay } from './components/SpatialPhysicsEngine';
 import { CommandCenterView } from './components/CommandCenterView';
 import {
   createPromotedProjectFromInbox,
@@ -1857,7 +1854,7 @@ function WorkspaceShell({
           .oryn-module button:not(:disabled):active, .oryn-module [role="button"]:active { transform: none; }
         }
       `}</style>
-      <div className="oryn-shell min-h-dvh w-full flex bg-[var(--bg-shell)] text-[var(--text-primary)] lg:py-2 lg:pr-2">
+      <div className="oryn-shell min-h-dvh w-full flex bg-[var(--bg-shell)] text-[var(--text-primary)]">
         <Sidebar
           activeView={resolvedActiveView}
           onSelectView={navigateWithTransition}
@@ -1879,71 +1876,85 @@ function WorkspaceShell({
           onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
           onOpenDataModal={() => setDataModalOpen(true)}
           onOpenQuickCapture={() => handleOpenQuickCapture()}
+          onOpenCommandPalette={() => setCommandOpen(true)}
+          onOpenAssistant={() => setAssistantOpen(true)}
           favoriteViews={favoriteViews}
         />
 
         <div className="oryn-inset relative flex-1 flex flex-col min-w-0">
           <AmbientConstellationCanvas className="z-0" />
-          <PageHeader
-            rootLabel="Workspace"
-            onRootClick={() => navigateWithTransition('command')}
-            title={currentMeta.title}
-            leadingSlot={
-              <IconButton
-                size="sm"
+          <ShockwaveBurstOverlay />
+
+          {/* Minimal Floating Spatial Context HUD (No rigid top bar) */}
+          <div className="pointer-events-none sticky top-0 z-30 flex items-center justify-between px-4 sm:px-6 lg:px-8 pt-3.5 pb-1">
+            <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full bg-[rgba(10,10,15,0.62)] px-3 py-1.5 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,248,238,0.06)]">
+              <button
+                type="button"
                 onClick={() => setMobileNavOpen(true)}
                 aria-label="Open navigation menu"
-                className="-ml-1 lg:hidden"
+                className="grid h-6 w-6 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[rgba(255,248,238,0.08)] hover:text-[var(--text-primary)] lg:hidden cursor-pointer"
               >
-                <Menu className="h-4 w-4" strokeWidth={1.5} />
-              </IconButton>
-            }
-            isFavorite={isCurrentFavorite}
-            onToggleFavorite={
-              resolvedActiveView === 'command' || resolvedActiveView === 'inbox' || resolvedActiveView === 'settings'
-                ? undefined
-                : () => handleToggleFavoriteView(resolvedActiveView)
-            }
-            onOverflowClick={() => setDataModalOpen(true)}
-            rightSlot={
-              <>
-                <button
-                  type="button"
-                  onClick={() => setCommandOpen(true)}
-                  aria-label="Open command palette"
-                  title="Search or run a command"
-                  className="inline-flex h-7 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
-                  <span className="hidden md:inline">Search or run a command</span>
-                  <Keycap className="hidden sm:inline-flex">⌘K</Keycap>
-                </button>
-                <IconButton
-                  size="sm"
-                  onClick={() => setAssistantOpen(true)}
-                  aria-label="Open ORYN Assistant"
-                  title="Assistant (A)"
-                >
-                  <Sparkles className="h-3.5 w-3.5" strokeWidth={1.5} />
-                </IconButton>
-                <ActionButton
-                  variant="primary"
-                  size="sm"
-                  onClick={() => handleOpenQuickCapture()}
-                  aria-label="New entry"
-                  title="New entry (C)"
-                  icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.8} />}
-                  shortcut="C"
-                  className="h-9 w-9 p-0 sm:h-7 sm:w-auto sm:px-3 whitespace-nowrap shrink-0"
-                >
-                  <span className="hidden sm:inline">New</span>
-                </ActionButton>
-              </>
-            }
-          />
+                <Menu className="h-3.5 w-3.5" strokeWidth={1.6} />
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateWithTransition('command')}
+                className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                ORYN
+              </button>
+              <span className="text-[10px] text-[var(--text-faint)]" aria-hidden="true">/</span>
+              <span className="text-[12px] font-medium text-[var(--text-primary)]">
+                {currentMeta.title}
+              </span>
+              {resolvedActiveView !== 'command' &&
+                resolvedActiveView !== 'inbox' &&
+                resolvedActiveView !== 'settings' && (
+                  <button
+                    type="button"
+                    onClick={() => handleToggleFavoriteView(resolvedActiveView)}
+                    aria-label={isCurrentFavorite ? 'Unpin from dock front' : 'Pin to dock front'}
+                    className={`ml-0.5 text-[11px] transition-colors cursor-pointer ${
+                      isCurrentFavorite
+                        ? 'text-[var(--accent-primary)]'
+                        : 'text-[var(--text-faint)] hover:text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {isCurrentFavorite ? '★' : '☆'}
+                  </button>
+                )}
+            </div>
+
+            <div className="pointer-events-auto flex items-center gap-1.5 lg:hidden">
+              <button
+                type="button"
+                onClick={() => setCommandOpen(true)}
+                aria-label="Open command palette"
+                className="grid h-8 w-8 place-items-center rounded-full bg-[rgba(10,10,15,0.68)] text-[var(--text-secondary)] backdrop-blur-xl cursor-pointer"
+              >
+                <Search className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setAssistantOpen(true)}
+                aria-label="Open ORYN Assistant"
+                className="grid h-8 w-8 place-items-center rounded-full bg-[rgba(10,10,15,0.68)] text-[var(--accent-primary)] backdrop-blur-xl cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenQuickCapture()}
+                aria-label="New entry"
+                className="grid h-8 w-8 place-items-center rounded-full bg-[var(--accent-primary)] text-[var(--text-on-accent)] cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
 
           {syncNotice && (
-            <div className="mx-5 sm:mx-6 lg:mx-8 mt-3 px-3 py-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-floating)] text-[12px] text-[var(--text-primary)] flex items-center justify-between gap-2">
+            <div className="mx-5 sm:mx-6 lg:mx-8 mt-2 px-4 py-2 rounded-full bg-[rgba(14,14,20,0.82)] backdrop-blur-xl text-[12px] text-[var(--text-primary)] flex items-center justify-between gap-2 shadow-[inset_0_1px_0_rgba(255,248,238,0.08)]">
               <span className="truncate">{syncNotice}</span>
               <button
                 type="button"
@@ -1955,7 +1966,7 @@ function WorkspaceShell({
             </div>
           )}
 
-          <main className="oryn-main relative z-[1] flex-1 px-5 sm:px-7 lg:px-9 pt-6 pb-24 lg:py-8 w-full">
+          <main className="oryn-main relative z-[1] flex-1 px-4 sm:px-6 lg:px-8 pt-2 pb-28 w-full">
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
                 className="oryn-page-frame oryn-view-frame w-full"
@@ -2014,6 +2025,8 @@ function WorkspaceShell({
                     onUpdateProjectStatus={handleUpdateProjectStatus}
                     onUpdateProject={handleUpdateProject}
                     onDeleteProject={handleDeleteProject}
+                    onUpdateTask={handleUpdateTask}
+                    onToggleTask={handleToggleTask}
                   />
                 )}
 
@@ -2176,13 +2189,13 @@ function WorkspaceShell({
           </main>
         </div>
 
-        {/* Flush Mobile Bottom Navigation Bar */}
+        {/* Floating Mobile Glass Pill Dock */}
         <nav
           aria-label="Mobile Bottom Navigation"
           style={{
             gridTemplateColumns: `repeat(${mobileNavTabs.length + 1}, minmax(0, 1fr))`,
           }}
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-14 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md grid overflow-hidden safe-area-bottom"
+          className="lg:hidden fixed bottom-3 left-1/2 -translate-x-1/2 z-30 w-[calc(100vw-24px)] max-w-[420px] h-13 rounded-full bg-[rgba(10,10,15,0.82)] px-2 backdrop-blur-2xl shadow-[0_18px_48px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,248,238,0.08)] grid overflow-hidden safe-area-bottom"
         >
           {mobileNavTabs.map((item) => {
             const Icon = item.icon;
@@ -2191,13 +2204,13 @@ function WorkspaceShell({
               <motion.button
                 key={item.id}
                 type="button"
-                whileTap={{ scale: 0.96 }}
+                whileTap={{ scale: 0.94 }}
                 onClick={() => {
                   navigateWithTransition(item.id);
                   setMobileNavOpen(false);
                 }}
                 aria-current={active ? 'page' : undefined}
-                className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium whitespace-nowrap ${
+                className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium whitespace-nowrap ${
                   active ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
                 }`}
               >
@@ -2206,20 +2219,20 @@ function WorkspaceShell({
                     layoutId="mobile-nav-indicator"
                     transition={SPRING_SNAPPY}
                     aria-hidden="true"
-                    className="absolute top-0 inset-x-3 h-0.5 bg-[var(--accent-primary)]"
+                    className="absolute inset-1 rounded-full bg-[rgba(200,155,110,0.16)]"
                   />
                 )}
-                <Icon className={`h-4 w-4 ${active ? 'text-[var(--text-primary)]' : ''}`} />
-                <span>{item.label}</span>
+                <Icon className={`relative z-10 h-4 w-4 ${active ? 'text-[var(--accent-primary)]' : ''}`} />
+                <span className="relative z-10">{item.label}</span>
               </motion.button>
             );
           })}
           <motion.button
             type="button"
-            whileTap={{ scale: 0.96 }}
+            whileTap={{ scale: 0.94 }}
             onClick={() => setMobileNavOpen(true)}
             aria-label="More workspace modules"
-            className="flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[var(--text-muted)] whitespace-nowrap"
+            className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-[var(--text-muted)] whitespace-nowrap"
           >
             <Menu className="h-4 w-4" />
             <span>More</span>
