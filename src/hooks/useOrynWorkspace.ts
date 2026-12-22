@@ -1,0 +1,1738 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  AgencyClient,
+  CurrencyCode,
+  FailedOp,
+  FinanceEntry,
+  GpaScale,
+  HabitItem,
+  ImportMode,
+  ImportProgress,
+  OptionalModuleId,
+  OsCalendarEvent,
+  OsCollectionName,
+  OsPaginationMap,
+  ProjectOrGoal,
+  SaveState,
+  StudentCourse,
+  TaskItem,
+  TaskStatus,
+  ThemeMode,
+  UserProfileData,
+  VaultEntry,
+} from '../types/os';
+import { auth, googleProvider, isQuotaError, testFirestoreConnection } from '../lib/firebase';
+import {
+  deleteOsDoc,
+  deleteWithRelationshipCleanup,
+  emptyOsPagination,
+  ensureCloudOsWorkspace,
+  executeCloudSafeMerge,
+  executeCloudStagedReplace,
+  fetchAllRemoteIds,
+  fetchOsCollectionPage,
+  loadPreviewOsWorkspace,
+  OsCursorMap,
+  readThemePreference,
+  resetPreviewOsWorkspace,
+  retryPruneStaleDocs,
+  savePreviewOsWorkspace,
+  seedCloudOsStarter,
+  switchCloudCurrency,
+  updateCloudProfile,
+  upsertOsDoc,
+  writeThemePreference,
+} from '../lib/osStore';
+import {
+  clearRefField,
+  DEFAULT_ENABLED_MODULES,
+  mergeRecordsById,
+  resolveDisplayedAmount,
+} from '../core/osEngine';
+import { createStarterOsWorkspace } from '../core/osSeed';
+import { generateSafeId, validateEntityReferences } from '../core/osValidation';
+import {
+  detectRemoteConflicts,
+  OS_COLLECTIONS,
+  partitionMergeRecords,
+  RemoteConflictReport,
+  ValidatedOsImportBundle,
+} from '../core/safeImport';
+import { ToastItem } from '../components/ToastHost';
+
+export type AppMode = 'landing' | 'preview' | 'cloud';
+
+interface RetryEntry {
+  op: FailedOp;
+  retryFn: () => Promise<void>;
+}
+
+const EMPTY_PROFILE: UserProfileData = {
+  ownerId: 'preview',
+  displayName: 'Member',
+  theme: readThemePreference(),
+  editorFont: 'sans',
+  readingWidth: 'standard',
+  currencyCode: 'USD',
+  gpaScale: '4.0',
+  studyStreak: 0,
+  weeklyResetDoneIds: [],
+  enabledModules: [...DEFAULT_ENABLED_MODULES],
+  scratchpad: '',
+  weeklyReflection: '',
+  focusMode: 'full',
+  onboardingCompleted: false,
+  onboardingStepId: 'welcome',
+  onboardingCompletedSteps: [],
+};
+
+export function useOrynWorkspace(
+  pushToast: (msg: string, tone?: ToastItem['tone'], actionLabel?: string, onAction?: () => void) => void
+) {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [mode, setMode] = useState<AppMode>('landing');
+  const [loadingCloud, setLoadingCloud] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [profile, setProfile] = useState<UserProfileData>(EMPTY_PROFILE);
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [habits, setHabits] = useState<HabitItem[]>([]);
+  const [projects, setProjects] = useState<ProjectOrGoal[]>([]);
+  const [courses, setCourses] = useState<StudentCourse[]>([]);
+  const [clients, setClients] = useState<AgencyClient[]>([]);
+  const [finance, setFinance] = useState<FinanceEntry[]>([]);
+  const [vault, setVault] = useState<VaultEntry[]>([]);
+  const [events, setEvents] = useState<OsCalendarEvent[]>([]);
+
+  const [saveState, setSaveState] = useState<SaveState>('saved');
+  const [pendingCount, setPendingCount] = useState(0);
+  const [failedOps, setFailedOps] = useState<FailedOp[]>([]);
+  const [pagination, setPagination] = useState<OsPaginationMap>(emptyOsPagination);
+  const [signOutBlockedOpen, setSignOutBlockedOpen] = useState(false);
+  const [signOutErrorMsg, setSignOutErrorMsg] = useState<string | null>(null);
+  const [pendingCleanup, setPendingCleanup] = useState<{ col: OsCollectionName; ids: string[] }[]>([]);
+
+  const cursorsRef = useRef<OsCursorMap>({});
+  const authGenRef = useRef(0);
+  const retryMapRef = useRef<Map<string, RetryEntry>>(new Map());
+  const inFlightRetryRef = useRef<Set<string>>(new Set());
+
+  // Always-fresh mirrors preventing stale closures across rapid sequential mutations
+  const profileRef = useRef<UserProfileData>(profile);
+  const tasksRef = useRef<TaskItem[]>(tasks);
+  const habitsRef = useRef<HabitItem[]>(habits);
+  const projectsRef = useRef<ProjectOrGoal[]>(projects);
+  const coursesRef = useRef<StudentCourse[]>(courses);
+  const clientsRef = useRef<AgencyClient[]>(clients);
+  const financeRef = useRef<FinanceEntry[]>(finance);
+  const vaultRef = useRef<VaultEntry[]>(vault);
+  const eventsRef = useRef<OsCalendarEvent[]>(events);
+
+  useEffect(() => { profileRef.current = profile; }, [profile]);
+  useEffect(() => { tasksRef.current = tasks; }, [tasks]);
+  useEffect(() => { habitsRef.current = habits; }, [habits]);
+  useEffect(() => { projectsRef.current = projects; }, [projects]);
+  useEffect(() => { coursesRef.current = courses; }, [courses]);
+  useEffect(() => { clientsRef.current = clients; }, [clients]);
+  useEffect(() => { financeRef.current = finance; }, [finance]);
+  useEffect(() => { vaultRef.current = vault; }, [vault]);
+  useEffect(() => { eventsRef.current = events; }, [events]);
+
+  // Debounced dirty tracking for vault note editor + scratchpad + reflection
+  const pendingVaultMapRef = useRef<Map<string, VaultEntry>>(new Map());
+  const pendingVaultTimerRef = useRef<number | null>(null);
+  const pendingProfilePatchRef = useRef<Partial<UserProfileData> | null>(null);
+  const pendingProfileTimerRef = useRef<number | null>(null);
+
+  const ownerId = mode === 'cloud' && user ? user.uid : 'preview';
+
+  const formatErr = useCallback((err: unknown, fallback: string) => {
+    if (isQuotaError(err)) return 'Daily Firestore quota exceeded. Try again after midnight Pacific.';
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return 'You appear to be offline.';
+    if (err instanceof Error && err.message && err.message.length < 180) return err.message;
+    return fallback;
+  }, []);
+
+  const retryFailedOpRef = useRef<(id: string) => Promise<void>>(async () => {});
+
+  const clearFailure = useCallback((id: string) => {
+    if (retryMapRef.current.delete(id)) {
+      const next = Array.from(retryMapRef.current.values()).map((r) => r.op);
+      setFailedOps(next);
+      if (next.length === 0) setSaveState('saved');
+    }
+  }, []);
+
+  const recordFailure = useCallback(
+    (id: string, label: string, err: unknown, retryFn: () => Promise<void>) => {
+      const message = formatErr(err, `Failed: ${label}`);
+      retryMapRef.current.set(id, {
+        op: { id, label, message, timestamp: new Date().toISOString() },
+        retryFn,
+      });
+      setFailedOps(Array.from(retryMapRef.current.values()).map((r) => r.op));
+      setSaveState(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
+      pushToast(`${label} failed.`, 'danger', 'Retry', () => {
+        void retryFailedOpRef.current(id);
+      });
+    },
+    [formatErr, pushToast]
+  );
+
+  const retryFailedOp = useCallback(
+    async (id: string) => {
+      const entry = retryMapRef.current.get(id);
+      if (!entry || inFlightRetryRef.current.has(id)) return;
+      inFlightRetryRef.current.add(id);
+      entry.op = { ...entry.op, retrying: true };
+      setFailedOps(Array.from(retryMapRef.current.values()).map((r) => r.op));
+      try {
+        await entry.retryFn();
+        clearFailure(id);
+        pushToast(`Retried “${entry.op.label}”.`, 'positive');
+      } catch (err) {
+        entry.op = { ...entry.op, retrying: false, message: formatErr(err, 'Retry failed.') };
+        setFailedOps(Array.from(retryMapRef.current.values()).map((r) => r.op));
+        pushToast(`Retry failed: ${entry.op.label}`, 'danger');
+      } finally {
+        inFlightRetryRef.current.delete(id);
+      }
+    },
+    [clearFailure, formatErr, pushToast]
+  );
+
+  useEffect(() => {
+    retryFailedOpRef.current = retryFailedOp;
+  }, [retryFailedOp]);
+
+  const dismissFailedOp = useCallback((id: string) => clearFailure(id), [clearFailure]);
+
+  const runMutation = useCallback(
+    async (params: {
+      opId: string;
+      label: string;
+      optimistic?: () => void;
+      rollback?: () => void;
+      cloudCall: () => Promise<void>;
+      successMessage?: string;
+    }): Promise<boolean> => {
+      params.optimistic?.();
+      if (mode !== 'cloud') {
+        if (params.successMessage) pushToast(params.successMessage, 'positive');
+        setSaveState('saved');
+        return true;
+      }
+      setPendingCount((c) => c + 1);
+      setSaveState('saving');
+      try {
+        await params.cloudCall();
+        clearFailure(params.opId);
+        if (params.successMessage) pushToast(params.successMessage, 'positive');
+        setSaveState(retryMapRef.current.size > 0 ? 'error' : 'saved');
+        return true;
+      } catch (err) {
+        params.rollback?.();
+        recordFailure(params.opId, params.label, err, async () => {
+          params.optimistic?.();
+          await params.cloudCall();
+        });
+        return false;
+      } finally {
+        setPendingCount((c) => Math.max(0, c - 1));
+      }
+    },
+    [mode, clearFailure, recordFailure, pushToast]
+  );
+
+  // Flush ALL pending debounced saves (vault notes + scratchpad + reflection)
+  const flushPendingSaves = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    if (pendingVaultTimerRef.current) {
+      window.clearTimeout(pendingVaultTimerRef.current);
+      pendingVaultTimerRef.current = null;
+    }
+    if (pendingProfileTimerRef.current) {
+      window.clearTimeout(pendingProfileTimerRef.current);
+      pendingProfileTimerRef.current = null;
+    }
+
+    if (mode !== 'cloud' || !user) {
+      pendingVaultMapRef.current.clear();
+      pendingProfilePatchRef.current = null;
+      return { ok: true };
+    }
+
+    const vaultBatch = Array.from(pendingVaultMapRef.current.values());
+    const patchSnapshot = pendingProfilePatchRef.current;
+    const profSnapshot: UserProfileData | null = patchSnapshot
+      ? { ...profileRef.current, ...patchSnapshot, ownerId: user.uid }
+      : null;
+    pendingVaultMapRef.current.clear();
+    pendingProfilePatchRef.current = null;
+
+    if (vaultBatch.length === 0 && !profSnapshot) {
+      return retryMapRef.current.size === 0
+        ? { ok: true }
+        : { ok: false, error: `${retryMapRef.current.size} failed operation(s) remain unresolved.` };
+    }
+
+    setPendingCount((c) => c + 1);
+    setSaveState('saving');
+    try {
+      await Promise.all([
+        ...vaultBatch.map((entry) => upsertOsDoc(user.uid, 'vault', entry, false)),
+        ...(profSnapshot ? [updateCloudProfile(user.uid, profSnapshot)] : []),
+      ]);
+      for (const v of vaultBatch) clearFailure(`vault_save:${v.id}`);
+      if (profSnapshot) clearFailure('profile_debounce');
+      setSaveState(retryMapRef.current.size > 0 ? 'error' : 'saved');
+      return retryMapRef.current.size === 0
+        ? { ok: true }
+        : { ok: false, error: `${retryMapRef.current.size} failed operation(s) remain unresolved.` };
+    } catch (err) {
+      // Restore dirty entries so user can retry without losing edits!
+      for (const v of vaultBatch) pendingVaultMapRef.current.set(v.id, v);
+      if (patchSnapshot) {
+        pendingProfilePatchRef.current = { ...patchSnapshot, ...(pendingProfilePatchRef.current || {}) };
+      }
+      const msg = formatErr(err, 'Could not flush unsaved changes.');
+      setSaveState('error');
+      return { ok: false, error: msg };
+    } finally {
+      setPendingCount((c) => Math.max(0, c - 1));
+    }
+  }, [mode, user, clearFailure, formatErr]);
+
+  const scheduleVaultSave = useCallback(
+    (entry: VaultEntry) => {
+      if (mode !== 'cloud' || !user) return;
+      pendingVaultMapRef.current.set(entry.id, entry);
+      setSaveState('saving');
+      if (pendingVaultTimerRef.current) window.clearTimeout(pendingVaultTimerRef.current);
+      pendingVaultTimerRef.current = window.setTimeout(() => {
+        void flushPendingSaves();
+      }, 900);
+    },
+    [mode, user, flushPendingSaves]
+  );
+
+  const scheduleProfileSave = useCallback(
+    (patch: Partial<UserProfileData>) => {
+      if (mode !== 'cloud' || !user) return;
+      pendingProfilePatchRef.current = { ...(pendingProfilePatchRef.current || {}), ...patch };
+      setSaveState('saving');
+      if (pendingProfileTimerRef.current) window.clearTimeout(pendingProfileTimerRef.current);
+      pendingProfileTimerRef.current = window.setTimeout(() => {
+        void flushPendingSaves();
+      }, 900);
+    },
+    [mode, user, flushPendingSaves]
+  );
+
+  // Warn user before closing tab with unresolved edits
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (pendingVaultMapRef.current.size > 0 || pendingProfilePatchRef.current !== null || pendingCount > 0) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [pendingCount]);
+
+  // Apply theme attribute to document root
+  useEffect(() => {
+    const root = document.documentElement;
+    const apply = (resolved: 'light' | 'dark') => {
+      root.setAttribute('data-theme', resolved);
+      root.classList.toggle('dark', resolved === 'dark');
+    };
+    if (profile.theme === 'system') {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      apply(mq.matches ? 'dark' : 'light');
+      const onChange = (ev: MediaQueryListEvent) => apply(ev.matches ? 'dark' : 'light');
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    apply(profile.theme);
+    writeThemePreference(profile.theme);
+  }, [profile.theme]);
+
+  // Auth subscription (ignores stale async auth loads via authGenRef)
+  useEffect(() => {
+    void testFirestoreConnection();
+    const wantsAutostart = new URLSearchParams(window.location.search).get('autostart') === '1';
+
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      const gen = ++authGenRef.current;
+      setUser(nextUser);
+      if (nextUser) {
+        setLoadingCloud(true);
+        try {
+          const data = await ensureCloudOsWorkspace(
+            nextUser.uid,
+            nextUser.displayName || 'Workspace Member',
+            nextUser.email
+          );
+          if (gen !== authGenRef.current) return;
+          setProfile(data.profile);
+          setTasks(data.tasks);
+          setHabits(data.habits);
+          setProjects(data.projects);
+          setCourses(data.courses);
+          setClients(data.clients);
+          setFinance(data.finance);
+          setVault(data.vault);
+          setEvents(data.events);
+          cursorsRef.current = data.cursors;
+          setPagination(data.pagination);
+          setMode('cloud');
+          setSaveState('saved');
+        } catch (err) {
+          if (gen !== authGenRef.current) return;
+          pushToast(formatErr(err, 'Could not load cloud workspace. Please refresh or retry.'), 'danger');
+          setSaveState('error');
+        } finally {
+          if (gen === authGenRef.current) {
+            setLoadingCloud(false);
+            setAuthReady(true);
+          }
+        }
+      } else {
+        if (wantsAutostart) {
+          const snap = loadPreviewOsWorkspace();
+          setProfile(snap);
+          setTasks(snap.tasks);
+          setHabits(snap.habits);
+          setProjects(snap.projects);
+          setCourses(snap.courses);
+          setClients(snap.clients);
+          setFinance(snap.finance);
+          setVault(snap.vault);
+          setEvents(snap.events);
+          setPagination(emptyOsPagination());
+          setMode('preview');
+        }
+        setAuthReady(true);
+      }
+    });
+
+    return () => unsub();
+  }, [formatErr, pushToast]);
+
+  // Persist local preview changes automatically
+  useEffect(() => {
+    if (mode !== 'preview') return;
+    savePreviewOsWorkspace({
+      ...profile,
+      ownerId: 'preview',
+      tasks,
+      habits,
+      projects,
+      courses,
+      clients,
+      finance,
+      vault,
+      events,
+    });
+  }, [mode, profile, tasks, habits, projects, courses, clients, finance, vault, events]);
+
+  // Pagination helpers
+  const loadMoreCollection = useCallback(
+    async (col: OsCollectionName) => {
+      if (mode !== 'cloud' || !user) return;
+      const cursor = cursorsRef.current[col];
+      if (!cursor || !pagination[col].hasMore || pagination[col].loading) return;
+      setPagination((prev) => ({ ...prev, [col]: { ...prev[col], loading: true, error: null } }));
+      try {
+        const res = await fetchOsCollectionPage(user.uid, col, cursor);
+        cursorsRef.current[col] = res.lastDoc;
+        setPagination((prev) => ({ ...prev, [col]: { hasMore: res.hasMore, loading: false, error: null } }));
+        switch (col) {
+          case 'tasks': setTasks((prev) => mergeRecordsById(prev, res.items as TaskItem[])); break;
+          case 'habits': setHabits((prev) => mergeRecordsById(prev, res.items as HabitItem[])); break;
+          case 'projects': setProjects((prev) => mergeRecordsById(prev, res.items as ProjectOrGoal[])); break;
+          case 'courses': setCourses((prev) => mergeRecordsById(prev, res.items as StudentCourse[])); break;
+          case 'clients': setClients((prev) => mergeRecordsById(prev, res.items as AgencyClient[])); break;
+          case 'finance': setFinance((prev) => mergeRecordsById(prev, res.items as FinanceEntry[])); break;
+          case 'vault': setVault((prev) => mergeRecordsById(prev, res.items as VaultEntry[])); break;
+          case 'events': setEvents((prev) => mergeRecordsById(prev, res.items as OsCalendarEvent[])); break;
+        }
+      } catch (err) {
+        const msg = formatErr(err, `Failed to load more ${col}.`);
+        setPagination((prev) => ({ ...prev, [col]: { ...prev[col], loading: false, error: msg } }));
+        pushToast(msg, 'danger');
+      }
+    },
+    [mode, user, pagination, formatErr, pushToast]
+  );
+
+  // Auth Actions
+  const enterPreview = useCallback(() => {
+    const snap = loadPreviewOsWorkspace();
+    setProfile(snap);
+    setTasks(snap.tasks);
+    setHabits(snap.habits);
+    setProjects(snap.projects);
+    setCourses(snap.courses);
+    setClients(snap.clients);
+    setFinance(snap.finance);
+    setVault(snap.vault);
+    setEvents(snap.events);
+    setPagination(emptyOsPagination());
+    retryMapRef.current.clear();
+    setFailedOps([]);
+    setMode('preview');
+    setSaveState('saved');
+  }, []);
+
+  const handleGoogleSignIn = useCallback(async () => {
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('popup-closed-by-user')) setAuthError('Sign-in cancelled.');
+      else if (msg.includes('popup-blocked')) setAuthError('Popup blocked by browser. Allow popups or use preview mode.');
+      else setAuthError('Unable to sign in with Google.');
+      return false;
+    } finally {
+      setSigningIn(false);
+    }
+  }, []);
+
+  const finishSignOut = useCallback(async () => {
+    try {
+      pendingVaultMapRef.current.clear();
+      pendingProfilePatchRef.current = null;
+      if (pendingVaultTimerRef.current) {
+        window.clearTimeout(pendingVaultTimerRef.current);
+        pendingVaultTimerRef.current = null;
+      }
+      if (pendingProfileTimerRef.current) {
+        window.clearTimeout(pendingProfileTimerRef.current);
+        pendingProfileTimerRef.current = null;
+      }
+      await signOut(auth);
+      const resetProf: UserProfileData = { ...EMPTY_PROFILE, theme: readThemePreference() };
+      profileRef.current = resetProf;
+      tasksRef.current = [];
+      habitsRef.current = [];
+      projectsRef.current = [];
+      coursesRef.current = [];
+      clientsRef.current = [];
+      financeRef.current = [];
+      vaultRef.current = [];
+      eventsRef.current = [];
+      setSignOutBlockedOpen(false);
+      setSignOutErrorMsg(null);
+      setPendingCleanup([]);
+      setMode('landing');
+      setProfile(resetProf);
+      setTasks([]);
+      setHabits([]);
+      setProjects([]);
+      setCourses([]);
+      setClients([]);
+      setFinance([]);
+      setVault([]);
+      setEvents([]);
+      cursorsRef.current = {};
+      retryMapRef.current.clear();
+      setFailedOps([]);
+      setPagination(emptyOsPagination());
+      setSaveState('saved');
+      pushToast('Signed out cleanly.', 'neutral');
+    } catch {
+      pushToast('Sign-out failed. Please retry.', 'danger');
+    }
+  }, [pushToast]);
+
+  const requestSignOut = useCallback(async () => {
+    const flush = await flushPendingSaves();
+    if (!flush.ok) {
+      setSignOutErrorMsg(flush.error ?? 'Some edits could not be saved.');
+      setSignOutBlockedOpen(true);
+      return;
+    }
+    await finishSignOut();
+  }, [flushPendingSaves, finishSignOut]);
+
+  // Reference guard helper reading fresh refs
+  const checkRefs = useCallback(
+    (item: { projectId?: string; courseId?: string; clientId?: string }) =>
+      validateEntityReferences(item, {
+        projectIds: new Set(projectsRef.current.map((p) => p.id)),
+        courseIds: new Set(coursesRef.current.map((c) => c.id)),
+        clientIds: new Set(clientsRef.current.map((cl) => cl.id)),
+      }),
+    []
+  );
+
+  // Profile updates (merges pending debounced patches + avoids stale closures)
+  const updateProfilePatch = useCallback(
+    (patch: Partial<UserProfileData>, debounced = false) => {
+      const prevSnapshot = profileRef.current;
+      const mergedPending = debounced
+        ? patch
+        : { ...pendingProfilePatchRef.current, ...patch };
+      const next: UserProfileData = { ...prevSnapshot, ...mergedPending, ownerId };
+      profileRef.current = next;
+      setProfile((curr) => ({ ...curr, ...mergedPending, ownerId }));
+      if (mode !== 'cloud' || !user) return;
+      if (debounced) {
+        scheduleProfileSave(patch);
+        return;
+      }
+      if (pendingProfileTimerRef.current) {
+        window.clearTimeout(pendingProfileTimerRef.current);
+        pendingProfileTimerRef.current = null;
+      }
+      pendingProfilePatchRef.current = null;
+      const revertedFields: Partial<UserProfileData> = {};
+      for (const key of Object.keys(mergedPending) as (keyof UserProfileData)[]) {
+        (revertedFields as Record<string, unknown>)[key] = prevSnapshot[key];
+      }
+      void runMutation({
+        opId: 'upd_profile',
+        label: 'Update settings',
+        rollback: () => {
+          setProfile((curr) => {
+            const restored = { ...curr, ...revertedFields };
+            profileRef.current = restored;
+            return restored;
+          });
+        },
+        cloudCall: () => updateCloudProfile(user.uid, next),
+      });
+    },
+    [ownerId, mode, user, scheduleProfileSave, runMutation]
+  );
+
+  const changeCurrency = useCallback(
+    async (nextCurrency: CurrencyCode) => {
+      const prevClients = clientsRef.current;
+      const prevFinance = financeRef.current;
+      const prevProfile = profileRef.current;
+      const convertLocal = () => {
+        setProfile((p) => {
+          const next = { ...p, currencyCode: nextCurrency };
+          profileRef.current = next;
+          return next;
+        });
+        setClients((arr) => {
+          const next = arr.map((c) => {
+            const orig = c.originalMonthlyValue ?? c.monthlyValue;
+            const origCur = c.originalCurrencyCode ?? prevProfile.currencyCode;
+            return {
+              ...c,
+              originalMonthlyValue: orig,
+              originalCurrencyCode: origCur,
+              monthlyValue: resolveDisplayedAmount(c.monthlyValue, orig, origCur, nextCurrency),
+            };
+          });
+          clientsRef.current = next;
+          return next;
+        });
+        setFinance((arr) => {
+          const next = arr.map((f) => {
+            const orig = f.originalAmount ?? f.amount;
+            const origCur = f.originalCurrencyCode ?? prevProfile.currencyCode;
+            return {
+              ...f,
+              originalAmount: orig,
+              originalCurrencyCode: origCur,
+              amount: resolveDisplayedAmount(f.amount, orig, origCur, nextCurrency),
+            };
+          });
+          financeRef.current = next;
+          return next;
+        });
+      };
+      await runMutation({
+        opId: 'upd_currency',
+        label: `Switch currency to ${nextCurrency}`,
+        optimistic: convertLocal,
+        rollback: () => {
+          profileRef.current = prevProfile;
+          clientsRef.current = prevClients;
+          financeRef.current = prevFinance;
+          setProfile(prevProfile);
+          setClients(prevClients);
+          setFinance(prevFinance);
+        },
+        cloudCall: async () => {
+          if (user) await switchCloudCurrency(user.uid, nextCurrency, prevClients, prevFinance, prevProfile);
+        },
+        successMessage: `Currency switched to ${nextCurrency}.`,
+      });
+    },
+    [user, runMutation]
+  );
+
+  const toggleModule = useCallback(
+    (moduleId: OptionalModuleId) => {
+      const curr = profileRef.current.enabledModules;
+      const next = curr.includes(moduleId)
+        ? curr.filter((m) => m !== moduleId)
+        : [...curr, moduleId];
+      updateProfilePatch({ enabledModules: next });
+    },
+    [updateProfilePatch]
+  );
+
+  const toggleWeeklyResetStep = useCallback(
+    (stepId: string) => {
+      const curr = profileRef.current.weeklyResetDoneIds;
+      const next = curr.includes(stepId)
+        ? curr.filter((id) => id !== stepId)
+        : [...curr, stepId];
+      updateProfilePatch({ weeklyResetDoneIds: next });
+    },
+    [updateProfilePatch]
+  );
+
+  // Tasks CRUD
+  const createTask = useCallback(
+    async (input: Omit<TaskItem, 'id' | 'ownerId'>) => {
+      const refCheck = checkRefs(input);
+      if (!refCheck.valid) pushToast(refCheck.warnings[0], 'danger');
+      const task: TaskItem = {
+        ...input,
+        id: generateSafeId('task'),
+        ownerId,
+        projectId: input.projectId && projectsRef.current.some((p) => p.id === input.projectId) ? input.projectId : '',
+        courseId: input.courseId && coursesRef.current.some((c) => c.id === input.courseId) ? input.courseId : '',
+        clientId: input.clientId && clientsRef.current.some((cl) => cl.id === input.clientId) ? input.clientId : '',
+      };
+      return runMutation({
+        opId: `task_add:${task.id}`,
+        label: `Add task “${task.title}”`,
+        optimistic: () => {
+          setTasks((prev) => {
+            const next = [task, ...prev];
+            tasksRef.current = next;
+            return next;
+          });
+        },
+        rollback: () => {
+          setTasks((prev) => {
+            const next = prev.filter((t) => t.id !== task.id);
+            tasksRef.current = next;
+            return next;
+          });
+        },
+        cloudCall: () => upsertOsDoc(ownerId, 'tasks', task, true),
+        successMessage: `Added “${task.title}”.`,
+      });
+    },
+    [ownerId, checkRefs, runMutation, pushToast]
+  );
+
+  const updateTask = useCallback(
+    async (next: TaskItem) => {
+      const prev = tasksRef.current.find((t) => t.id === next.id);
+      return runMutation({
+        opId: `task_upd:${next.id}`,
+        label: `Update “${next.title}”`,
+        optimistic: () => {
+          setTasks((arr) => {
+            const updated = arr.map((t) => (t.id === next.id ? next : t));
+            tasksRef.current = updated;
+            return updated;
+          });
+        },
+        rollback: () => {
+          if (!prev) return;
+          setTasks((arr) => {
+            const restored = arr.map((t) => (t.id === next.id ? prev : t));
+            tasksRef.current = restored;
+            return restored;
+          });
+        },
+        cloudCall: () => upsertOsDoc(ownerId, 'tasks', next, false),
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  const setTaskStatus = useCallback(
+    async (id: string, status: TaskStatus) => {
+      const target = tasksRef.current.find((t) => t.id === id);
+      if (!target) return false;
+      return updateTask({ ...target, status });
+    },
+    [updateTask]
+  );
+
+  const deleteTask = useCallback(
+    async (id: string) => {
+      const removed = tasksRef.current.find((t) => t.id === id);
+      return runMutation({
+        opId: `task_del:${id}`,
+        label: 'Delete task',
+        optimistic: () => {
+          setTasks((arr) => {
+            const next = arr.filter((t) => t.id !== id);
+            tasksRef.current = next;
+            return next;
+          });
+        },
+        rollback: () => {
+          if (!removed) return;
+          setTasks((arr) => {
+            const next = arr.some((t) => t.id === removed.id) ? arr : [removed, ...arr];
+            tasksRef.current = next;
+            return next;
+          });
+        },
+        cloudCall: () => deleteOsDoc(ownerId, 'tasks', id),
+        successMessage: 'Task deleted.',
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  // Habits CRUD (supports done / missed / unknown cycling!)
+  const createHabit = useCallback(
+    async (input: Omit<HabitItem, 'id' | 'ownerId'>) => {
+      const habit: HabitItem = { ...input, id: generateSafeId('habit'), ownerId };
+      return runMutation({
+        opId: `habit_add:${habit.id}`,
+        label: `Add habit “${habit.title}”`,
+        optimistic: () => {
+          setHabits((prev) => {
+            const next = [...prev, habit];
+            habitsRef.current = next;
+            return next;
+          });
+        },
+        rollback: () => {
+          setHabits((prev) => {
+            const next = prev.filter((h) => h.id !== habit.id);
+            habitsRef.current = next;
+            return next;
+          });
+        },
+        cloudCall: () => upsertOsDoc(ownerId, 'habits', habit, true),
+        successMessage: `Tracking “${habit.title}”.`,
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  const cycleHabitDate = useCallback(
+    async (habitId: string, iso: string, modeCycle: 'toggle' | 'tri' = 'toggle') => {
+      const target = habitsRef.current.find((h) => h.id === habitId);
+      if (!target) return false;
+      const done = target.completedDates.includes(iso);
+      const missed = (target.missedDates ?? []).includes(iso);
+      let nextDone = target.completedDates.filter((d) => d !== iso);
+      let nextMissed = (target.missedDates ?? []).filter((d) => d !== iso);
+
+      if (modeCycle === 'tri') {
+        if (!done && !missed) nextDone = [...nextDone, iso].sort().slice(-120);
+        else if (done) nextMissed = [...nextMissed, iso].sort().slice(-120);
+      } else {
+        if (!done) nextDone = [...nextDone, iso].sort().slice(-120);
+      }
+
+      const next: HabitItem = { ...target, completedDates: nextDone, missedDates: nextMissed };
+      return runMutation({
+        opId: `habit_log:${habitId}:${iso}`,
+        label: 'Update habit log',
+        optimistic: () => {
+          setHabits((arr) => {
+            const updated = arr.map((h) => (h.id === habitId ? next : h));
+            habitsRef.current = updated;
+            return updated;
+          });
+        },
+        rollback: () => {
+          setHabits((arr) => {
+            const restored = arr.map((h) => (h.id === habitId ? target : h));
+            habitsRef.current = restored;
+            return restored;
+          });
+        },
+        cloudCall: () => upsertOsDoc(ownerId, 'habits', next, false),
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  const deleteHabit = useCallback(
+    async (id: string) => {
+      const removed = habitsRef.current.find((h) => h.id === id);
+      return runMutation({
+        opId: `habit_del:${id}`,
+        label: 'Delete habit',
+        optimistic: () => {
+          setHabits((arr) => {
+            const next = arr.filter((h) => h.id !== id);
+            habitsRef.current = next;
+            return next;
+          });
+        },
+        rollback: () => {
+          if (!removed) return;
+          setHabits((arr) => {
+            const next = arr.some((h) => h.id === removed.id) ? arr : [...arr, removed];
+            habitsRef.current = next;
+            return next;
+          });
+        },
+        cloudCall: () => deleteOsDoc(ownerId, 'habits', id),
+        successMessage: 'Habit removed.',
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  // Projects & Goals CRUD (with recoverable cascade reference cleanup)
+  const createProject = useCallback(
+    async (input: Omit<ProjectOrGoal, 'id' | 'ownerId'>) => {
+      const id = generateSafeId('proj');
+      const project: ProjectOrGoal = {
+        ...input,
+        id,
+        ownerId,
+        actionStepIds: input.actionSteps.map((_, idx) => `${id}-step-${idx + 1}`),
+        completedActionStepIds: input.completedActionStepIds ?? [],
+      };
+      return runMutation({
+        opId: `proj_add:${id}`,
+        label: `Create “${project.title}”`,
+        optimistic: () => {
+          setProjects((prev) => {
+            const next = [project, ...prev];
+            projectsRef.current = next;
+            return next;
+          });
+        },
+        rollback: () => {
+          setProjects((prev) => {
+            const next = prev.filter((p) => p.id !== id);
+            projectsRef.current = next;
+            return next;
+          });
+        },
+        cloudCall: () => upsertOsDoc(ownerId, 'projects', project, true),
+        successMessage: `Created “${project.title}”.`,
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  const updateProject = useCallback(
+    async (next: ProjectOrGoal) => {
+      const prev = projectsRef.current.find((p) => p.id === next.id);
+      return runMutation({
+        opId: `proj_upd:${next.id}`,
+        label: `Update “${next.title}”`,
+        optimistic: () => {
+          setProjects((arr) => {
+            const updated = arr.map((p) => (p.id === next.id ? next : p));
+            projectsRef.current = updated;
+            return updated;
+          });
+        },
+        rollback: () => {
+          if (!prev) return;
+          setProjects((arr) => {
+            const restored = arr.map((p) => (p.id === next.id ? prev : p));
+            projectsRef.current = restored;
+            return restored;
+          });
+        },
+        cloudCall: () => upsertOsDoc(ownerId, 'projects', next, false),
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  const deleteProject = useCallback(
+    async (id: string) => {
+      const prevP = projectsRef.current;
+      const prevT = tasksRef.current;
+      const prevE = eventsRef.current;
+      return runMutation({
+        opId: `proj_del:${id}`,
+        label: 'Delete project',
+        optimistic: () => {
+          setProjects((arr) => {
+            const next = arr.filter((p) => p.id !== id);
+            projectsRef.current = next;
+            return next;
+          });
+          setTasks((arr) => {
+            const next = clearRefField(arr, 'projectId', id).updated;
+            tasksRef.current = next;
+            return next;
+          });
+          setEvents((arr) => {
+            const next = clearRefField(arr, 'projectId', id).updated;
+            eventsRef.current = next;
+            return next;
+          });
+        },
+        rollback: () => {
+          projectsRef.current = prevP;
+          tasksRef.current = prevT;
+          eventsRef.current = prevE;
+          setProjects(prevP);
+          setTasks(prevT);
+          setEvents(prevE);
+        },
+        cloudCall: () => deleteWithRelationshipCleanup(ownerId, 'projects', id),
+        successMessage: 'Project deleted and linked references cleared.',
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  // Courses CRUD (with cascade cleanup)
+  const createCourse = useCallback(
+    async (input: Omit<StudentCourse, 'id' | 'ownerId'>) => {
+      const course: StudentCourse = { ...input, id: generateSafeId('course'), ownerId };
+      return runMutation({
+        opId: `crs_add:${course.id}`,
+        label: `Add course ${course.code}`,
+        optimistic: () => {
+          setCourses((prev) => {
+            const next = [...prev, course];
+            coursesRef.current = next;
+            return next;
+          });
+        },
+        rollback: () => {
+          setCourses((prev) => {
+            const next = prev.filter((c) => c.id !== course.id);
+            coursesRef.current = next;
+            return next;
+          });
+        },
+        cloudCall: () => upsertOsDoc(ownerId, 'courses', course, true),
+        successMessage: `Added ${course.code}.`,
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  const updateCourse = useCallback(
+    async (next: StudentCourse) => {
+      const prev = coursesRef.current.find((c) => c.id === next.id);
+      return runMutation({
+        opId: `crs_upd:${next.id}`,
+        label: `Update ${next.code}`,
+        optimistic: () => {
+          setCourses((arr) => {
+            const updated = arr.map((c) => (c.id === next.id ? next : c));
+            coursesRef.current = updated;
+            return updated;
+          });
+        },
+        rollback: () => {
+          if (!prev) return;
+          setCourses((arr) => {
+            const restored = arr.map((c) => (c.id === next.id ? prev : c));
+            coursesRef.current = restored;
+            return restored;
+          });
+        },
+        cloudCall: () => upsertOsDoc(ownerId, 'courses', next, false),
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  const deleteCourse = useCallback(
+    async (id: string) => {
+      const prevC = coursesRef.current;
+      const prevT = tasksRef.current;
+      const prevE = eventsRef.current;
+      return runMutation({
+        opId: `crs_del:${id}`,
+        label: 'Delete course',
+        optimistic: () => {
+          setCourses((arr) => {
+            const next = arr.filter((c) => c.id !== id);
+            coursesRef.current = next;
+            return next;
+          });
+          setTasks((arr) => {
+            const next = clearRefField(arr, 'courseId', id).updated;
+            tasksRef.current = next;
+            return next;
+          });
+          setEvents((arr) => {
+            const next = clearRefField(arr, 'courseId', id).updated;
+            eventsRef.current = next;
+            return next;
+          });
+        },
+        rollback: () => {
+          coursesRef.current = prevC;
+          tasksRef.current = prevT;
+          eventsRef.current = prevE;
+          setCourses(prevC);
+          setTasks(prevT);
+          setEvents(prevE);
+        },
+        cloudCall: () => deleteWithRelationshipCleanup(ownerId, 'courses', id),
+        successMessage: 'Course removed and linked references cleared.',
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  // Clients CRUD (with cascade cleanup & original currency retention)
+  const createClient = useCallback(
+    async (input: Omit<AgencyClient, 'id' | 'ownerId'>) => {
+      const client: AgencyClient = {
+        ...input,
+        id: generateSafeId('client'),
+        ownerId,
+        originalMonthlyValue: input.originalMonthlyValue ?? input.monthlyValue,
+        originalCurrencyCode: input.originalCurrencyCode ?? profileRef.current.currencyCode,
+      };
+      return runMutation({
+        opId: `cli_add:${client.id}`,
+        label: `Add client ${client.company}`,
+        optimistic: () => {
+          setClients((prev) => {
+            const next = [client, ...prev];
+            clientsRef.current = next;
+            return next;
+          });
+        },
+        rollback: () => {
+          setClients((prev) => {
+            const next = prev.filter((c) => c.id !== client.id);
+            clientsRef.current = next;
+            return next;
+          });
+        },
+        cloudCall: () => upsertOsDoc(ownerId, 'clients', client, true),
+        successMessage: `Added ${client.company}.`,
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  const updateClient = useCallback(
+    async (next: AgencyClient) => {
+      const prev = clientsRef.current.find((c) => c.id === next.id);
+      return runMutation({
+        opId: `cli_upd:${next.id}`,
+        label: `Update ${next.company}`,
+        optimistic: () => {
+          setClients((arr) => {
+            const updated = arr.map((c) => (c.id === next.id ? next : c));
+            clientsRef.current = updated;
+            return updated;
+          });
+        },
+        rollback: () => {
+          if (!prev) return;
+          setClients((arr) => {
+            const restored = arr.map((c) => (c.id === next.id ? prev : c));
+            clientsRef.current = restored;
+            return restored;
+          });
+        },
+        cloudCall: () => upsertOsDoc(ownerId, 'clients', next, false),
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  const deleteClient = useCallback(
+    async (id: string) => {
+      const prevCl = clientsRef.current;
+      const prevT = tasksRef.current;
+      const prevE = eventsRef.current;
+      return runMutation({
+        opId: `cli_del:${id}`,
+        label: 'Delete client',
+        optimistic: () => {
+          setClients((arr) => {
+            const next = arr.filter((c) => c.id !== id);
+            clientsRef.current = next;
+            return next;
+          });
+          setTasks((arr) => {
+            const next = clearRefField(arr, 'clientId', id).updated;
+            tasksRef.current = next;
+            return next;
+          });
+          setEvents((arr) => {
+            const next = clearRefField(arr, 'clientId', id).updated;
+            eventsRef.current = next;
+            return next;
+          });
+        },
+        rollback: () => {
+          clientsRef.current = prevCl;
+          tasksRef.current = prevT;
+          eventsRef.current = prevE;
+          setClients(prevCl);
+          setTasks(prevT);
+          setEvents(prevE);
+        },
+        cloudCall: () => deleteWithRelationshipCleanup(ownerId, 'clients', id),
+        successMessage: 'Client removed and linked references cleared.',
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  // Finance CRUD
+  const createFinanceEntry = useCallback(
+    async (input: Omit<FinanceEntry, 'id' | 'ownerId'>) => {
+      const entry: FinanceEntry = {
+        ...input,
+        id: generateSafeId('fin'),
+        ownerId,
+        originalAmount: input.originalAmount ?? input.amount,
+        originalCurrencyCode: input.originalCurrencyCode ?? profileRef.current.currencyCode,
+      };
+      return runMutation({
+        opId: `fin_add:${entry.id}`,
+        label: `Log “${entry.title}”`,
+        optimistic: () => {
+          setFinance((prev) => {
+            const next = [entry, ...prev];
+            financeRef.current = next;
+            return next;
+          });
+        },
+        rollback: () => {
+          setFinance((prev) => {
+            const next = prev.filter((f) => f.id !== entry.id);
+            financeRef.current = next;
+            return next;
+          });
+        },
+        cloudCall: () => upsertOsDoc(ownerId, 'finance', entry, true),
+        successMessage: `Logged “${entry.title}”.`,
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  const deleteFinanceEntry = useCallback(
+    async (id: string) => {
+      const removed = financeRef.current.find((f) => f.id === id);
+      return runMutation({
+        opId: `fin_del:${id}`,
+        label: 'Delete finance entry',
+        optimistic: () => {
+          setFinance((arr) => {
+            const next = arr.filter((f) => f.id !== id);
+            financeRef.current = next;
+            return next;
+          });
+        },
+        rollback: () => {
+          if (!removed) return;
+          setFinance((arr) => {
+            const next = arr.some((f) => f.id === removed.id) ? arr : [removed, ...arr];
+            financeRef.current = next;
+            return next;
+          });
+        },
+        cloudCall: () => deleteOsDoc(ownerId, 'finance', id),
+        successMessage: 'Finance entry removed.',
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  // Vault / Inbox / Health / Personal CRM CRUD (with debounced dirty save & save status!)
+  const createVaultEntry = useCallback(
+    async (input: Omit<VaultEntry, 'id' | 'ownerId'>): Promise<{ ok: boolean; entry: VaultEntry }> => {
+      const entry: VaultEntry = { ...input, id: generateSafeId('vault'), ownerId };
+      const ok = await runMutation({
+        opId: `vlt_add:${entry.id}`,
+        label: `Save “${entry.title}”`,
+        optimistic: () => {
+          setVault((prev) => {
+            const next = [entry, ...prev];
+            vaultRef.current = next;
+            return next;
+          });
+        },
+        rollback: () => {
+          setVault((prev) => {
+            const next = prev.filter((v) => v.id !== entry.id);
+            vaultRef.current = next;
+            return next;
+          });
+        },
+        cloudCall: () => upsertOsDoc(ownerId, 'vault', entry, true),
+        successMessage: `Saved “${entry.title}”.`,
+      });
+      return { ok, entry };
+    },
+    [ownerId, runMutation]
+  );
+
+  const updateVaultEntry = useCallback(
+    (next: VaultEntry, debounced = false) => {
+      const prev = vaultRef.current.find((v) => v.id === next.id);
+      setVault((arr) => {
+        const updated = arr.map((v) => (v.id === next.id ? next : v));
+        vaultRef.current = updated;
+        return updated;
+      });
+      if (mode !== 'cloud') return;
+      if (debounced) {
+        scheduleVaultSave(next);
+        return;
+      }
+      pendingVaultMapRef.current.delete(next.id);
+      void runMutation({
+        opId: `vlt_upd:${next.id}`,
+        label: `Update “${next.title}”`,
+        rollback: () => {
+          if (!prev) return;
+          setVault((arr) => {
+            const restored = arr.map((v) => (v.id === next.id ? prev : v));
+            vaultRef.current = restored;
+            return restored;
+          });
+        },
+        cloudCall: () => upsertOsDoc(ownerId, 'vault', next, false),
+      });
+    },
+    [mode, ownerId, scheduleVaultSave, runMutation]
+  );
+
+  const deleteVaultEntry = useCallback(
+    async (id: string) => {
+      const removed = vaultRef.current.find((v) => v.id === id);
+      pendingVaultMapRef.current.delete(id);
+      return runMutation({
+        opId: `vlt_del:${id}`,
+        label: 'Delete vault item',
+        optimistic: () => {
+          setVault((arr) => {
+            const next = arr.filter((v) => v.id !== id);
+            vaultRef.current = next;
+            return next;
+          });
+        },
+        rollback: () => {
+          if (!removed) return;
+          setVault((arr) => {
+            const next = arr.some((v) => v.id === removed.id) ? arr : [removed, ...arr];
+            vaultRef.current = next;
+            return next;
+          });
+        },
+        cloudCall: () => deleteOsDoc(ownerId, 'vault', id),
+        successMessage: 'Item removed.',
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  // Calendar Events CRUD
+  const createEvent = useCallback(
+    async (input: Omit<OsCalendarEvent, 'id' | 'ownerId'>) => {
+      const isAllDay = input.allDay ?? !input.startTime;
+      const evt: OsCalendarEvent = {
+        ...input,
+        id: generateSafeId('evt'),
+        ownerId,
+        allDay: isAllDay,
+        startTime: isAllDay ? '' : input.startTime,
+        endTime: isAllDay || !input.startTime ? '' : input.endTime,
+      };
+      return runMutation({
+        opId: `evt_add:${evt.id}`,
+        label: `Schedule “${evt.title}”`,
+        optimistic: () => {
+          setEvents((prev) => {
+            const next = [...prev, evt];
+            eventsRef.current = next;
+            return next;
+          });
+        },
+        rollback: () => {
+          setEvents((prev) => {
+            const next = prev.filter((e) => e.id !== evt.id);
+            eventsRef.current = next;
+            return next;
+          });
+        },
+        cloudCall: () => upsertOsDoc(ownerId, 'events', evt, true),
+        successMessage: `Scheduled “${evt.title}”.`,
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  const updateEvent = useCallback(
+    async (next: OsCalendarEvent) => {
+      const prev = eventsRef.current.find((e) => e.id === next.id);
+      const isAllDay = next.allDay ?? !next.startTime;
+      const norm: OsCalendarEvent = {
+        ...next,
+        allDay: isAllDay,
+        startTime: isAllDay ? '' : next.startTime,
+        endTime: isAllDay || !next.startTime ? '' : next.endTime,
+      };
+      return runMutation({
+        opId: `evt_upd:${next.id}`,
+        label: `Update “${next.title}”`,
+        optimistic: () => {
+          setEvents((arr) => {
+            const updated = arr.map((e) => (e.id === next.id ? norm : e));
+            eventsRef.current = updated;
+            return updated;
+          });
+        },
+        rollback: () => {
+          if (!prev) return;
+          setEvents((arr) => {
+            const restored = arr.map((e) => (e.id === next.id ? prev : e));
+            eventsRef.current = restored;
+            return restored;
+          });
+        },
+        cloudCall: () => upsertOsDoc(ownerId, 'events', norm, false),
+        successMessage: `Updated “${next.title}”.`,
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  const deleteEvent = useCallback(
+    async (id: string) => {
+      const removed = eventsRef.current.find((e) => e.id === id);
+      return runMutation({
+        opId: `evt_del:${id}`,
+        label: 'Delete event',
+        optimistic: () => {
+          setEvents((arr) => {
+            const next = arr.filter((e) => e.id !== id);
+            eventsRef.current = next;
+            return next;
+          });
+        },
+        rollback: () => {
+          if (!removed) return;
+          setEvents((arr) => {
+            const next = arr.some((e) => e.id === removed.id) ? arr : [...arr, removed];
+            eventsRef.current = next;
+            return next;
+          });
+        },
+        cloudCall: () => deleteOsDoc(ownerId, 'events', id),
+        successMessage: 'Event removed.',
+      });
+    },
+    [ownerId, runMutation]
+  );
+
+  // Full-dataset remote conflict inspection for Safe Import
+  const scanRemoteConflicts = useCallback(
+    async (bundle: ValidatedOsImportBundle): Promise<{ remoteIds: Record<OsCollectionName, Set<string>>; report: RemoteConflictReport }> => {
+      const remoteIds: Record<OsCollectionName, Set<string>> =
+        mode === 'cloud' && user
+          ? await fetchAllRemoteIds(user.uid)
+          : {
+              tasks: new Set(tasks.map((x) => x.id)),
+              habits: new Set(habits.map((x) => x.id)),
+              projects: new Set(projects.map((x) => x.id)),
+              courses: new Set(courses.map((x) => x.id)),
+              clients: new Set(clients.map((x) => x.id)),
+              finance: new Set(finance.map((x) => x.id)),
+              vault: new Set(vault.map((x) => x.id)),
+              events: new Set(events.map((x) => x.id)),
+            };
+      return { remoteIds, report: detectRemoteConflicts(bundle, remoteIds) };
+    },
+    [mode, user, tasks, habits, projects, courses, clients, finance, vault, events]
+  );
+
+  // Safe Import Execution (Merge or Stage-Verify-Prune Replace)
+  const executeImport = useCallback(
+    async (
+      bundle: ValidatedOsImportBundle,
+      importMode: ImportMode,
+      onProgress: (p: ImportProgress) => void
+    ): Promise<boolean> => {
+      const flushed = await flushPendingSaves();
+      if (!flushed.ok) {
+        onProgress({ phase: 'error', completed: 0, total: 1, failedChunks: 1, message: 'Flush pending saves before importing.' });
+        return false;
+      }
+
+      if (mode === 'cloud' && user) {
+        try {
+          const { remoteIds } = await scanRemoteConflicts(bundle);
+          if (importMode === 'merge') {
+            onProgress({ phase: 'staging', completed: 0, total: 1, failedChunks: 0, message: 'Merging non-conflicting records…' });
+            const res = await executeCloudSafeMerge({ uid: user.uid, bundle, remoteIds });
+            const fresh = await ensureCloudOsWorkspace(user.uid, profile.displayName, user.email);
+            setTasks(fresh.tasks);
+            setHabits(fresh.habits);
+            setProjects(fresh.projects);
+            setCourses(fresh.courses);
+            setClients(fresh.clients);
+            setFinance(fresh.finance);
+            setVault(fresh.vault);
+            setEvents(fresh.events);
+            cursorsRef.current = fresh.cursors;
+            setPagination(fresh.pagination);
+            onProgress({
+              phase: 'done',
+              completed: 1,
+              total: 1,
+              failedChunks: 0,
+              message: `Merged ${res.written} new record(s) (${res.skipped} existing preserved).`,
+            });
+            pushToast(`Merged ${res.written} records (${res.skipped} skipped).`, 'positive');
+            return true;
+          }
+
+          const res = await executeCloudStagedReplace({
+            uid: user.uid,
+            bundle,
+            profile,
+            onProgress: (p) =>
+              onProgress({
+                phase: p.phase,
+                completed: p.completed,
+                total: p.total,
+                failedChunks: p.phase === 'error' ? 1 : 0,
+                message: p.message,
+              }),
+          });
+          setPendingCleanup(res.remainingStale);
+          if (res.ok) {
+            const fresh = await ensureCloudOsWorkspace(user.uid, profile.displayName, user.email);
+            setProfile(fresh.profile);
+            setTasks(fresh.tasks);
+            setHabits(fresh.habits);
+            setProjects(fresh.projects);
+            setCourses(fresh.courses);
+            setClients(fresh.clients);
+            setFinance(fresh.finance);
+            setVault(fresh.vault);
+            setEvents(fresh.events);
+            cursorsRef.current = fresh.cursors;
+            setPagination(fresh.pagination);
+            pushToast(`Replaced workspace safely (${res.stagedCount} verified).`, 'positive');
+            return true;
+          }
+          pushToast(res.errorMessage || 'Replacement did not finish cleanly.', 'danger');
+          return false;
+        } catch (err) {
+          const msg = formatErr(err, 'Import failed.');
+          onProgress({ phase: 'error', completed: 0, total: 1, failedChunks: 1, message: msg });
+          pushToast(msg, 'danger');
+          return false;
+        }
+      }
+
+      // Preview mode
+      const stamp = <T extends { ownerId: string }>(arr: T[]) => arr.map((x) => ({ ...x, ownerId: 'preview' }));
+      if (importMode === 'replace') {
+        setTasks(stamp(bundle.tasks));
+        setHabits(stamp(bundle.habits));
+        setProjects(stamp(bundle.projects));
+        setCourses(stamp(bundle.courses));
+        setClients(stamp(bundle.clients));
+        setFinance(stamp(bundle.finance));
+        setVault(stamp(bundle.vault));
+        setEvents(stamp(bundle.events));
+        if (bundle.profile) setProfile((p) => ({ ...p, ...bundle.profile }));
+        const total = OS_COLLECTIONS.reduce((s, c) => s + bundle[c].length, 0);
+        onProgress({ phase: 'done', completed: 1, total: 1, failedChunks: 0, message: `Replaced preview with ${total} records.` });
+        pushToast(`Replaced preview with ${total} records.`, 'positive');
+      } else {
+        const tP = partitionMergeRecords(stamp(bundle.tasks), new Set(tasks.map((x) => x.id)));
+        const hP = partitionMergeRecords(stamp(bundle.habits), new Set(habits.map((x) => x.id)));
+        const pP = partitionMergeRecords(stamp(bundle.projects), new Set(projects.map((x) => x.id)));
+        const cP = partitionMergeRecords(stamp(bundle.courses), new Set(courses.map((x) => x.id)));
+        const clP = partitionMergeRecords(stamp(bundle.clients), new Set(clients.map((x) => x.id)));
+        const fP = partitionMergeRecords(stamp(bundle.finance), new Set(finance.map((x) => x.id)));
+        const vP = partitionMergeRecords(stamp(bundle.vault), new Set(vault.map((x) => x.id)));
+        const eP = partitionMergeRecords(stamp(bundle.events), new Set(events.map((x) => x.id)));
+        setTasks((prev) => mergeRecordsById(prev, tP.toWrite));
+        setHabits((prev) => mergeRecordsById(prev, hP.toWrite));
+        setProjects((prev) => mergeRecordsById(prev, pP.toWrite));
+        setCourses((prev) => mergeRecordsById(prev, cP.toWrite));
+        setClients((prev) => mergeRecordsById(prev, clP.toWrite));
+        setFinance((prev) => mergeRecordsById(prev, fP.toWrite));
+        setVault((prev) => mergeRecordsById(prev, vP.toWrite));
+        setEvents((prev) => mergeRecordsById(prev, eP.toWrite));
+        const written =
+          tP.toWrite.length + hP.toWrite.length + pP.toWrite.length + cP.toWrite.length +
+          clP.toWrite.length + fP.toWrite.length + vP.toWrite.length + eP.toWrite.length;
+        const skipped =
+          tP.skippedIds.length + hP.skippedIds.length + pP.skippedIds.length + cP.skippedIds.length +
+          clP.skippedIds.length + fP.skippedIds.length + vP.skippedIds.length + eP.skippedIds.length;
+        onProgress({ phase: 'done', completed: 1, total: 1, failedChunks: 0, message: `Merged ${written} new (${skipped} skipped).` });
+        pushToast(`Merged ${written} records (${skipped} skipped).`, 'positive');
+      }
+      return true;
+    },
+    [mode, user, profile, tasks, habits, projects, courses, clients, finance, vault, events, flushPendingSaves, scanRemoteConflicts, formatErr, pushToast]
+  );
+
+  const retryStaleCleanup = useCallback(async () => {
+    if (mode !== 'cloud' || !user || pendingCleanup.length === 0) return;
+    const res = await retryPruneStaleDocs(user.uid, pendingCleanup);
+    setPendingCleanup(res.remaining);
+    if (res.remaining.length === 0) pushToast(`Cleaned up ${res.pruned} stale record(s).`, 'positive');
+    else pushToast(`Cleaned ${res.pruned}, but some stale records remain.`, 'danger');
+  }, [mode, user, pendingCleanup, pushToast]);
+
+  const loadStarterData = useCallback(async () => {
+    if (mode === 'cloud' && user) {
+      try {
+        const res = await seedCloudOsStarter(user.uid);
+        if (res.createdCount === 0) {
+          pushToast(`All ${res.skippedCount} starter records are already present.`, 'neutral');
+          return;
+        }
+        setTasks((p) => mergeRecordsById(p, res.added.tasks as TaskItem[]));
+        setHabits((p) => mergeRecordsById(p, res.added.habits as HabitItem[]));
+        setProjects((p) => mergeRecordsById(p, res.added.projects as ProjectOrGoal[]));
+        setCourses((p) => mergeRecordsById(p, res.added.courses as StudentCourse[]));
+        setClients((p) => mergeRecordsById(p, res.added.clients as AgencyClient[]));
+        setFinance((p) => mergeRecordsById(p, res.added.finance as FinanceEntry[]));
+        setVault((p) => mergeRecordsById(p, res.added.vault as VaultEntry[]));
+        setEvents((p) => mergeRecordsById(p, res.added.events as OsCalendarEvent[]));
+        pushToast(`Added ${res.createdCount} starter record(s).`, 'positive');
+      } catch (err) {
+        pushToast(formatErr(err, 'Failed to seed starter data.'), 'danger');
+      }
+      return;
+    }
+
+    const starter = createStarterOsWorkspace('preview');
+    const tAdd = partitionMergeRecords(starter.tasks, new Set(tasks.map((x) => x.id)));
+    const hAdd = partitionMergeRecords(starter.habits, new Set(habits.map((x) => x.id)));
+    const pAdd = partitionMergeRecords(starter.projects, new Set(projects.map((x) => x.id)));
+    const cAdd = partitionMergeRecords(starter.courses, new Set(courses.map((x) => x.id)));
+    const clAdd = partitionMergeRecords(starter.clients, new Set(clients.map((x) => x.id)));
+    const fAdd = partitionMergeRecords(starter.finance, new Set(finance.map((x) => x.id)));
+    const vAdd = partitionMergeRecords(starter.vault, new Set(vault.map((x) => x.id)));
+    const eAdd = partitionMergeRecords(starter.events, new Set(events.map((x) => x.id)));
+    const totalAdded =
+      tAdd.toWrite.length + hAdd.toWrite.length + pAdd.toWrite.length + cAdd.toWrite.length +
+      clAdd.toWrite.length + fAdd.toWrite.length + vAdd.toWrite.length + eAdd.toWrite.length;
+    const totalSkipped =
+      tAdd.skippedIds.length + hAdd.skippedIds.length + pAdd.skippedIds.length + cAdd.skippedIds.length +
+      clAdd.skippedIds.length + fAdd.skippedIds.length + vAdd.skippedIds.length + eAdd.skippedIds.length;
+    if (totalAdded === 0) {
+      pushToast(`All ${totalSkipped} starter records are already present.`, 'neutral');
+      return;
+    }
+    setTasks((p) => mergeRecordsById(p, tAdd.toWrite));
+    setHabits((p) => mergeRecordsById(p, hAdd.toWrite));
+    setProjects((p) => mergeRecordsById(p, pAdd.toWrite));
+    setCourses((p) => mergeRecordsById(p, cAdd.toWrite));
+    setClients((p) => mergeRecordsById(p, clAdd.toWrite));
+    setFinance((p) => mergeRecordsById(p, fAdd.toWrite));
+    setVault((p) => mergeRecordsById(p, vAdd.toWrite));
+    setEvents((p) => mergeRecordsById(p, eAdd.toWrite));
+    pushToast(`Added ${totalAdded} missing starter record(s).`, 'positive');
+  }, [mode, user, tasks, habits, projects, courses, clients, finance, vault, events, formatErr, pushToast]);
+
+  const resetPreview = useCallback(() => {
+    const fresh = resetPreviewOsWorkspace();
+    setProfile(fresh);
+    setTasks(fresh.tasks);
+    setHabits(fresh.habits);
+    setProjects(fresh.projects);
+    setCourses(fresh.courses);
+    setClients(fresh.clients);
+    setFinance(fresh.finance);
+    setVault(fresh.vault);
+    setEvents(fresh.events);
+    pushToast('Preview reset to clean starter workspace.', 'neutral');
+  }, [pushToast]);
+
+  return {
+    authReady,
+    user,
+    mode,
+    loadingCloud,
+    signingIn,
+    authError,
+    setAuthError,
+    ownerId,
+    profile,
+    tasks,
+    habits,
+    projects,
+    courses,
+    clients,
+    finance,
+    vault,
+    events,
+    saveState,
+    pendingCount,
+    failedOps,
+    pagination,
+    pendingCleanup,
+    signOutBlockedOpen,
+    setSignOutBlockedOpen,
+    signOutErrorMsg,
+    enterPreview,
+    handleGoogleSignIn,
+    requestSignOut,
+    finishSignOut,
+    flushPendingSaves,
+    retryFailedOp,
+    dismissFailedOp,
+    loadMoreCollection,
+    updateProfilePatch,
+    changeCurrency,
+    toggleModule,
+    toggleWeeklyResetStep,
+    createTask,
+    updateTask,
+    setTaskStatus,
+    deleteTask,
+    createHabit,
+    cycleHabitDate,
+    deleteHabit,
+    createProject,
+    updateProject,
+    deleteProject,
+    createCourse,
+    updateCourse,
+    deleteCourse,
+    createClient,
+    updateClient,
+    deleteClient,
+    createFinanceEntry,
+    deleteFinanceEntry,
+    createVaultEntry,
+    updateVaultEntry,
+    deleteVaultEntry,
+    createEvent,
+    updateEvent,
+    deleteEvent,
+    scanRemoteConflicts,
+    executeImport,
+    retryStaleCleanup,
+    loadStarterData,
+    resetPreview,
+    setTheme: (theme: ThemeMode) => updateProfilePatch({ theme }),
+    setGpaScale: (gpaScale: GpaScale) => updateProfilePatch({ gpaScale }),
+  };
+}

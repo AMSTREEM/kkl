@@ -1,0 +1,937 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig } from 'framer-motion';
+import { ProjectQuarter, TaskPriority, ThemeMode, WorkspaceView } from './types/os';
+import { generateSafeId } from './core/osValidation';
+import { toLocalIsoDate } from './core/osEngine';
+import {
+  buildTourSteps,
+  findFeatureStepIndex,
+  findStepIndexById,
+  PerUserOnboardingState,
+  resolveEffectiveOnboardingState,
+  STARTER_PRESETS,
+  StarterPresetId,
+  writeLocalOnboardingState,
+} from './core/onboarding';
+import { useOrynWorkspace } from './hooks/useOrynWorkspace';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { PublicLanding } from './components/PublicLanding';
+import { AuthModal } from './components/AuthModal';
+import { ToastHost, ToastItem } from './components/ToastHost';
+import { PageTransition } from './components/MotionPrimitives';
+import { OsShell } from './components/os/OsShell';
+import { OverviewView } from './components/os/OverviewView';
+import { InboxView } from './components/os/InboxView';
+import { WorkView } from './components/os/WorkView';
+import { HabitsHealthView } from './components/os/HabitsHealthView';
+import { VaultCrmView } from './components/os/VaultCrmView';
+import { AcademicsView, AgencyView, FinanceView } from './components/os/OptionalModulesViews';
+import { ReviewView } from './components/os/ReviewView';
+import { OsSettingsView } from './components/os/OsSettingsView';
+import { CommandPaletteDialog, UnifiedCaptureDialog } from './components/os/CaptureCommandModals';
+import { OnboardingTour } from './components/os/OnboardingTour';
+import { GuideDialog } from './components/os/GuideDialog';
+import { SignOutGuardDialog, SyncStatusDialog } from './components/os/OsPrimitives';
+
+function resolveIsDark(pref: ThemeMode): boolean {
+  if (pref === 'dark') return true;
+  if (pref === 'light') return false;
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  }
+  return false;
+}
+
+function FormaOrynApp() {
+  const [activeView, setActiveView] = useState<WorkspaceView>('command');
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideTab, setGuideTab] = useState<'flow' | 'spotlights' | 'shortcuts'>('flow');
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourStep, setTourStep] = useState(0);
+  const [focusStartSignal, setFocusStartSignal] = useState(0);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [showLandingOverride, setShowLandingOverride] = useState(false);
+  const autoOpenedTourForOwnerRef = useRef<string | null>(null);
+  const prevOwnerRef = useRef<string | null>(null);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const pushToast = useCallback(
+    (
+      message: string,
+      tone: ToastItem['tone'] = 'neutral',
+      actionLabel?: string,
+      onAction?: () => void
+    ) => {
+      const id = generateSafeId('toast');
+      setToasts((prev) => [...prev.slice(-3), { id, message, tone, actionLabel, onAction }]);
+      window.setTimeout(
+        () => setToasts((prev) => prev.filter((t) => t.id !== id)),
+        actionLabel ? 5500 : 3800
+      );
+    },
+    []
+  );
+
+  const os = useOrynWorkspace(pushToast);
+  const isDark = resolveIsDark(os.profile.theme);
+
+  const effectiveUid = os.mode === 'cloud' && os.user?.uid ? os.user.uid : 'preview';
+  const [onboarding, setOnboarding] = useState<PerUserOnboardingState>(() =>
+    resolveEffectiveOnboardingState('preview', os.profile)
+  );
+
+  const simpleMode = onboarding.focusMode === 'simple';
+
+  const tourSteps = useMemo(
+    () => buildTourSteps({ simpleMode, enabledModules: os.profile.enabledModules }),
+    [simpleMode, os.profile.enabledModules]
+  );
+
+  const persistOnboarding = useCallback(
+    (next: PerUserOnboardingState, syncProfile = true) => {
+      setOnboarding(next);
+      writeLocalOnboardingState(effectiveUid, next);
+      if (syncProfile && os.mode !== 'landing') {
+        os.updateProfilePatch(
+          {
+            focusMode: next.focusMode,
+            onboardingCompleted: next.completed,
+            onboardingStepId: next.currentStepId,
+            onboardingCompletedSteps: next.completedStepIds,
+          },
+          false
+        );
+      }
+    },
+    [effectiveUid, os]
+  );
+
+  // Sync per-user onboarding state & reset local UI state cleanly on account switch / sign-out
+  useEffect(() => {
+    if (!os.authReady || os.loadingCloud) return;
+    const ownerKey = `${os.mode}:${effectiveUid}`;
+    if (prevOwnerRef.current !== ownerKey) {
+      prevOwnerRef.current = ownerKey;
+      const resolved = resolveEffectiveOnboardingState(effectiveUid, os.profile);
+      setOnboarding(resolved);
+      setActiveView('command');
+      setTourOpen(false);
+      setGuideOpen(false);
+      setSearchOpen(false);
+      setCaptureOpen(false);
+      autoOpenedTourForOwnerRef.current = null;
+      setTourStep(
+        findStepIndexById(
+          buildTourSteps({
+            simpleMode: resolved.focusMode === 'simple',
+            enabledModules: os.profile.enabledModules,
+          }),
+          resolved.currentStepId
+        )
+      );
+    }
+  }, [os.authReady, os.loadingCloud, os.mode, os.profile, effectiveUid]);
+
+  const handleSelectView = useCallback((view: WorkspaceView) => {
+    setActiveView(view);
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const handleToggleTheme = useCallback(() => {
+    os.setTheme(isDark ? 'light' : 'dark');
+  }, [isDark, os]);
+
+  const handleSetSimpleMode = useCallback(
+    (nextSimple: boolean) => {
+      const next: PerUserOnboardingState = {
+        ...onboarding,
+        focusMode: nextSimple ? 'simple' : 'full',
+      };
+      persistOnboarding(next);
+      if (nextSimple) {
+        setActiveView((curr) =>
+          curr === 'inbox' ||
+          curr === 'vault' ||
+          curr === 'contacts' ||
+          curr === 'health' ||
+          curr === 'student' ||
+          curr === 'agency' ||
+          curr === 'finance'
+            ? 'command'
+            : curr
+        );
+      }
+    },
+    [onboarding, persistOnboarding]
+  );
+
+  const handleApplyStarterPreset = useCallback(
+    (presetId: StarterPresetId) => {
+      const preset = STARTER_PRESETS.find((p) => p.id === presetId);
+      if (!preset) return;
+      const next: PerUserOnboardingState = {
+        ...onboarding,
+        focusMode: preset.focusMode,
+      };
+      setOnboarding(next);
+      writeLocalOnboardingState(effectiveUid, next);
+      os.updateProfilePatch(
+        {
+          focusMode: preset.focusMode,
+          enabledModules: preset.enabledModules,
+          onboardingCompleted: next.completed,
+          onboardingStepId: next.currentStepId,
+          onboardingCompletedSteps: next.completedStepIds,
+        },
+        false
+      );
+    },
+    [onboarding, effectiveUid, os]
+  );
+
+  const markTourStepDone = useCallback(
+    (stepId: string) => {
+      if (onboarding.completedStepIds.includes(stepId)) return;
+      const next: PerUserOnboardingState = {
+        ...onboarding,
+        completedStepIds: [...onboarding.completedStepIds, stepId].slice(0, 30),
+      };
+      persistOnboarding(next);
+    },
+    [onboarding, persistOnboarding]
+  );
+
+  const handleTourStepChange = useCallback(
+    (nextIdx: number) => {
+      const clamped = Math.max(0, Math.min(tourSteps.length - 1, nextIdx));
+      setTourStep(clamped);
+      const stepId = tourSteps[clamped]?.id || 'welcome';
+      persistOnboarding({
+        ...onboarding,
+        paused: false,
+        currentStepId: stepId,
+      });
+    },
+    [tourSteps, onboarding, persistOnboarding]
+  );
+
+  const handleOpenTourFromStart = useCallback(() => {
+    setTourStep(0);
+    setTourOpen(true);
+    persistOnboarding({
+      ...onboarding,
+      paused: false,
+      currentStepId: 'welcome',
+    });
+  }, [onboarding, persistOnboarding]);
+
+  const handleResumeTour = useCallback(() => {
+    const idx = findStepIndexById(tourSteps, onboarding.currentStepId);
+    setTourStep(idx);
+    setTourOpen(true);
+    persistOnboarding({
+      ...onboarding,
+      paused: false,
+    });
+  }, [tourSteps, onboarding, persistOnboarding]);
+
+  const handleStartFeatureTour = useCallback(
+    (featureKey: string) => {
+      const idx = findFeatureStepIndex(tourSteps, featureKey);
+      const stepId = tourSteps[idx]?.id || 'welcome';
+      setTourStep(idx);
+      setTourOpen(true);
+      persistOnboarding({
+        ...onboarding,
+        paused: false,
+        currentStepId: stepId,
+      });
+    },
+    [tourSteps, onboarding, persistOnboarding]
+  );
+
+  const handleCloseTour = useCallback(
+    (markCompleted: boolean) => {
+      setTourOpen(false);
+      const currStepId = tourSteps[tourStep]?.id || onboarding.currentStepId;
+      persistOnboarding({
+        ...onboarding,
+        completed: markCompleted ? true : onboarding.completed,
+        paused: !markCompleted,
+        currentStepId: markCompleted ? 'settings-ready' : currStepId,
+      });
+    },
+    [tourSteps, tourStep, onboarding, persistOnboarding]
+  );
+
+  const handleOpenGuide = useCallback((tab: 'flow' | 'spotlights' | 'shortcuts' = 'flow') => {
+    setGuideTab(tab);
+    setGuideOpen(true);
+  }, []);
+
+  const handleToggleModule = useCallback(
+    (mod: 'academics' | 'agency' | 'finance') => {
+      const curr = os.profile.enabledModules;
+      const next = curr.includes(mod) ? curr.filter((m) => m !== mod) : [...curr, mod];
+      os.updateProfilePatch({ enabledModules: next }, false);
+    },
+    [os]
+  );
+
+  const handleQuickCreateInbox = useCallback(
+    async (title: string): Promise<boolean> => {
+      const res = await os.createVaultEntry({
+        kind: 'inbox',
+        title,
+        body: '',
+        topic: 'Brain Dump',
+        areaId: 'knowledge',
+        favorite: false,
+        status: 'to_review',
+        createdDate: toLocalIsoDate(),
+      });
+      return res.ok;
+    },
+    [os]
+  );
+
+  const handleQuickCreateProject = useCallback(
+    async (title: string, quarter: ProjectQuarter): Promise<boolean> => {
+      return os.createProject({
+        kind: 'project',
+        title,
+        purpose: '',
+        successCriteria: '',
+        domain: 'life',
+        areaId: 'personal_dev',
+        quarter,
+        status: 'in_progress',
+        actionSteps: [],
+        dueDate: '',
+      });
+    },
+    [os]
+  );
+
+  const handleQuickCreateTask = useCallback(
+    async (title: string, priority: TaskPriority = 'normal'): Promise<boolean> => {
+      return os.createTask({
+        title,
+        domain: 'life',
+        status: 'todo',
+        priority,
+        dueDate: toLocalIsoDate(),
+        areaId: 'personal_dev',
+        projectId: '',
+        isExam: false,
+      });
+    },
+    [os]
+  );
+
+  const handleQuickCreateEvent = useCallback(
+    async (title: string, startTime: string): Promise<boolean> => {
+      const [hStr, mStr] = startTime.split(':');
+      const startH = Number(hStr);
+      const endH = Number.isFinite(startH) ? Math.min(23, startH + 1) : 15;
+      const endTime = `${String(endH).padStart(2, '0')}:${mStr || '00'}`;
+      return os.createEvent({
+        title,
+        notes: 'Scheduled during FORMA walkthrough',
+        kind: 'event',
+        domain: 'life',
+        date: toLocalIsoDate(),
+        allDay: false,
+        startTime,
+        endTime,
+      });
+    },
+    [os]
+  );
+
+  const handleQuickCreateHabit = useCallback(
+    async (title: string, cue = ''): Promise<boolean> => {
+      const todayIso = toLocalIsoDate();
+      return os.createHabit({
+        title,
+        category: 'Daily',
+        polarity: 'good',
+        targetDaysPerMonth: 20,
+        completedDates: [todayIso],
+        trackingStartDate: todayIso,
+        missedDates: [],
+        cue,
+      });
+    },
+    [os]
+  );
+
+  const handleQuickCreateNote = useCallback(
+    async (title: string, body: string): Promise<boolean> => {
+      const res = await os.createVaultEntry({
+        kind: 'note',
+        title,
+        body: body ? `# ${title}\n\n${body}` : `# ${title}`,
+        topic: 'North Star',
+        areaId: 'knowledge',
+        favorite: true,
+        status: 'active',
+        createdDate: toLocalIsoDate(),
+      });
+      return res.ok;
+    },
+    [os]
+  );
+
+  // Detect live interactions performed directly inside spotlighted real UI components
+  const todayIso = toLocalIsoDate();
+  const liveCounts = useMemo(
+    () => ({
+      tasks: os.tasks.length,
+      inbox: os.vault.filter((v) => v.status === 'to_review' || v.kind === 'inbox').length,
+      projects: os.projects.length,
+      events: os.events.length,
+      habits: os.habits.length,
+      habitLogs: os.habits.reduce((sum, h) => sum + (h.completedDates.includes(todayIso) ? 1 : 0), 0),
+      notes: os.vault.filter((v) => v.kind !== 'contact' && v.kind !== 'inbox').length,
+      isDark,
+    }),
+    [os.tasks.length, os.vault, os.projects.length, os.events.length, os.habits, todayIso, isDark]
+  );
+  const liveCountsRef = useRef(liveCounts);
+  useEffect(() => {
+    liveCountsRef.current = liveCounts;
+  }, [liveCounts]);
+
+  const baselineCountsRef = useRef(liveCounts);
+  const activeTourStepId = tourOpen ? tourSteps[tourStep]?.id : null;
+
+  useEffect(() => {
+    if (!tourOpen || !activeTourStepId) return;
+    baselineCountsRef.current = liveCountsRef.current;
+  }, [tourOpen, activeTourStepId]);
+
+  useEffect(() => {
+    if (!tourOpen || !activeTourStepId) return;
+    const b = baselineCountsRef.current;
+    if ((activeTourStepId === 'overview-next' || activeTourStepId === 'work-tasks') && liveCounts.tasks > b.tasks) {
+      markTourStepDone(activeTourStepId);
+    } else if (activeTourStepId === 'overview-habits' && liveCounts.habitLogs > b.habitLogs) {
+      markTourStepDone('overview-habits');
+    } else if (activeTourStepId === 'inbox-capture' && liveCounts.inbox > b.inbox) {
+      markTourStepDone('inbox-capture');
+    } else if (activeTourStepId === 'work-projects' && liveCounts.projects > b.projects) {
+      markTourStepDone('work-projects');
+    } else if (activeTourStepId === 'work-calendar' && liveCounts.events > b.events) {
+      markTourStepDone('work-calendar');
+    } else if (
+      activeTourStepId === 'habits-matrix' &&
+      (liveCounts.habits > b.habits || liveCounts.habitLogs > b.habitLogs)
+    ) {
+      markTourStepDone('habits-matrix');
+    } else if (activeTourStepId === 'vault-workspace' && liveCounts.notes > b.notes) {
+      markTourStepDone('vault-workspace');
+    } else if (activeTourStepId === 'global-controls' && liveCounts.isDark !== b.isDark) {
+      markTourStepDone('global-controls');
+    }
+  }, [tourOpen, activeTourStepId, liveCounts, markTourStepDone]);
+
+  // Gently open or resume the guided tour for first-time / mid-tour users (paused stays closed)
+  useEffect(() => {
+    const ownerKey = `${os.mode}:${effectiveUid}`;
+    if (autoOpenedTourForOwnerRef.current === ownerKey || tourOpen) return;
+    if (!os.authReady || os.loadingCloud || os.mode === 'landing' || showLandingOverride) return;
+    if (onboarding.completed || onboarding.paused) return;
+    const skipAutoTour = new URLSearchParams(window.location.search).get('notour') === '1';
+    if (skipAutoTour) return;
+
+    const id = window.setTimeout(() => {
+      if (autoOpenedTourForOwnerRef.current === ownerKey) return;
+      autoOpenedTourForOwnerRef.current = ownerKey;
+      const resumeIdx = findStepIndexById(tourSteps, onboarding.currentStepId);
+      setTourStep(resumeIdx);
+      setTourOpen(true);
+    }, 450);
+    return () => window.clearTimeout(id);
+  }, [
+    os.authReady,
+    os.loadingCloud,
+    os.mode,
+    effectiveUid,
+    showLandingOverride,
+    onboarding.completed,
+    onboarding.paused,
+    onboarding.currentStepId,
+    tourOpen,
+    tourSteps,
+  ]);
+
+  // Global keyboard shortcuts (Cmd/Ctrl+K, Escape, plus single-key navigation when not typing)
+  useEffect(() => {
+    const isTypingTarget = (el: EventTarget | null) => {
+      if (!(el instanceof HTMLElement)) return false;
+      const tag = el.tagName.toLowerCase();
+      return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        if (os.mode === 'landing' || showLandingOverride) return;
+        e.preventDefault();
+        setSearchOpen((v) => !v);
+        return;
+      }
+      if (e.key === 'Escape') {
+        setSearchOpen(false);
+        setCaptureOpen(false);
+        setAuthModalOpen(false);
+        setGuideOpen(false);
+        setSyncModalOpen(false);
+        if (tourOpen) handleCloseTour(false);
+        return;
+      }
+      if (os.mode === 'landing' || showLandingOverride) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
+      if (searchOpen || captureOpen || authModalOpen || syncModalOpen || guideOpen || tourOpen) return;
+
+      const key = e.key.toLowerCase();
+      if (key === '?') {
+        e.preventDefault();
+        handleOpenGuide('shortcuts');
+      } else if (key === 'c') {
+        e.preventDefault();
+        setCaptureOpen(true);
+      } else if (key === 'd') {
+        e.preventDefault();
+        handleToggleTheme();
+      } else if (key === '1') handleSelectView('command');
+      else if (key === '2') handleSelectView('inbox');
+      else if (key === '3') handleSelectView('tasks');
+      else if (key === '4') handleSelectView('habits');
+      else if (key === '5') handleSelectView('vault');
+      else if (key === '6') handleSelectView('reset');
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    os.mode,
+    showLandingOverride,
+    searchOpen,
+    captureOpen,
+    authModalOpen,
+    syncModalOpen,
+    guideOpen,
+    tourOpen,
+    handleCloseTour,
+    handleOpenGuide,
+    handleSelectView,
+    handleToggleTheme,
+  ]);
+
+  const handleEnterPreview = useCallback(() => {
+    os.enterPreview();
+    setShowLandingOverride(false);
+    setAuthModalOpen(false);
+    handleSelectView('command');
+  }, [os, handleSelectView]);
+
+  const handleGoogleSignIn = useCallback(async () => {
+    const ok = await os.handleGoogleSignIn();
+    if (ok) {
+      setShowLandingOverride(false);
+      setAuthModalOpen(false);
+      handleSelectView('command');
+    }
+  }, [os, handleSelectView]);
+
+  const inboxCount = os.vault.filter((v) => v.status === 'to_review' || v.kind === 'inbox').length;
+  const hasPausedProgress = !onboarding.completed && onboarding.paused;
+  const pausedStepLabel =
+    tourSteps.find((s) => s.id === onboarding.currentStepId)?.sectionLabel || 'Walkthrough';
+
+  if (!os.authReady || os.loadingCloud) {
+    return (
+      <div className="min-h-screen bg-canvas text-ink flex items-center justify-center p-6">
+        <div className="text-center space-y-2">
+          <p className="font-display text-2xl font-semibold tracking-[0.08em] text-ink">FORMA</p>
+          <p className="text-xs font-mono text-ink-muted">Loading personal operating environment…</p>
+        </div>
+      </div>
+    );
+  }
+
+  const showingLanding = os.mode === 'landing' || showLandingOverride;
+
+  return (
+    <>
+      {showingLanding ? (
+        <PublicLanding
+          isAuthenticated={Boolean(os.user)}
+          isDark={isDark}
+          onToggleTheme={handleToggleTheme}
+          onOpenAuth={() => {
+            os.setAuthError(null);
+            setAuthModalOpen(true);
+          }}
+          onEnterPreview={handleEnterPreview}
+          onEnterWorkspace={() => {
+            setShowLandingOverride(false);
+            if (os.mode === 'landing') os.enterPreview();
+          }}
+        />
+      ) : (
+        <OsShell
+          activeView={activeView}
+          onSelectView={handleSelectView}
+          enabledModules={os.profile.enabledModules}
+          readingWidth={os.profile.readingWidth}
+          isDark={isDark}
+          onToggleTheme={handleToggleTheme}
+          onOpenSearch={() => setSearchOpen(true)}
+          onOpenCapture={() => setCaptureOpen(true)}
+          onOpenGuide={() => handleOpenGuide('flow')}
+          showResumeTour={hasPausedProgress && !tourOpen}
+          onResumeTour={handleResumeTour}
+          onOpenSync={() => setSyncModalOpen(true)}
+          onGoLanding={() => setShowLandingOverride(true)}
+          simpleMode={simpleMode}
+          saveState={os.saveState}
+          mode={os.mode === 'cloud' ? 'cloud' : 'preview'}
+          failedCount={os.failedOps.length}
+          inboxCount={inboxCount}
+        >
+          <AnimatePresence mode="wait" initial={false}>
+            <PageTransition
+              key={
+                activeView === 'projects' || activeView === 'tasks' || activeView === 'calendar'
+                  ? 'group-work'
+                  : activeView === 'habits' || activeView === 'health'
+                  ? 'group-habits'
+                  : activeView === 'vault' || activeView === 'contacts'
+                  ? 'group-vault'
+                  : activeView
+              }
+            >
+              {activeView === 'command' && (
+                <OverviewView
+                  displayName={os.profile.displayName}
+                  currencyCode={os.profile.currencyCode}
+                  gpaScale={os.profile.gpaScale}
+                  enabledModules={os.profile.enabledModules}
+                  scratchpad={os.profile.scratchpad}
+                  onChangeScratchpad={(val) => os.updateProfilePatch({ scratchpad: val }, true)}
+                  tasks={os.tasks}
+                  habits={os.habits}
+                  projects={os.projects}
+                  courses={os.courses}
+                  clients={os.clients}
+                  finance={os.finance}
+                  events={os.events}
+                  onSetTaskStatus={(id, status) => void os.setTaskStatus(id, status)}
+                  onToggleHabitToday={(habitId, iso) => void os.cycleHabitDate(habitId, iso, 'toggle')}
+                  onNavigate={handleSelectView}
+                  simpleMode={simpleMode}
+                  onToggleSimpleMode={() => handleSetSimpleMode(!simpleMode)}
+                  onOpenTour={hasPausedProgress ? handleResumeTour : handleOpenTourFromStart}
+                  onOpenGuide={() => handleOpenGuide('flow')}
+                  onOpenCapture={() => setCaptureOpen(true)}
+                  onQuickCreateTask={handleQuickCreateTask}
+                  onLoadStarterData={os.loadStarterData}
+                  tourCompleted={onboarding.completed}
+                  checklistDismissed={onboarding.dismissedChecklist}
+                  onDismissChecklist={() =>
+                    persistOnboarding({ ...onboarding, dismissedChecklist: true }, false)
+                  }
+                  onFocusStarted={() => {
+                    if (tourOpen && activeTourStepId === 'overview-focus') {
+                      markTourStepDone('overview-focus');
+                    }
+                  }}
+                  focusStartSignal={focusStartSignal}
+                />
+              )}
+
+              {activeView === 'inbox' && (
+                <InboxView
+                  vault={os.vault}
+                  pageState={os.pagination.vault}
+                  onLoadMore={() => void os.loadMoreCollection('vault')}
+                  onCreateInbox={os.createVaultEntry}
+                  onUpdateVault={(next) => os.updateVaultEntry(next, false)}
+                  onDeleteVault={(id) => void os.deleteVaultEntry(id)}
+                  onPromoteToTask={os.createTask}
+                  onPromoteToProject={os.createProject}
+                />
+              )}
+
+              {(activeView === 'projects' || activeView === 'tasks' || activeView === 'calendar') && (
+                <WorkView
+                  activeTab={activeView}
+                  onChangeTab={handleSelectView}
+                  projects={os.projects}
+                  tasks={os.tasks}
+                  events={os.events}
+                  habits={os.habits}
+                  courses={os.courses}
+                  clients={os.clients}
+                  projectsPage={os.pagination.projects}
+                  tasksPage={os.pagination.tasks}
+                  eventsPage={os.pagination.events}
+                  onLoadMoreProjects={() => void os.loadMoreCollection('projects')}
+                  onLoadMoreTasks={() => void os.loadMoreCollection('tasks')}
+                  onLoadMoreEvents={() => void os.loadMoreCollection('events')}
+                  onCreateProject={os.createProject}
+                  onUpdateProject={os.updateProject}
+                  onDeleteProject={os.deleteProject}
+                  onCreateTask={os.createTask}
+                  onUpdateTask={os.updateTask}
+                  onSetTaskStatus={os.setTaskStatus}
+                  onDeleteTask={os.deleteTask}
+                  onCreateEvent={os.createEvent}
+                  onUpdateEvent={os.updateEvent}
+                  onDeleteEvent={os.deleteEvent}
+                />
+              )}
+
+              {(activeView === 'habits' || activeView === 'health') && (
+                <HabitsHealthView
+                  activeTab={activeView}
+                  onChangeTab={handleSelectView}
+                  habits={os.habits}
+                  tasks={os.tasks}
+                  vault={os.vault}
+                  habitsPage={os.pagination.habits}
+                  onLoadMoreHabits={() => void os.loadMoreCollection('habits')}
+                  onCreateHabit={os.createHabit}
+                  onCycleHabitDate={os.cycleHabitDate}
+                  onDeleteHabit={os.deleteHabit}
+                  onCreateVaultEntry={os.createVaultEntry}
+                  onDeleteVaultEntry={os.deleteVaultEntry}
+                />
+              )}
+
+              {(activeView === 'vault' || activeView === 'contacts') && (
+                <VaultCrmView
+                  activeTab={activeView}
+                  onChangeTab={handleSelectView}
+                  vault={os.vault}
+                  editorFont={os.profile.editorFont}
+                  pageState={os.pagination.vault}
+                  onLoadMore={() => void os.loadMoreCollection('vault')}
+                  onCreateVault={os.createVaultEntry}
+                  onUpdateVault={os.updateVaultEntry}
+                  onDeleteVault={os.deleteVaultEntry}
+                />
+              )}
+
+              {activeView === 'student' && (
+                <AcademicsView
+                  courses={os.courses}
+                  tasks={os.tasks}
+                  gpaScale={os.profile.gpaScale}
+                  pageState={os.pagination.courses}
+                  onLoadMore={() => void os.loadMoreCollection('courses')}
+                  onCreateCourse={os.createCourse}
+                  onUpdateCourse={os.updateCourse}
+                  onDeleteCourse={os.deleteCourse}
+                />
+              )}
+
+              {activeView === 'agency' && (
+                <AgencyView
+                  clients={os.clients}
+                  currencyCode={os.profile.currencyCode}
+                  pageState={os.pagination.clients}
+                  onLoadMore={() => void os.loadMoreCollection('clients')}
+                  onCreateClient={os.createClient}
+                  onUpdateClient={os.updateClient}
+                  onDeleteClient={os.deleteClient}
+                />
+              )}
+
+              {activeView === 'finance' && (
+                <FinanceView
+                  entries={os.finance}
+                  currencyCode={os.profile.currencyCode}
+                  pageState={os.pagination.finance}
+                  onLoadMore={() => void os.loadMoreCollection('finance')}
+                  onCreateEntry={os.createFinanceEntry}
+                  onDeleteEntry={os.deleteFinanceEntry}
+                />
+              )}
+
+              {activeView === 'reset' && (
+                <ReviewView
+                  doneIds={os.profile.weeklyResetDoneIds}
+                  onToggleStep={os.toggleWeeklyResetStep}
+                  reflection={os.profile.weeklyReflection}
+                  onChangeReflection={(val) => os.updateProfilePatch({ weeklyReflection: val }, true)}
+                  projects={os.projects}
+                  tasks={os.tasks}
+                  habits={os.habits}
+                  events={os.events}
+                />
+              )}
+
+              {activeView === 'settings' && (
+                <OsSettingsView
+                  mode={os.mode === 'cloud' ? 'cloud' : 'preview'}
+                  userEmail={os.user?.email}
+                  profile={os.profile}
+                  tasks={os.tasks}
+                  habits={os.habits}
+                  projects={os.projects}
+                  courses={os.courses}
+                  clients={os.clients}
+                  finance={os.finance}
+                  vault={os.vault}
+                  events={os.events}
+                  pendingCleanup={os.pendingCleanup}
+                  onSetTheme={os.setTheme}
+                  onSetEditorFont={(editorFont) => os.updateProfilePatch({ editorFont })}
+                  onSetReadingWidth={(readingWidth) => os.updateProfilePatch({ readingWidth })}
+                  onChangeCurrency={os.changeCurrency}
+                  onSetGpaScale={os.setGpaScale}
+                  onToggleModule={os.toggleModule}
+                  onGoogleSignIn={() => {
+                    os.setAuthError(null);
+                    setAuthModalOpen(true);
+                  }}
+                  onRequestSignOut={() => void os.requestSignOut()}
+                  onScanRemoteConflicts={os.scanRemoteConflicts}
+                  onExecuteImport={os.executeImport}
+                  onRetryStaleCleanup={os.retryStaleCleanup}
+                  onLoadStarterData={os.loadStarterData}
+                  onResetPreview={os.resetPreview}
+                  simpleMode={simpleMode}
+                  onSetSimpleMode={handleSetSimpleMode}
+                  onOpenTour={handleOpenTourFromStart}
+                  onOpenGuide={() => handleOpenGuide('flow')}
+                />
+              )}
+            </PageTransition>
+          </AnimatePresence>
+
+          <UnifiedCaptureDialog
+            open={captureOpen}
+            currencyCode={os.profile.currencyCode}
+            onClose={() => setCaptureOpen(false)}
+            onCreateTask={os.createTask}
+            onCreateVault={os.createVaultEntry}
+            onCreateHabit={os.createHabit}
+            onCreateProject={os.createProject}
+            onCreateEvent={os.createEvent}
+            onCreateFinance={os.createFinanceEntry}
+          />
+
+          <CommandPaletteDialog
+            key={searchOpen ? 'cmd-open' : 'cmd-closed'}
+            open={searchOpen}
+            onClose={() => setSearchOpen(false)}
+            onNavigate={handleSelectView}
+            enabledModules={os.profile.enabledModules}
+            simpleMode={simpleMode}
+            tasks={os.tasks}
+            projects={os.projects}
+            courses={os.courses}
+            clients={os.clients}
+            vault={os.vault}
+            events={os.events}
+          />
+
+          <SyncStatusDialog
+            open={syncModalOpen}
+            failedOps={os.failedOps}
+            onClose={() => setSyncModalOpen(false)}
+            onRetryOp={(id) => void os.retryFailedOp(id)}
+            onDismissOp={os.dismissFailedOp}
+            onFlushNow={() => void os.flushPendingSaves()}
+          />
+
+          <SignOutGuardDialog
+            open={os.signOutBlockedOpen}
+            errorMessage={os.signOutErrorMsg}
+            failedOps={os.failedOps}
+            onClose={() => os.setSignOutBlockedOpen(false)}
+            onRetrySave={() => void os.requestSignOut()}
+            onDiscardAndSignOut={() => void os.finishSignOut()}
+          />
+
+          <GuideDialog
+            key={guideOpen ? `guide-${guideTab}` : 'guide-closed'}
+            open={guideOpen}
+            initialTab={guideTab}
+            onClose={() => setGuideOpen(false)}
+            simpleMode={simpleMode}
+            enabledModules={os.profile.enabledModules}
+            completedStepIds={onboarding.completedStepIds}
+            tourCompleted={onboarding.completed}
+            hasPausedProgress={hasPausedProgress}
+            pausedStepLabel={pausedStepLabel}
+            onResumeTour={handleResumeTour}
+            onRestartTour={handleOpenTourFromStart}
+            onStartFeatureTour={handleStartFeatureTour}
+            onNavigate={handleSelectView}
+          />
+
+          <OnboardingTour
+            open={tourOpen}
+            stepIndex={tourStep}
+            onStepChange={handleTourStepChange}
+            onClose={handleCloseTour}
+            onNavigate={handleSelectView}
+            simpleMode={simpleMode}
+            onSetSimpleMode={handleSetSimpleMode}
+            enabledModules={os.profile.enabledModules}
+            onToggleModule={handleToggleModule}
+            onApplyStarterPreset={handleApplyStarterPreset}
+            completedStepIds={onboarding.completedStepIds}
+            onMarkStepDone={markTourStepDone}
+            isDark={isDark}
+            onToggleTheme={handleToggleTheme}
+            onStartFocusPreview={() => setFocusStartSignal((n) => n + 1)}
+            onQuickCreateInbox={handleQuickCreateInbox}
+            onQuickCreateProject={handleQuickCreateProject}
+            onQuickCreateTask={handleQuickCreateTask}
+            onQuickCreateEvent={handleQuickCreateEvent}
+            onQuickCreateHabit={handleQuickCreateHabit}
+            onQuickCreateNote={handleQuickCreateNote}
+            onOpenSearch={() => setSearchOpen(true)}
+            isWorkspaceEmpty={
+              os.tasks.length === 0 && os.habits.length === 0 && os.projects.length === 0
+            }
+            onLoadStarterData={os.loadStarterData}
+          />
+        </OsShell>
+      )}
+
+      <AuthModal
+        open={authModalOpen}
+        signingIn={os.signingIn}
+        error={os.authError}
+        onClose={() => setAuthModalOpen(false)}
+        onGoogleSignIn={() => void handleGoogleSignIn()}
+        onEnterPreview={handleEnterPreview}
+      />
+
+      <ToastHost toasts={toasts} onDismiss={dismissToast} />
+    </>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <MotionConfig reducedMotion="user">
+        <FormaOrynApp />
+      </MotionConfig>
+    </ErrorBoundary>
+  );
+}

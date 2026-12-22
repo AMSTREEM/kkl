@@ -1,25 +1,8 @@
-import nextVitals from 'eslint-config-next/core-web-vitals'
-import tseslint from 'typescript-eslint'
+import firebaseRulesPlugin from '@firebase/eslint-plugin-security-rules';
 
-const eslintConfig = [
+export default [
   {
-    ignores: ['.next/**', 'node_modules/**', 'public/**'],
+    ignores: ['dist/**/*', 'node_modules/**/*', '.playwright-cli/**/*', 'src/**/*'],
   },
-  ...nextVitals,
-  ...tseslint.configs.recommended.map((config) => ({
-    ...config,
-    files: ['**/*.ts', '**/*.tsx'],
-  })),
-  {
-    files: ['**/*.ts', '**/*.tsx'],
-    rules: {
-      '@typescript-eslint/no-unused-vars': [
-        'warn',
-        { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
-      ],
-      '@typescript-eslint/no-explicit-any': 'warn',
-    },
-  },
-]
-
-export default eslintConfig
+  firebaseRulesPlugin.configs['flat/recommended'],
+];

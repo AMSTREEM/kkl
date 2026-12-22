@@ -1,0 +1,1602 @@
+import { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  Calendar as CalendarIcon,
+  ChevronLeft,
+  ChevronRight,
+  Columns3,
+  FolderKanban,
+  ListTodo,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  AgencyClient,
+  CalendarEventKind,
+  CollectionPageState,
+  DomainType,
+  HabitItem,
+  OsCalendarEvent,
+  ProjectKind,
+  ProjectOrGoal,
+  ProjectQuarter,
+  ProjectStatus,
+  StudentCourse,
+  TaskItem,
+  TaskPriority,
+  TaskStatus,
+} from '../../types/os';
+import {
+  addDaysIso,
+  calculateProjectProgress,
+  daysUntilIso,
+  getProjectActionStepIds,
+  LIFE_AREAS,
+  toLocalIsoDate,
+} from '../../core/osEngine';
+import { validateEventTimeRange } from '../../core/osValidation';
+import {
+  AnimatedCheck,
+  MOTION_EASE,
+  SlidingPillTabs,
+  SpotlightCard,
+  SpringProgressBar,
+  TACTILE_SPRING,
+} from '../MotionPrimitives';
+import { EmptyState, LoadMoreBar, MiniRing, SectionHeading } from './OsPrimitives';
+import { Button } from '../ui/button';
+import { Input } from '../ui/input';
+import { Label } from '../ui/label';
+import { Textarea } from '../ui/textarea';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../ui/dialog';
+import { cn } from '../../lib/utils';
+
+type WorkTab = 'projects' | 'tasks' | 'calendar';
+type CalendarMode = 'month' | 'week' | 'day' | 'agenda';
+type TaskLayoutMode = 'list' | 'board';
+type TaskQuickFilter = 'all' | 'today' | 'overdue' | 'exams';
+
+interface WorkViewProps {
+  activeTab: WorkTab;
+  onChangeTab: (tab: WorkTab) => void;
+  projects: ProjectOrGoal[];
+  tasks: TaskItem[];
+  events: OsCalendarEvent[];
+  habits: HabitItem[];
+  courses: StudentCourse[];
+  clients: AgencyClient[];
+  projectsPage: CollectionPageState;
+  tasksPage: CollectionPageState;
+  eventsPage: CollectionPageState;
+  onLoadMoreProjects: () => void;
+  onLoadMoreTasks: () => void;
+  onLoadMoreEvents: () => void;
+  onCreateProject: (input: Omit<ProjectOrGoal, 'id' | 'ownerId'>) => Promise<boolean>;
+  onUpdateProject: (next: ProjectOrGoal) => Promise<boolean>;
+  onDeleteProject: (id: string) => Promise<boolean>;
+  onCreateTask: (input: Omit<TaskItem, 'id' | 'ownerId'>) => Promise<boolean>;
+  onUpdateTask: (next: TaskItem) => Promise<boolean>;
+  onSetTaskStatus: (id: string, status: TaskStatus) => Promise<boolean>;
+  onDeleteTask: (id: string) => Promise<boolean>;
+  onCreateEvent: (input: Omit<OsCalendarEvent, 'id' | 'ownerId'>) => Promise<boolean>;
+  onUpdateEvent: (next: OsCalendarEvent) => Promise<boolean>;
+  onDeleteEvent: (id: string) => Promise<boolean>;
+}
+
+const SELECT_CLS =
+  'h-10 rounded-full border border-input bg-surface px-3.5 text-xs text-ink focus:outline-none focus:ring-2 focus:ring-ring';
+
+const KANBAN_COLUMNS: { id: TaskStatus; label: string }[] = [
+  { id: 'todo', label: 'To Do' },
+  { id: 'doing', label: 'In Progress' },
+  { id: 'done', label: 'Done' },
+];
+
+function buildMonthGrid(anchorIso: string): { iso: string; inMonth: boolean }[] {
+  const [y, m] = anchorIso.split('-').map(Number);
+  const first = new Date(y, m - 1, 1);
+  const startOffset = first.getDay();
+  const startDate = new Date(y, m - 1, 1 - startOffset);
+  return Array.from({ length: 42 }, (_, idx) => {
+    const dt = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + idx);
+    return {
+      iso: toLocalIsoDate(dt),
+      inMonth: dt.getMonth() === m - 1,
+    };
+  });
+}
+
+function getWeekDays(anchorIso: string): string[] {
+  const dt = new Date(anchorIso + 'T12:00:00');
+  const start = addDaysIso(anchorIso, -dt.getDay());
+  return Array.from({ length: 7 }, (_, i) => addDaysIso(start, i));
+}
+
+export function WorkView({
+  activeTab,
+  onChangeTab,
+  projects,
+  tasks,
+  events,
+  habits,
+  courses,
+  clients,
+  projectsPage,
+  tasksPage,
+  eventsPage,
+  onLoadMoreProjects,
+  onLoadMoreTasks,
+  onLoadMoreEvents,
+  onCreateProject,
+  onUpdateProject,
+  onDeleteProject,
+  onCreateTask,
+  onUpdateTask,
+  onSetTaskStatus,
+  onDeleteTask,
+  onCreateEvent,
+  onUpdateEvent,
+  onDeleteEvent,
+}: WorkViewProps) {
+  const todayIso = toLocalIsoDate();
+
+  // Projects state
+  const [quarterFilter, setQuarterFilter] = useState<ProjectQuarter | 'all'>('all');
+  const [projectModalOpen, setProjectModalOpen] = useState(false);
+  const [inlineStepDraft, setInlineStepDraft] = useState<Record<string, string>>({});
+  const [pTitle, setPTitle] = useState('');
+  const [pKind, setPKind] = useState<ProjectKind>('project');
+  const [pDomain, setPDomain] = useState<DomainType>('life');
+  const [pAreaId, setPAreaId] = useState('personal_dev');
+  const [pQuarter, setPQuarter] = useState<ProjectQuarter>('Q1');
+  const [pPurpose, setPPurpose] = useState('');
+  const [pCriteria, setPCriteria] = useState('');
+  const [pStepsText, setPStepsText] = useState('');
+  const [pDue, setPDue] = useState('');
+
+  // Tasks state
+  const [taskLayout, setTaskLayout] = useState<TaskLayoutMode>('list');
+  const [taskQuickFilter, setTaskQuickFilter] = useState<TaskQuickFilter>('all');
+  const [taskSearch, setTaskSearch] = useState('');
+  const [taskDomainFilter, setTaskDomainFilter] = useState<DomainType | 'all'>('all');
+  const [taskStatusFilter, setTaskStatusFilter] = useState<TaskStatus | 'open' | 'all'>('all');
+  const [taskProjectFilter, setTaskProjectFilter] = useState<string>('all');
+  const [quickTaskTitle, setQuickTaskTitle] = useState('');
+  const [quickTaskPriority, setQuickTaskPriority] = useState<TaskPriority>('normal');
+  const [quickTaskDomain, setQuickTaskDomain] = useState<DomainType>('life');
+  const [quickTaskDue, setQuickTaskDue] = useState(todayIso);
+  const [quickTaskExam, setQuickTaskExam] = useState(false);
+  const [quickTaskProject, setQuickTaskProject] = useState('');
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editingTaskTitle, setEditingTaskTitle] = useState('');
+  const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
+
+  // Calendar state
+  const [calMode, setCalMode] = useState<CalendarMode>('month');
+  const [calAnchor, setCalAnchor] = useState(todayIso);
+  const [calDirection, setCalDirection] = useState<1 | -1>(1);
+  const [selectedDayIso, setSelectedDayIso] = useState<string | null>(null);
+  const [evtModalOpen, setEvtModalOpen] = useState(false);
+  const [editingEvt, setEditingEvt] = useState<OsCalendarEvent | null>(null);
+  const [eTitle, setETitle] = useState('');
+  const [eNotes, setENotes] = useState('');
+  const [eKind, setEKind] = useState<CalendarEventKind>('event');
+  const [eDomain, setEDomain] = useState<DomainType>('life');
+  const [eDate, setEDate] = useState(todayIso);
+  const [eAllDay, setEAllDay] = useState(false);
+  const [eStart, setEStart] = useState('09:00');
+  const [eEnd, setEEnd] = useState('10:00');
+  const [eProjectId, setEProjectId] = useState('');
+  const [eCourseId, setECourseId] = useState('');
+  const [eClientId, setEClientId] = useState('');
+  const [evtError, setEvtError] = useState<string | null>(null);
+
+  const filteredProjects = useMemo(
+    () => (quarterFilter === 'all' ? projects : projects.filter((p) => p.quarter === quarterFilter)),
+    [projects, quarterFilter]
+  );
+
+  const filteredTasks = useMemo(
+    () =>
+      tasks
+        .filter((t) => (taskDomainFilter === 'all' ? true : t.domain === taskDomainFilter))
+        .filter((t) =>
+          taskLayout === 'board' || taskStatusFilter === 'all'
+            ? true
+            : taskStatusFilter === 'open'
+            ? t.status !== 'done'
+            : t.status === taskStatusFilter
+        )
+        .filter((t) => (taskProjectFilter === 'all' ? true : t.projectId === taskProjectFilter))
+        .filter((t) => {
+          if (taskQuickFilter === 'today') return t.dueDate === todayIso;
+          if (taskQuickFilter === 'overdue') return t.status !== 'done' && Boolean(t.dueDate) && t.dueDate < todayIso;
+          if (taskQuickFilter === 'exams') return t.isExam;
+          return true;
+        })
+        .filter((t) =>
+          taskSearch.trim()
+            ? t.title.toLowerCase().includes(taskSearch.toLowerCase()) ||
+              (t.notes ?? '').toLowerCase().includes(taskSearch.toLowerCase())
+            : true
+        )
+        .sort((a, b) => {
+          if (a.status === 'done' && b.status !== 'done') return 1;
+          if (b.status === 'done' && a.status !== 'done') return -1;
+          const rank = { now: 0, high: 1, normal: 2, quick: 3 };
+          return rank[a.priority] - rank[b.priority] || (a.dueDate || '9999').localeCompare(b.dueDate || '9999');
+        }),
+    [tasks, taskDomainFilter, taskStatusFilter, taskProjectFilter, taskQuickFilter, taskSearch, taskLayout, todayIso]
+  );
+
+  const monthGrid = useMemo(() => buildMonthGrid(calAnchor), [calAnchor]);
+  const weekDays = useMemo(() => getWeekDays(calAnchor), [calAnchor]);
+
+  const itemsForDate = (iso: string) => {
+    const dayEvts = events.filter((e) => e.date === iso);
+    const dayTasks = tasks.filter((t) => t.dueDate === iso);
+    const dayHabits = habits.filter((h) => h.completedDates.includes(iso));
+    return { dayEvts, dayTasks, dayHabits };
+  };
+
+  const openNewEventModal = (dateIso: string = calAnchor) => {
+    setEditingEvt(null);
+    setETitle('');
+    setENotes('');
+    setEKind('event');
+    setEDomain('life');
+    setEDate(dateIso);
+    setEAllDay(false);
+    setEStart('09:00');
+    setEEnd('10:00');
+    setEProjectId('');
+    setECourseId('');
+    setEClientId('');
+    setEvtError(null);
+    setEvtModalOpen(true);
+  };
+
+  const openEditEventModal = (evt: OsCalendarEvent) => {
+    setEditingEvt(evt);
+    setETitle(evt.title);
+    setENotes(evt.notes);
+    setEKind(evt.kind);
+    setEDomain(evt.domain);
+    setEDate(evt.date);
+    setEAllDay(evt.allDay);
+    setEStart(evt.startTime || '');
+    setEEnd(evt.endTime || '');
+    setEProjectId(evt.projectId || '');
+    setECourseId(evt.courseId || '');
+    setEClientId(evt.clientId || '');
+    setEvtError(null);
+    setEvtModalOpen(true);
+  };
+
+  const handleSaveEvent = async () => {
+    const cleanTitle = eTitle.trim();
+    if (!cleanTitle) {
+      setEvtError('Event title is required.');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(eDate)) {
+      setEvtError('Please choose a valid date.');
+      return;
+    }
+    const rangeErr = validateEventTimeRange(eAllDay, eStart, eEnd);
+    if (rangeErr) {
+      setEvtError(rangeErr);
+      return;
+    }
+    setEvtError(null);
+    const payload = {
+      title: cleanTitle,
+      notes: eNotes.trim(),
+      kind: eKind,
+      domain: eDomain,
+      date: eDate,
+      allDay: eAllDay,
+      startTime: eAllDay ? '' : eStart,
+      endTime: eAllDay ? '' : eEnd,
+      projectId: eProjectId,
+      courseId: eCourseId,
+      clientId: eClientId,
+    };
+    const ok = editingEvt
+      ? await onUpdateEvent({ ...editingEvt, ...payload })
+      : await onCreateEvent(payload);
+    if (!ok) return;
+    setEvtModalOpen(false);
+  };
+
+  const handleAddProject = async () => {
+    const clean = pTitle.trim();
+    if (!clean) return;
+    const steps = pStepsText
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 15);
+    const ok = await onCreateProject({
+      kind: pKind,
+      title: clean,
+      purpose: pPurpose.trim(),
+      successCriteria: pCriteria.trim(),
+      domain: pDomain,
+      areaId: pAreaId,
+      quarter: pQuarter,
+      status: 'in_progress',
+      actionSteps: steps,
+      dueDate: pDue,
+    });
+    if (!ok) return;
+    setPTitle('');
+    setPPurpose('');
+    setPCriteria('');
+    setPStepsText('');
+    setPDue('');
+    setProjectModalOpen(false);
+  };
+
+  const handleInlineAddStep = async (proj: ProjectOrGoal) => {
+    const raw = (inlineStepDraft[proj.id] ?? '').trim();
+    if (!raw || proj.actionSteps.length >= 25) return;
+    const existingIds = getProjectActionStepIds(proj);
+    const nextId = `${proj.id}-step-${Date.now().toString(36)}`;
+    const ok = await onUpdateProject({
+      ...proj,
+      actionSteps: [...proj.actionSteps, raw],
+      actionStepIds: [...existingIds, nextId],
+    });
+    if (!ok) return;
+    setInlineStepDraft((prev) => ({ ...prev, [proj.id]: '' }));
+  };
+
+  const handleAddTask = async () => {
+    const clean = quickTaskTitle.trim();
+    if (!clean) return;
+    const ok = await onCreateTask({
+      title: clean,
+      domain: quickTaskDomain,
+      status: 'todo',
+      priority: quickTaskPriority,
+      dueDate: quickTaskDue,
+      areaId:
+        quickTaskDomain === 'agency'
+          ? 'business_agency'
+          : quickTaskDomain === 'student'
+          ? 'studies'
+          : 'personal_dev',
+      projectId: quickTaskProject,
+      isExam: quickTaskExam,
+    });
+    if (!ok) return;
+    setQuickTaskTitle('');
+    setQuickTaskExam(false);
+  };
+
+  const commitInlineEdit = async (task: TaskItem) => {
+    const clean = editingTaskTitle.trim();
+    if (!clean || clean === task.title) {
+      setEditingTaskId(null);
+      return;
+    }
+    const ok = await onUpdateTask({ ...task, title: clean });
+    if (ok) setEditingTaskId(null);
+  };
+
+  const shiftAnchor = (dir: -1 | 1) => {
+    setCalDirection(dir);
+    if (calMode === 'month') {
+      const [y, m] = calAnchor.split('-').map(Number);
+      setCalAnchor(toLocalIsoDate(new Date(y, m - 1 + dir, 1)));
+    } else if (calMode === 'week') {
+      setCalAnchor(addDaysIso(calAnchor, dir * 7));
+    } else {
+      setCalAnchor(addDaysIso(calAnchor, dir));
+    }
+  };
+
+  const headerTitle = useMemo(() => {
+    const dt = new Date(calAnchor + 'T12:00:00');
+    if (calMode === 'month') return dt.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    if (calMode === 'week') return `Week of ${weekDays[0]}`;
+    if (calMode === 'day') return dt.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+    return 'Upcoming Agenda';
+  }, [calAnchor, calMode, weekDays]);
+
+  const overdueCount = useMemo(
+    () => tasks.filter((t) => t.status !== 'done' && Boolean(t.dueDate) && t.dueDate < todayIso).length,
+    [tasks, todayIso]
+  );
+
+  return (
+    <div>
+      <SectionHeading
+        eyebrow="Execution Engine"
+        title="Work"
+        description="Projects with inline milestones, list & Kanban task execution, and your unified calendar."
+        actions={
+          <div data-tour="work-tabs">
+            <SlidingPillTabs
+              layoutId="forma-work-tab-pill"
+              value={activeTab}
+              onChange={onChangeTab}
+              options={[
+                { id: 'projects', label: 'Projects', icon: FolderKanban },
+                { id: 'tasks', label: 'Tasks', icon: ListTodo, badge: overdueCount > 0 ? overdueCount : undefined },
+                { id: 'calendar', label: 'Calendar', icon: CalendarIcon },
+              ]}
+            />
+          </div>
+        }
+      />
+
+      <AnimatePresence mode="wait" initial={false}>
+        {/* PROJECTS TAB */}
+        {activeTab === 'projects' && (
+          <motion.div
+            key="tab-projects"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.2, ease: MOTION_EASE }}
+          >
+            <div data-tour="work-projects" className="flex flex-wrap items-center justify-between gap-3 mb-5">
+              <SlidingPillTabs
+                layoutId="forma-quarter-pill"
+                size="sm"
+                value={quarterFilter}
+                onChange={setQuarterFilter}
+                options={[
+                  { id: 'all', label: 'All Quarters' },
+                  { id: 'Q1', label: 'Q1' },
+                  { id: 'Q2', label: 'Q2' },
+                  { id: 'Q3', label: 'Q3' },
+                  { id: 'Q4', label: 'Q4' },
+                  { id: '2027', label: '2027' },
+                ]}
+              />
+              <Button onClick={() => setProjectModalOpen(true)}>
+                <Plus className="w-3.5 h-3.5" />
+                New Project / Goal
+              </Button>
+            </div>
+
+            {filteredProjects.length === 0 ? (
+              <EmptyState
+                title="No projects in this view"
+                description="Create a project, goal, or milestone with concrete action steps to track progress automatically."
+                action={<Button onClick={() => setProjectModalOpen(true)}>Create Project</Button>}
+              />
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {filteredProjects.map((proj) => {
+                  const progress = calculateProjectProgress(proj, tasks) ?? 0;
+                  const stepIds = getProjectActionStepIds(proj);
+                  const linkedTasks = tasks.filter((t) => t.projectId === proj.id);
+                  const dLeft = daysUntilIso(proj.dueDate, todayIso);
+                  return (
+                    <motion.div key={proj.id} layout transition={TACTILE_SPRING}>
+                      <SpotlightCard hoverLift className="p-6 h-full flex flex-col justify-between gap-4">
+                        <div>
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1">
+                              <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+                                {proj.kind} · {proj.domain} · {proj.quarter}
+                              </p>
+                              <h2 className="mt-1 font-display text-xl font-semibold text-ink">{proj.title}</h2>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <MiniRing percent={progress} size={44} stroke={4} />
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8 text-ink-muted hover:text-danger shrink-0"
+                                aria-label={`Delete ${proj.title}`}
+                                onClick={() => void onDeleteProject(proj.id)}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </Button>
+                            </div>
+                          </div>
+
+                          {proj.purpose && (
+                            <p className="mt-2 text-xs text-ink-secondary leading-relaxed">{proj.purpose}</p>
+                          )}
+                          {proj.successCriteria && (
+                            <p className="mt-1.5 text-[11px] font-mono text-ink-muted">
+                              Success: {proj.successCriteria}
+                            </p>
+                          )}
+
+                          <div className="mt-4">
+                            <div className="flex items-center justify-between text-[11px] font-mono text-ink-muted mb-1.5">
+                              <span>Execution Progress</span>
+                              <span className="tabular-nums text-ink">{progress}%</span>
+                            </div>
+                            <SpringProgressBar percent={progress} heightClass="h-2" />
+                          </div>
+
+                          {proj.actionSteps.length > 0 && (
+                            <ul className="mt-4 space-y-1.5">
+                              {proj.actionSteps.map((step, idx) => {
+                                const sid = stepIds[idx];
+                                const checked = (proj.completedActionStepIds ?? []).includes(sid);
+                                return (
+                                  <li key={sid}>
+                                    <motion.button
+                                      type="button"
+                                      whileTap={{ scale: 0.985 }}
+                                      onClick={() => {
+                                        const current = proj.completedActionStepIds ?? [];
+                                        const nextIds = checked
+                                          ? current.filter((x) => x !== sid)
+                                          : [...current, sid];
+                                        void onUpdateProject({
+                                          ...proj,
+                                          actionStepIds: stepIds,
+                                          completedActionStepIds: nextIds,
+                                        });
+                                      }}
+                                      className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-xl bg-canvas hover:bg-surface-muted transition-colors cursor-pointer"
+                                    >
+                                      <span
+                                        className={cn(
+                                          'w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors',
+                                          checked ? 'bg-accent border-accent text-accent-ink' : 'border-rule-strong'
+                                        )}
+                                      >
+                                        <AnimatedCheck checked={checked} className="w-2.5 h-2.5" />
+                                      </span>
+                                      <span className={cn('text-xs transition-colors', checked ? 'line-through text-ink-muted' : 'text-ink')}>
+                                        {step}
+                                      </span>
+                                    </motion.button>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          )}
+
+                          {/* Inline add action step */}
+                          <div className="mt-3 flex items-center gap-1.5">
+                            <Input
+                              value={inlineStepDraft[proj.id] ?? ''}
+                              onChange={(e) =>
+                                setInlineStepDraft((prev) => ({ ...prev, [proj.id]: e.target.value }))
+                              }
+                              onKeyDown={(e) => e.key === 'Enter' && void handleInlineAddStep(proj)}
+                              placeholder="Add action step…"
+                              className="min-h-0 h-9 py-1.5 text-xs flex-1"
+                              aria-label={`Add action step to ${proj.title}`}
+                            />
+                            <Button
+                              variant="outline"
+                              size="icon"
+                              className="h-9 w-9 shrink-0 rounded-xl"
+                              disabled={!(inlineStepDraft[proj.id] ?? '').trim()}
+                              onClick={() => void handleInlineAddStep(proj)}
+                              aria-label={`Save step for ${proj.title}`}
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+
+                        <div className="pt-3 border-t border-rule flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono text-[10px] text-ink-muted">
+                            {linkedTasks.length} linked task{linkedTasks.length === 1 ? '' : 's'}
+                            {proj.dueDate ? ` · Due ${proj.dueDate}` : ''}
+                            {dLeft !== null && proj.status !== 'completed' && (
+                              <span className={cn('ml-1', dLeft < 0 ? 'text-danger font-semibold' : '')}>
+                                ({dLeft < 0 ? `${Math.abs(dLeft)}d overdue` : dLeft === 0 ? 'Today' : `${dLeft}d left`})
+                              </span>
+                            )}
+                          </span>
+                          <select
+                            aria-label={`Status for ${proj.title}`}
+                            value={proj.status}
+                            onChange={(e) =>
+                              void onUpdateProject({ ...proj, status: e.target.value as ProjectStatus })
+                            }
+                            className="h-8 rounded-full border border-rule bg-canvas px-3 text-[11px] text-ink"
+                          >
+                            <option value="not_started">Not Started</option>
+                            <option value="in_progress">In Progress</option>
+                            <option value="on_hold">On Hold</option>
+                            <option value="completed">Completed</option>
+                          </select>
+                        </div>
+                      </SpotlightCard>
+                    </motion.div>
+                  );
+                })}
+              </div>
+            )}
+
+            <LoadMoreBar
+              label="projects"
+              loadedCount={projects.length}
+              pageState={projectsPage}
+              onLoadMore={onLoadMoreProjects}
+            />
+          </motion.div>
+        )}
+
+        {/* TASKS TAB */}
+        {activeTab === 'tasks' && (
+          <motion.div
+            key="tab-tasks"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.2, ease: MOTION_EASE }}
+            className="space-y-4"
+          >
+            <div data-tour="work-tasks">
+            <SpotlightCard className="p-5">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+                <Input
+                  value={quickTaskTitle}
+                  onChange={(e) => setQuickTaskTitle(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && void handleAddTask()}
+                  placeholder="Add a concrete next action…"
+                  className="md:col-span-4"
+                  aria-label="New task title"
+                />
+                <select
+                  value={quickTaskPriority}
+                  onChange={(e) => setQuickTaskPriority(e.target.value as TaskPriority)}
+                  className={cn(SELECT_CLS, 'md:col-span-2')}
+                  aria-label="Task priority"
+                >
+                  <option value="now">Now</option>
+                  <option value="high">High</option>
+                  <option value="normal">Normal</option>
+                  <option value="quick">Quick</option>
+                </select>
+                <select
+                  value={quickTaskDomain}
+                  onChange={(e) => setQuickTaskDomain(e.target.value as DomainType)}
+                  className={cn(SELECT_CLS, 'md:col-span-2')}
+                  aria-label="Task domain"
+                >
+                  <option value="life">Life</option>
+                  <option value="student">Academics</option>
+                  <option value="agency">Agency</option>
+                </select>
+                <Input
+                  type="date"
+                  value={quickTaskDue}
+                  onChange={(e) => setQuickTaskDue(e.target.value)}
+                  className="md:col-span-2"
+                  aria-label="Task due date"
+                />
+                <Button onClick={() => void handleAddTask()} disabled={!quickTaskTitle.trim()} className="md:col-span-2">
+                  <Plus className="w-3.5 h-3.5" />
+                  Add Task
+                </Button>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">
+                <label className="inline-flex items-center gap-1.5 text-ink-secondary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={quickTaskExam}
+                    onChange={(e) => setQuickTaskExam(e.target.checked)}
+                  />
+                  Mark as Exam
+                </label>
+                <select
+                  value={quickTaskProject}
+                  onChange={(e) => setQuickTaskProject(e.target.value)}
+                  className="h-8 rounded-full border border-rule bg-canvas px-3 text-[11px] text-ink"
+                  aria-label="Link task to project"
+                >
+                  <option value="">No linked project</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </SpotlightCard>
+            </div>
+
+            {/* Filter + Search + List/Board Switcher */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Input
+                    value={taskSearch}
+                    onChange={(e) => setTaskSearch(e.target.value)}
+                    placeholder="Search tasks…"
+                    className="h-9 pl-8 w-44 sm:w-52 text-xs"
+                    aria-label="Search tasks"
+                  />
+                </div>
+                <SlidingPillTabs
+                  layoutId="forma-task-quickfilter"
+                  size="sm"
+                  value={taskQuickFilter}
+                  onChange={setTaskQuickFilter}
+                  options={[
+                    { id: 'all', label: 'All' },
+                    { id: 'today', label: 'Today' },
+                    { id: 'overdue', label: 'Overdue', badge: overdueCount > 0 ? overdueCount : undefined },
+                    { id: 'exams', label: 'Exams' },
+                  ]}
+                />
+                {taskLayout === 'list' && (
+                  <select
+                    value={taskStatusFilter}
+                    onChange={(e) => setTaskStatusFilter(e.target.value as TaskStatus | 'open' | 'all')}
+                    className={cn(SELECT_CLS, 'h-9')}
+                    aria-label="Filter by task status"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="open">Open Only</option>
+                    <option value="todo">To Do</option>
+                    <option value="doing">In Progress</option>
+                    <option value="done">Completed</option>
+                  </select>
+                )}
+                <select
+                  value={taskDomainFilter}
+                  onChange={(e) => setTaskDomainFilter(e.target.value as DomainType | 'all')}
+                  className={cn(SELECT_CLS, 'h-9')}
+                  aria-label="Filter by task domain"
+                >
+                  <option value="all">All Domains</option>
+                  <option value="life">Life</option>
+                  <option value="student">Academics</option>
+                  <option value="agency">Agency</option>
+                </select>
+                <select
+                  value={taskProjectFilter}
+                  onChange={(e) => setTaskProjectFilter(e.target.value)}
+                  className={cn(SELECT_CLS, 'h-9')}
+                  aria-label="Filter by project"
+                >
+                  <option value="all">All Projects</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <SlidingPillTabs
+                layoutId="forma-task-layout-pill"
+                size="sm"
+                value={taskLayout}
+                onChange={setTaskLayout}
+                options={[
+                  { id: 'list', label: 'List', icon: ListTodo },
+                  { id: 'board', label: 'Board', icon: Columns3 },
+                ]}
+              />
+            </div>
+
+            <AnimatePresence mode="wait" initial={false}>
+              {taskLayout === 'list' ? (
+                <motion.div
+                  key="task-list"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.16 }}
+                >
+                  {filteredTasks.length === 0 ? (
+                    <EmptyState
+                      title="No matching tasks"
+                      description="Adjust your filters or add a new next action above."
+                    />
+                  ) : (
+                    <SpotlightCard className="divide-y divide-rule overflow-hidden">
+                      {filteredTasks.map((t) => {
+                        const projName = t.projectId ? projects.find((p) => p.id === t.projectId)?.title : null;
+                        const courseName = t.courseId ? courses.find((c) => c.id === t.courseId)?.code : null;
+                        const clientName = t.clientId ? clients.find((c) => c.id === t.clientId)?.company : null;
+                        const isOverdue = t.status !== 'done' && Boolean(t.dueDate) && t.dueDate < todayIso;
+                        const isEditing = editingTaskId === t.id;
+                        return (
+                          <motion.div
+                            key={t.id}
+                            layout
+                            transition={TACTILE_SPRING}
+                            className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          >
+                            <div className="flex items-start gap-3 min-w-0 flex-1">
+                              <motion.button
+                                type="button"
+                                whileTap={{ scale: 0.84 }}
+                                onClick={() =>
+                                  void onSetTaskStatus(
+                                    t.id,
+                                    t.status === 'todo' ? 'doing' : t.status === 'doing' ? 'done' : 'todo'
+                                  )
+                                }
+                                aria-label={`Cycle status for ${t.title}`}
+                                className={cn(
+                                  'mt-0.5 w-5 h-5 rounded-full border flex items-center justify-center shrink-0 cursor-pointer transition-colors',
+                                  t.status === 'done'
+                                    ? 'bg-accent border-accent text-accent-ink'
+                                    : t.status === 'doing'
+                                    ? 'border-accent bg-accent/15'
+                                    : 'border-rule-strong hover:border-ink'
+                                )}
+                              >
+                                {t.status === 'done' && <AnimatedCheck checked className="w-3 h-3" />}
+                                {t.status === 'doing' && <span className="w-2 h-2 rounded-full bg-accent" />}
+                              </motion.button>
+                              <div className="min-w-0 flex-1">
+                                {isEditing ? (
+                                  <Input
+                                    autoFocus
+                                    value={editingTaskTitle}
+                                    onChange={(e) => setEditingTaskTitle(e.target.value)}
+                                    onBlur={() => void commitInlineEdit(t)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') void commitInlineEdit(t);
+                                      if (e.key === 'Escape') setEditingTaskId(null);
+                                    }}
+                                    className="h-8 text-sm max-w-md"
+                                    aria-label="Edit task title"
+                                  />
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingTaskId(t.id);
+                                      setEditingTaskTitle(t.title);
+                                    }}
+                                    className="group inline-flex items-center gap-1.5 text-left cursor-pointer max-w-full"
+                                  >
+                                    <span
+                                      className={cn(
+                                        'text-sm font-medium transition-colors truncate',
+                                        t.status === 'done' ? 'line-through text-ink-muted' : 'text-ink'
+                                      )}
+                                    >
+                                      {t.title}
+                                    </span>
+                                    <Pencil className="w-3 h-3 text-ink-muted opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+                                  </button>
+                                )}
+                                <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px] uppercase text-ink-muted">
+                                  <span>{t.priority}</span>
+                                  <span>·</span>
+                                  <span>{t.domain}</span>
+                                  {t.isExam && (
+                                    <>
+                                      <span>·</span>
+                                      <span className="text-ink font-semibold">Exam</span>
+                                    </>
+                                  )}
+                                  {t.dueDate && (
+                                    <>
+                                      <span>·</span>
+                                      <span className={cn(isOverdue && 'text-danger font-semibold')}>
+                                        {t.dueDate}
+                                        {isOverdue ? ' (Overdue)' : ''}
+                                      </span>
+                                    </>
+                                  )}
+                                  {projName && (
+                                    <>
+                                      <span>·</span>
+                                      <span>{projName}</span>
+                                    </>
+                                  )}
+                                  {courseName && (
+                                    <>
+                                      <span>·</span>
+                                      <span>{courseName}</span>
+                                    </>
+                                  )}
+                                  {clientName && (
+                                    <>
+                                      <span>·</span>
+                                      <span>{clientName}</span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                              <select
+                                value={t.status}
+                                aria-label={`Set status for ${t.title}`}
+                                onChange={(e) => void onUpdateTask({ ...t, status: e.target.value as TaskStatus })}
+                                className="h-8 rounded-full border border-rule bg-canvas px-3 text-[11px] text-ink"
+                              >
+                                <option value="todo">To Do</option>
+                                <option value="doing">Doing</option>
+                                <option value="done">Done</option>
+                              </select>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8 text-ink-muted hover:text-danger"
+                                aria-label={`Delete ${t.title}`}
+                                onClick={() => void onDeleteTask(t.id)}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </Button>
+                            </div>
+                          </motion.div>
+                        );
+                      })}
+                    </SpotlightCard>
+                  )}
+                </motion.div>
+              ) : (
+                <motion.div
+                  key="task-board"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.16 }}
+                  className="grid grid-cols-1 md:grid-cols-3 gap-4"
+                >
+                  {KANBAN_COLUMNS.map((col, colIdx) => {
+                    const colTasks = filteredTasks.filter((t) => t.status === col.id);
+                    const isOver = dragOverCol === col.id;
+                    return (
+                      <div
+                        key={col.id}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          if (dragOverCol !== col.id) setDragOverCol(col.id);
+                        }}
+                        onDragLeave={() => setDragOverCol((curr) => (curr === col.id ? null : curr))}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const taskId = draggedTaskId || e.dataTransfer.getData('text/plain');
+                          setDraggedTaskId(null);
+                          setDragOverCol(null);
+                          if (taskId) void onSetTaskStatus(taskId, col.id);
+                        }}
+                        className={cn(
+                          'rounded-[28px] border p-4 min-h-[260px] transition-colors flex flex-col gap-3',
+                          isOver ? 'bg-surface border-accent' : 'bg-surface-elevated border-rule'
+                        )}
+                      >
+                        <div className="flex items-center justify-between px-1">
+                          <h3 className="font-display text-sm font-semibold text-ink">{col.label}</h3>
+                          <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-surface border border-rule text-ink-muted tabular-nums">
+                            {colTasks.length}
+                          </span>
+                        </div>
+
+                        {colTasks.length === 0 ? (
+                          <p className="text-[11px] font-mono text-ink-muted text-center py-8 border border-dashed border-rule rounded-2xl">
+                            Drop task here
+                          </p>
+                        ) : (
+                          <div className="space-y-2.5">
+                            {colTasks.map((t) => {
+                              const prevCol = colIdx > 0 ? KANBAN_COLUMNS[colIdx - 1].id : null;
+                              const nextCol = colIdx < KANBAN_COLUMNS.length - 1 ? KANBAN_COLUMNS[colIdx + 1].id : null;
+                              const isOverdue = t.status !== 'done' && Boolean(t.dueDate) && t.dueDate < todayIso;
+                              return (
+                                <motion.div
+                                  key={t.id}
+                                  layout
+                                  transition={TACTILE_SPRING}
+                                  draggable
+                                  onDragStart={(e) => {
+                                    setDraggedTaskId(t.id);
+                                    if ('dataTransfer' in e && e.dataTransfer) {
+                                      (e.dataTransfer as DataTransfer).setData('text/plain', t.id);
+                                    }
+                                  }}
+                                  onDragEnd={() => {
+                                    setDraggedTaskId(null);
+                                    setDragOverCol(null);
+                                  }}
+                                  className="rounded-2xl border border-rule bg-surface p-3.5 forma-card-shadow cursor-grab active:cursor-grabbing space-y-2.5"
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <p className={cn('text-xs font-medium leading-snug', t.status === 'done' ? 'line-through text-ink-muted' : 'text-ink')}>
+                                      {t.title}
+                                    </p>
+                                    <button
+                                      type="button"
+                                      onClick={() => void onDeleteTask(t.id)}
+                                      aria-label={`Delete ${t.title}`}
+                                      className="text-ink-muted hover:text-danger shrink-0 cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                  <div className="flex items-center justify-between gap-2">
+                                    <p className="font-mono text-[9px] uppercase text-ink-muted truncate">
+                                      {t.priority} · {t.domain}
+                                      {t.dueDate && (
+                                        <span className={cn(isOverdue && 'text-danger font-semibold')}>
+                                          {' '}· {t.dueDate.slice(5)}
+                                        </span>
+                                      )}
+                                    </p>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      {prevCol && (
+                                        <button
+                                          type="button"
+                                          onClick={() => void onSetTaskStatus(t.id, prevCol)}
+                                          aria-label={`Move ${t.title} back to ${prevCol}`}
+                                          className="w-6 h-6 rounded-full border border-rule bg-canvas flex items-center justify-center text-ink-secondary hover:text-ink cursor-pointer"
+                                        >
+                                          <ArrowLeft className="w-3 h-3" />
+                                        </button>
+                                      )}
+                                      {nextCol && (
+                                        <button
+                                          type="button"
+                                          onClick={() => void onSetTaskStatus(t.id, nextCol)}
+                                          aria-label={`Move ${t.title} forward to ${nextCol}`}
+                                          className="w-6 h-6 rounded-full border border-rule bg-canvas flex items-center justify-center text-ink-secondary hover:bg-accent hover:text-accent-ink hover:border-accent transition-colors cursor-pointer"
+                                        >
+                                          <ArrowRight className="w-3 h-3" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                </motion.div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <LoadMoreBar label="tasks" loadedCount={tasks.length} pageState={tasksPage} onLoadMore={onLoadMoreTasks} />
+          </motion.div>
+        )}
+
+        {/* CALENDAR TAB */}
+        {activeTab === 'calendar' && (
+          <motion.div
+            key="tab-calendar"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.2, ease: MOTION_EASE }}
+            className="space-y-4"
+          >
+            <div data-tour="work-calendar" className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="icon" onClick={() => shiftAnchor(-1)} aria-label="Previous period">
+                  <ChevronLeft className="w-4 h-4" />
+                </Button>
+                <h2 className="font-display text-lg font-semibold text-ink min-w-[180px] text-center">
+                  {headerTitle}
+                </h2>
+                <Button variant="outline" size="icon" onClick={() => shiftAnchor(1)} aria-label="Next period">
+                  <ChevronRight className="w-4 h-4" />
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setCalAnchor(todayIso)}>
+                  Today
+                </Button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <SlidingPillTabs
+                  layoutId="forma-cal-mode-pill"
+                  size="sm"
+                  value={calMode}
+                  onChange={setCalMode}
+                  options={[
+                    { id: 'month', label: 'Month' },
+                    { id: 'week', label: 'Week' },
+                    { id: 'day', label: 'Day' },
+                    { id: 'agenda', label: 'Agenda' },
+                  ]}
+                />
+                <Button onClick={() => openNewEventModal(calAnchor)}>
+                  <Plus className="w-3.5 h-3.5" />
+                  New Event
+                </Button>
+              </div>
+            </div>
+
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={`${calMode}-${calAnchor}`}
+                initial={{ opacity: 0, x: calDirection * 18 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: calDirection * -14 }}
+                transition={{ duration: 0.2, ease: MOTION_EASE }}
+              >
+                {calMode === 'month' && (
+                  <div className="space-y-4">
+                    <SpotlightCard className="p-3 sm:p-5 overflow-x-auto">
+                      <div className="grid grid-cols-7 gap-1 min-w-[600px]">
+                        {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
+                          <div key={d} className="pb-2 text-center font-mono text-[10px] uppercase text-ink-muted">
+                            {d}
+                          </div>
+                        ))}
+                        {monthGrid.map((cell) => {
+                          const { dayEvts, dayTasks, dayHabits } = itemsForDate(cell.iso);
+                          const isToday = cell.iso === todayIso;
+                          const isSelected = selectedDayIso === cell.iso;
+                          return (
+                            <div
+                              key={cell.iso}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => setSelectedDayIso(cell.iso === selectedDayIso ? null : cell.iso)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setSelectedDayIso(cell.iso === selectedDayIso ? null : cell.iso);
+                                }
+                              }}
+                              className={cn(
+                                'min-h-[92px] rounded-2xl border p-2 flex flex-col gap-1 transition-colors cursor-pointer',
+                                cell.inMonth ? 'bg-canvas border-rule hover:border-rule-strong' : 'bg-surface-elevated border-transparent opacity-50',
+                                isToday && 'ring-1 ring-accent',
+                                isSelected && 'bg-surface border-accent'
+                              )}
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className={cn('font-mono text-[11px] tabular-nums', isToday ? 'font-bold text-ink' : 'text-ink-muted')}>
+                                  {Number(cell.iso.slice(8))}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openNewEventModal(cell.iso);
+                                  }}
+                                  aria-label={`Add event on ${cell.iso}`}
+                                  className="text-ink-muted hover:text-ink cursor-pointer"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                              </div>
+                              {dayEvts.slice(0, 2).map((evt) => (
+                                <button
+                                  key={evt.id}
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openEditEventModal(evt);
+                                  }}
+                                  className="w-full text-left px-2 py-0.5 rounded-full bg-accent text-accent-ink text-[10px] truncate cursor-pointer"
+                                >
+                                  {evt.startTime ? `${evt.startTime} ` : ''}
+                                  {evt.title}
+                                </button>
+                              ))}
+                              {dayTasks.slice(0, 2).map((t) => (
+                                <div key={t.id} className="px-2 py-0.5 rounded-full bg-surface border border-rule text-[10px] text-ink truncate">
+                                  {t.isExam ? 'Exam: ' : ''}
+                                  {t.title}
+                                </div>
+                              ))}
+                              {dayHabits.length > 0 && (
+                                <span className="mt-auto font-mono text-[9px] text-ink-muted">
+                                  {dayHabits.length} habit{dayHabits.length === 1 ? '' : 's'}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </SpotlightCard>
+
+                    {/* Clickable Day Detail Drawer */}
+                    <AnimatePresence>
+                      {selectedDayIso && (() => {
+                        const { dayEvts, dayTasks, dayHabits } = itemsForDate(selectedDayIso);
+                        return (
+                          <motion.div
+                            initial={{ opacity: 0, y: 8 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: 6 }}
+                            transition={{ duration: 0.18 }}
+                          >
+                            <SpotlightCard className="p-5 space-y-3">
+                              <div className="flex items-center justify-between gap-2">
+                                <div>
+                                  <p className="font-mono text-[10px] uppercase text-ink-muted">Day Detail</p>
+                                  <h3 className="font-display text-lg font-semibold text-ink">
+                                    {new Date(`${selectedDayIso}T12:00:00`).toLocaleDateString('en-US', {
+                                      weekday: 'long',
+                                      month: 'long',
+                                      day: 'numeric',
+                                      year: 'numeric',
+                                    })}
+                                  </h3>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <Button size="sm" onClick={() => openNewEventModal(selectedDayIso)}>
+                                    <Plus className="w-3.5 h-3.5" />
+                                    Schedule Here
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-8 w-8"
+                                    aria-label="Close day detail"
+                                    onClick={() => setSelectedDayIso(null)}
+                                  >
+                                    <X className="w-4 h-4" />
+                                  </Button>
+                                </div>
+                              </div>
+                              {dayEvts.length === 0 && dayTasks.length === 0 && dayHabits.length === 0 ? (
+                                <p className="text-xs text-ink-muted">No events, tasks, or habits logged on this date.</p>
+                              ) : (
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                                  <div className="rounded-2xl bg-canvas border border-rule p-3 space-y-1.5">
+                                    <p className="font-mono text-[10px] uppercase text-ink-muted">Events ({dayEvts.length})</p>
+                                    {dayEvts.map((ev) => (
+                                      <button
+                                        key={ev.id}
+                                        type="button"
+                                        onClick={() => openEditEventModal(ev)}
+                                        className="block w-full text-left font-medium text-ink hover:underline truncate cursor-pointer"
+                                      >
+                                        {ev.allDay ? 'All day' : ev.startTime} · {ev.title}
+                                      </button>
+                                    ))}
+                                  </div>
+                                  <div className="rounded-2xl bg-canvas border border-rule p-3 space-y-1.5">
+                                    <p className="font-mono text-[10px] uppercase text-ink-muted">Tasks ({dayTasks.length})</p>
+                                    {dayTasks.map((tk) => (
+                                      <p key={tk.id} className={cn('truncate', tk.status === 'done' && 'line-through text-ink-muted')}>
+                                        {tk.isExam ? 'Exam: ' : ''}
+                                        {tk.title}
+                                      </p>
+                                    ))}
+                                  </div>
+                                  <div className="rounded-2xl bg-canvas border border-rule p-3 space-y-1.5">
+                                    <p className="font-mono text-[10px] uppercase text-ink-muted">Habits ({dayHabits.length})</p>
+                                    {dayHabits.map((hb) => (
+                                      <p key={hb.id} className="truncate text-ink">{hb.title}</p>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </SpotlightCard>
+                          </motion.div>
+                        );
+                      })()}
+                    </AnimatePresence>
+                  </div>
+                )}
+
+                {calMode === 'week' && (
+                  <div className="grid grid-cols-1 md:grid-cols-7 gap-3">
+                    {weekDays.map((iso) => {
+                      const { dayEvts, dayTasks, dayHabits } = itemsForDate(iso);
+                      return (
+                        <SpotlightCard key={iso} className="p-4 flex flex-col gap-2">
+                          <div className="flex items-center justify-between border-b border-rule pb-2">
+                            <span className="font-mono text-[11px] font-medium text-ink">
+                              {new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' })}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => openNewEventModal(iso)}
+                              aria-label={`Add event on ${iso}`}
+                              className="text-ink-muted hover:text-ink cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          {dayEvts.map((e) => (
+                            <button
+                              key={e.id}
+                              type="button"
+                              onClick={() => openEditEventModal(e)}
+                              className="text-left rounded-xl bg-accent text-accent-ink p-2 text-[11px] cursor-pointer"
+                            >
+                              <p className="font-medium truncate">{e.title}</p>
+                              <p className="font-mono text-[9px] opacity-80">{e.allDay ? 'All day' : `${e.startTime}–${e.endTime || ''}`}</p>
+                            </button>
+                          ))}
+                          {dayTasks.map((t) => (
+                            <div key={t.id} className="rounded-xl bg-canvas border border-rule p-2 text-[11px]">
+                              <p className="text-ink truncate">{t.title}</p>
+                              <p className="font-mono text-[9px] text-ink-muted">{t.isExam ? 'EXAM' : t.priority}</p>
+                            </div>
+                          ))}
+                          {dayHabits.length > 0 && (
+                            <p className="font-mono text-[10px] text-ink-muted mt-auto">{dayHabits.length} habit(s) logged</p>
+                          )}
+                        </SpotlightCard>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {calMode === 'day' && (
+                  <SpotlightCard className="p-6 space-y-4">
+                    {(() => {
+                      const { dayEvts, dayTasks, dayHabits } = itemsForDate(calAnchor);
+                      if (dayEvts.length === 0 && dayTasks.length === 0 && dayHabits.length === 0) {
+                        return <EmptyState title="Clear day" description="No events, tasks, or habits logged for this date." />;
+                      }
+                      return (
+                        <div className="space-y-3">
+                          {dayEvts.map((e) => (
+                            <button
+                              key={e.id}
+                              type="button"
+                              onClick={() => openEditEventModal(e)}
+                              className="w-full text-left flex items-center justify-between gap-3 rounded-2xl bg-accent text-accent-ink px-4 py-3 cursor-pointer"
+                            >
+                              <div>
+                                <p className="text-sm font-medium">{e.title}</p>
+                                <p className="font-mono text-[10px] opacity-80">
+                                  {e.kind} · {e.domain} {e.notes ? `· ${e.notes}` : ''}
+                                </p>
+                              </div>
+                              <span className="font-mono text-xs shrink-0">
+                                {e.allDay ? 'All day' : `${e.startTime}${e.endTime ? `–${e.endTime}` : ''}`}
+                              </span>
+                            </button>
+                          ))}
+                          {dayTasks.map((t) => (
+                            <div key={t.id} className="flex items-center justify-between gap-3 rounded-2xl bg-canvas border border-rule px-4 py-3">
+                              <div>
+                                <p className="text-sm font-medium text-ink">{t.title}</p>
+                                <p className="font-mono text-[10px] uppercase text-ink-muted">
+                                  {t.isExam ? 'Exam' : 'Task'} · {t.priority}
+                                </p>
+                              </div>
+                              <span className="font-mono text-xs text-ink-muted">{t.dueTime || t.status}</span>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })()}
+                  </SpotlightCard>
+                )}
+
+                {calMode === 'agenda' && (
+                  <SpotlightCard className="divide-y divide-rule">
+                    {events.length === 0 && tasks.filter((t) => t.dueDate).length === 0 ? (
+                      <div className="p-8 text-center text-xs text-ink-muted">No scheduled items yet.</div>
+                    ) : (
+                      [...events]
+                        .sort((a, b) => a.date.localeCompare(b.date) || (a.startTime || '').localeCompare(b.startTime || ''))
+                        .map((e) => (
+                          <button
+                            key={e.id}
+                            type="button"
+                            onClick={() => openEditEventModal(e)}
+                            className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-canvas transition-colors cursor-pointer"
+                          >
+                            <div>
+                              <p className="text-sm font-medium text-ink">{e.title}</p>
+                              <p className="font-mono text-[10px] uppercase text-ink-muted">
+                                {e.kind} · {e.domain}
+                              </p>
+                            </div>
+                            <span className="font-mono text-xs text-ink-secondary shrink-0">
+                              {e.date} · {e.allDay ? 'All day' : e.startTime || 'Timed'}
+                            </span>
+                          </button>
+                        ))
+                    )}
+                  </SpotlightCard>
+                )}
+              </motion.div>
+            </AnimatePresence>
+
+            <LoadMoreBar
+              label="calendar events"
+              loadedCount={events.length}
+              pageState={eventsPage}
+              onLoadMore={onLoadMoreEvents}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* New Project Modal */}
+      <Dialog open={projectModalOpen} onOpenChange={setProjectModalOpen}>
+        <DialogContent className="p-6 md:p-7">
+          <DialogHeader>
+            <DialogTitle>Create Project / Goal</DialogTitle>
+            <DialogDescription>Tie your outcome to concrete action steps and a target quarter.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 mt-3">
+            <div>
+              <Label htmlFor="proj-title">Title</Label>
+              <Input id="proj-title" value={pTitle} onChange={(e) => setPTitle(e.target.value)} className="mt-1" />
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <select value={pKind} onChange={(e) => setPKind(e.target.value as ProjectKind)} className={SELECT_CLS} aria-label="Kind">
+                <option value="project">Project</option>
+                <option value="goal">Goal</option>
+                <option value="milestone">Milestone</option>
+              </select>
+              <select value={pDomain} onChange={(e) => setPDomain(e.target.value as DomainType)} className={SELECT_CLS} aria-label="Domain">
+                <option value="life">Life</option>
+                <option value="student">Academics</option>
+                <option value="agency">Agency</option>
+              </select>
+              <select value={pQuarter} onChange={(e) => setPQuarter(e.target.value as ProjectQuarter)} className={SELECT_CLS} aria-label="Quarter">
+                <option value="Q1">Q1</option>
+                <option value="Q2">Q2</option>
+                <option value="Q3">Q3</option>
+                <option value="Q4">Q4</option>
+                <option value="2027">2027</option>
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <select value={pAreaId} onChange={(e) => setPAreaId(e.target.value)} className={SELECT_CLS} aria-label="Life Area">
+                {LIFE_AREAS.map((a) => (
+                  <option key={a.id} value={a.id}>{a.name}</option>
+                ))}
+              </select>
+              <Input type="date" value={pDue} onChange={(e) => setPDue(e.target.value)} aria-label="Due date" />
+            </div>
+            <Input value={pPurpose} onChange={(e) => setPPurpose(e.target.value)} placeholder="Purpose / why this matters" />
+            <Input value={pCriteria} onChange={(e) => setPCriteria(e.target.value)} placeholder="Success criteria" />
+            <Textarea
+              value={pStepsText}
+              onChange={(e) => setPStepsText(e.target.value)}
+              placeholder="Action steps (one per line)"
+              rows={3}
+            />
+          </div>
+          <DialogFooter className="mt-5">
+            <Button variant="ghost" onClick={() => setProjectModalOpen(false)}>Cancel</Button>
+            <Button onClick={() => void handleAddProject()} disabled={!pTitle.trim()}>Create</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Calendar Event Modal */}
+      <Dialog open={evtModalOpen} onOpenChange={setEvtModalOpen}>
+        <DialogContent className="p-6 md:p-7">
+          <DialogHeader>
+            <DialogTitle>{editingEvt ? 'Edit Event' : 'Schedule Event'}</DialogTitle>
+            <DialogDescription>Add time-blocked sessions, classes, deadlines, or reviews.</DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 mt-3">
+            {evtError && (
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-2xl border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-xs text-danger"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{evtError}</span>
+              </div>
+            )}
+
+            <div>
+              <Label htmlFor="evt-title">Title</Label>
+              <Input
+                id="evt-title"
+                value={eTitle}
+                onChange={(e) => setETitle(e.target.value)}
+                placeholder="Deep work block, seminar, client call…"
+                className="mt-1"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <Label htmlFor="evt-date">Date</Label>
+                <Input id="evt-date" type="date" value={eDate} onChange={(e) => setEDate(e.target.value)} className="mt-1" />
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 items-end">
+                <select value={eKind} onChange={(e) => setEKind(e.target.value as CalendarEventKind)} className={SELECT_CLS} aria-label="Event kind">
+                  <option value="event">Event</option>
+                  <option value="study">Study</option>
+                  <option value="deadline">Deadline</option>
+                  <option value="review">Review</option>
+                </select>
+                <select value={eDomain} onChange={(e) => setEDomain(e.target.value as DomainType)} className={SELECT_CLS} aria-label="Event domain">
+                  <option value="life">Life</option>
+                  <option value="student">Study</option>
+                  <option value="agency">Agency</option>
+                </select>
+              </div>
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer">
+              <input type="checkbox" checked={eAllDay} onChange={(e) => setEAllDay(e.target.checked)} />
+              All-day event
+            </label>
+
+            {!eAllDay && (
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <Label htmlFor="evt-start">Start Time</Label>
+                  <Input id="evt-start" type="time" value={eStart} onChange={(e) => setEStart(e.target.value)} className="mt-1" />
+                </div>
+                <div>
+                  <Label htmlFor="evt-end">End Time</Label>
+                  <Input id="evt-end" type="time" value={eEnd} onChange={(e) => setEEnd(e.target.value)} className="mt-1" />
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <select value={eProjectId} onChange={(e) => setEProjectId(e.target.value)} className={SELECT_CLS} aria-label="Linked project">
+                <option value="">No project</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>{p.title}</option>
+                ))}
+              </select>
+              <select value={eCourseId} onChange={(e) => setECourseId(e.target.value)} className={SELECT_CLS} aria-label="Linked course">
+                <option value="">No course</option>
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>{c.code}</option>
+                ))}
+              </select>
+              <select value={eClientId} onChange={(e) => setEClientId(e.target.value)} className={SELECT_CLS} aria-label="Linked client">
+                <option value="">No client</option>
+                {clients.map((cl) => (
+                  <option key={cl.id} value={cl.id}>{cl.company}</option>
+                ))}
+              </select>
+            </div>
+
+            <Textarea
+              value={eNotes}
+              onChange={(e) => setENotes(e.target.value)}
+              placeholder="Optional notes or location…"
+              rows={2}
+            />
+          </div>
+
+          <DialogFooter className="mt-5">
+            {editingEvt ? (
+              <Button
+                variant="destructiveOutline"
+                onClick={async () => {
+                  const ok = await onDeleteEvent(editingEvt.id);
+                  if (ok) setEvtModalOpen(false);
+                }}
+              >
+                Delete
+              </Button>
+            ) : (
+              <span />
+            )}
+            <div className="flex gap-2">
+              <Button variant="ghost" onClick={() => setEvtModalOpen(false)}>Cancel</Button>
+              <Button onClick={() => void handleSaveEvent()}>
+                {editingEvt ? 'Save Event' : 'Create Event'}
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

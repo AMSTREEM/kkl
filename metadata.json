@@ -1,0 +1,6 @@
+{
+  "name": "FORMA",
+  "description": "An editorial personal knowledge and workspace environment built around Folios, Shelves, and living Threads of linked thought.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

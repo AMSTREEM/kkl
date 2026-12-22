@@ -1,0 +1,358 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: var(--forma-canvas);
+  --color-surface: var(--forma-surface);
+  --color-surface-elevated: var(--forma-surface-elevated);
+  --color-surface-muted: var(--forma-surface-muted);
+  --color-rule: var(--forma-rule);
+  --color-rule-strong: var(--forma-rule-strong);
+  --color-ink: var(--forma-ink);
+  --color-ink-secondary: var(--forma-ink-secondary);
+  --color-ink-muted: var(--forma-ink-muted);
+  --color-accent: var(--forma-accent);
+  --color-accent-hover: var(--forma-accent-hover);
+  --color-accent-soft: var(--forma-accent-soft);
+  --color-accent-ink: var(--forma-accent-ink);
+  --color-invert: var(--forma-invert-bg);
+  --color-invert-ink: var(--forma-invert-ink);
+  --color-invert-muted: var(--forma-invert-muted);
+  --color-invert-rule: var(--forma-invert-rule);
+  --color-invert-chip: var(--forma-invert-chip);
+  --color-positive: var(--forma-positive);
+  --color-warning: var(--forma-warning);
+  --color-danger: var(--forma-danger);
+
+  /* shadcn/ui semantic token aliases mapped to FORMA palette */
+  --color-background: var(--forma-canvas);
+  --color-foreground: var(--forma-ink);
+  --color-card: var(--forma-surface);
+  --color-card-foreground: var(--forma-ink);
+  --color-popover: var(--forma-surface);
+  --color-popover-foreground: var(--forma-ink);
+  --color-primary: var(--forma-accent);
+  --color-primary-foreground: var(--forma-accent-ink);
+  --color-secondary: var(--forma-canvas);
+  --color-secondary-foreground: var(--forma-ink);
+  --color-muted: var(--forma-surface-muted);
+  --color-muted-foreground: var(--forma-ink-muted);
+  --color-destructive: var(--forma-danger);
+  --color-destructive-foreground: var(--forma-danger-ink);
+  --color-border: var(--forma-rule);
+  --color-input: var(--forma-rule-strong);
+  --color-ring: var(--forma-accent);
+}
+
+/* Light Monochrome — Porcelain & Obsidian */
+:root {
+  --forma-canvas: #ECECE8;
+  --forma-surface: #FFFFFF;
+  --forma-surface-elevated: #F8F8F6;
+  --forma-surface-muted: #E3E3DE;
+  --forma-rule: rgba(12, 12, 13, 0.09);
+  --forma-rule-strong: rgba(12, 12, 13, 0.22);
+  --forma-ink: #0B0B0C;
+  --forma-ink-secondary: #343439;
+  --forma-ink-muted: #595960;
+  --forma-accent: #0B0B0C;
+  --forma-accent-hover: #262629;
+  --forma-accent-soft: #E5E5E0;
+  --forma-accent-ink: #FFFFFF;
+
+  --forma-invert-bg: #0B0B0C;
+  --forma-invert-ink: #FAFAFA;
+  --forma-invert-muted: #B4B4BC;
+  --forma-invert-rule: rgba(255, 255, 255, 0.14);
+  --forma-invert-chip: rgba(255, 255, 255, 0.11);
+
+  --forma-positive: #0B0B0C;
+  --color-warning-fallback: #52525B;
+  --forma-warning: #713F12;
+  --forma-danger: #9F1239;
+  --forma-danger-ink: #FFFFFF;
+
+  --forma-chart-1: #0B0B0C;
+  --forma-chart-2: #4A4A50;
+  --forma-chart-3: #85858C;
+  --forma-chart-4: #C4C4C8;
+  --forma-chart-5: #DFDFDC;
+  --forma-dot: rgba(11, 11, 12, 0.085);
+  --forma-spotlight: rgba(11, 11, 12, 0.055);
+  --forma-spotlight-invert: rgba(255, 255, 255, 0.14);
+  --forma-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 14px 34px -24px rgba(11, 11, 12, 0.28);
+  --forma-shadow-float: 0 18px 44px -18px rgba(11, 11, 12, 0.22), 0 0 0 1px rgba(11, 11, 12, 0.08);
+  color-scheme: light;
+}
+
+/* Dark Monochrome — Void & Chalk */
+.dark {
+  --forma-canvas: #060607;
+  --forma-surface: #111113;
+  --forma-surface-elevated: #17171A;
+  --forma-surface-muted: #1D1D21;
+  --forma-rule: rgba(255, 255, 255, 0.1);
+  --forma-rule-strong: rgba(255, 255, 255, 0.24);
+  --forma-ink: #F5F5F3;
+  --forma-ink-secondary: #C4C4CC;
+  --forma-ink-muted: #92929D;
+  --forma-accent: #F5F5F3;
+  --forma-accent-hover: #DCDCD8;
+  --forma-accent-soft: #212126;
+  --forma-accent-ink: #08080A;
+
+  --forma-invert-bg: #F4F4F0;
+  --forma-invert-ink: #0A0A0B;
+  --forma-invert-muted: #52525A;
+  --forma-invert-rule: rgba(10, 10, 11, 0.14);
+  --forma-invert-chip: rgba(10, 10, 11, 0.08);
+
+  --forma-positive: #F5F5F3;
+  --forma-warning: #FDE68A;
+  --forma-danger: #FDA4AF;
+  --forma-danger-ink: #0A0A0B;
+
+  --forma-chart-1: #F5F5F3;
+  --forma-chart-2: #A6A6AE;
+  --forma-chart-3: #686872;
+  --forma-chart-4: #3D3D44;
+  --forma-chart-5: #232328;
+  --forma-dot: rgba(255, 255, 255, 0.07);
+  --forma-spotlight: rgba(255, 255, 255, 0.065);
+  --forma-spotlight-invert: rgba(10, 10, 11, 0.09);
+  --forma-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 20px 44px -26px rgba(0, 0, 0, 0.75);
+  --forma-shadow-float: 0 20px 52px -18px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.1);
+  color-scheme: dark;
+}
+
+html {
+  background-color: var(--forma-canvas);
+  color: var(--forma-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--forma-canvas);
+  color: var(--forma-ink);
+  margin: 0;
+  min-height: 100vh;
+}
+
+.forma-dot-canvas {
+  background-color: var(--forma-canvas);
+  background-image: radial-gradient(var(--forma-dot) 1.05px, transparent 1.05px);
+  background-size: 22px 22px;
+}
+
+.forma-card-shadow {
+  box-shadow: var(--forma-shadow-card);
+}
+
+.forma-float-shadow {
+  box-shadow: var(--forma-shadow-float);
+}
+
+@keyframes forma-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes forma-breathe {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.85;
+  }
+}
+
+@keyframes forma-sheen-drift {
+  0%, 100% {
+    transform: translate3d(-4%, -3%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(5%, 4%, 0) scale(1.08);
+  }
+}
+
+.forma-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: forma-marquee 34s linear infinite;
+}
+
+.forma-marquee:hover .forma-marquee-track {
+  animation-play-state: paused;
+}
+
+.forma-breathe-ring {
+  animation: forma-breathe 3.6s ease-in-out infinite;
+}
+
+.forma-ambient-sheen {
+  animation: forma-sheen-drift 14s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes forma-tour-pulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.035);
+    opacity: 0.22;
+  }
+}
+
+.forma-tour-pulse {
+  animation: forma-tour-pulse 2.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+:focus-visible {
+  outline: 2px solid var(--forma-accent);
+  outline-offset: 2px;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .forma-marquee-track,
+  .forma-breathe-ring,
+  .forma-ambient-sheen,
+  .forma-tour-pulse {
+    animation: none !important;
+  }
+}
+
+/* Soft minimal scrollbars */
+.forma-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.forma-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.forma-scroll::-webkit-scrollbar-thumb {
+  background: var(--forma-rule-strong);
+  border-radius: 999px;
+}
+
+/* Crisp minimal prose styling for Read & Split modes */
+.forma-prose h1 {
+  font-family: var(--font-display);
+  font-size: 1.4rem;
+  line-height: 1.22;
+  font-weight: 600;
+  margin-top: 1.35rem;
+  margin-bottom: 0.65rem;
+  letter-spacing: -0.025em;
+  color: var(--forma-ink);
+}
+.forma-prose h2 {
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  line-height: 1.3;
+  font-weight: 600;
+  margin-top: 1.5rem;
+  margin-bottom: 0.5rem;
+  letter-spacing: -0.015em;
+  color: var(--forma-ink);
+}
+.forma-prose h3 {
+  font-size: 1rem;
+  line-height: 1.4;
+  font-weight: 600;
+  margin-top: 1.25rem;
+  margin-bottom: 0.35rem;
+  color: var(--forma-ink);
+}
+.forma-prose p {
+  margin-top: 0;
+  margin-bottom: 1rem;
+  line-height: 1.72;
+  color: var(--forma-ink-secondary);
+}
+.forma-prose ul,
+.forma-prose ol {
+  margin-top: 0.25rem;
+  margin-bottom: 1.1rem;
+  padding-left: 1.35rem;
+  color: var(--forma-ink-secondary);
+}
+.forma-prose li {
+  margin-bottom: 0.35rem;
+  line-height: 1.65;
+}
+.forma-prose blockquote {
+  margin: 1.4rem 0;
+  padding: 1rem 1.25rem;
+  background-color: var(--forma-surface-muted);
+  border-radius: 20px;
+  font-size: 1rem;
+  line-height: 1.65;
+  font-style: italic;
+  color: var(--forma-ink);
+}
+.forma-prose pre {
+  margin: 1.25rem 0;
+  padding: 1rem 1.25rem;
+  background-color: var(--forma-surface-muted);
+  border: 1px solid var(--forma-rule);
+  border-radius: 18px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  line-height: 1.6;
+  color: var(--forma-ink);
+}
+.forma-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background-color: var(--forma-surface-muted);
+  padding: 0.14rem 0.42rem;
+  border-radius: 8px;
+  color: var(--forma-ink);
+}
+.forma-prose pre code {
+  background: transparent;
+  padding: 0;
+  font-size: inherit;
+}
+.forma-prose hr {
+  border: 0;
+  border-top: 1px solid var(--forma-rule);
+  margin: 2rem 0;
+}
