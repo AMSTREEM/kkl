@@ -25,6 +25,7 @@ import {
 import {
   AgencyClient,
   CurrencyCode,
+  EnvironmentConfig,
   FinanceEntry,
   GpaScale,
   HabitItem,
@@ -36,6 +37,7 @@ import {
   TaskStatus,
   WorkspaceView,
 } from '../../types/os';
+import { isCapabilityEnabled, isOverviewSectionVisible } from '../../core/environment';
 import {
   calculateAgencyMetrics,
   calculateAreaBalance,
@@ -95,6 +97,9 @@ interface OverviewViewProps {
   checklistDismissed?: boolean;
   onDismissChecklist?: () => void;
   onOpenGuide?: () => void;
+  onOpenArchitect?: () => void;
+  onOpenAi?: () => void;
+  environmentConfig?: EnvironmentConfig;
   onFocusStarted?: (taskId?: string | null) => void;
   focusStartSignal?: number;
   preferredFocusTaskId?: string | null;
@@ -192,6 +197,9 @@ export function OverviewView({
   checklistDismissed: controlledChecklistDismissed,
   onDismissChecklist,
   onOpenGuide,
+  onOpenArchitect,
+  onOpenAi,
+  environmentConfig,
   onFocusStarted,
   focusStartSignal = 0,
   preferredFocusTaskId = null,
@@ -329,9 +337,38 @@ export function OverviewView({
   );
 
   const goodHabits = useMemo(() => habits.filter((h) => h.polarity === 'good'), [habits]);
-  const showAcademics = isModuleEnabled(enabledModules, 'academics');
-  const showAgency = isModuleEnabled(enabledModules, 'agency');
-  const showFinance = isModuleEnabled(enabledModules, 'finance');
+  const habitsEnabled = environmentConfig ? isCapabilityEnabled(environmentConfig, 'habits') : true;
+  const showAcademics = environmentConfig
+    ? isCapabilityEnabled(environmentConfig, 'academics')
+    : isModuleEnabled(enabledModules, 'academics');
+  const showAgency = environmentConfig
+    ? isCapabilityEnabled(environmentConfig, 'agency')
+    : isModuleEnabled(enabledModules, 'agency');
+  const showFinance = environmentConfig
+    ? isCapabilityEnabled(environmentConfig, 'finance')
+    : isModuleEnabled(enabledModules, 'finance');
+
+  const showFocus = environmentConfig ? isOverviewSectionVisible(environmentConfig, 'focus') : true;
+  const showPriorities = environmentConfig ? isOverviewSectionVisible(environmentConfig, 'priorities') : true;
+  const showHabits = environmentConfig
+    ? isOverviewSectionVisible(environmentConfig, 'habits')
+    : habitsEnabled;
+  const showUpcoming = environmentConfig ? isOverviewSectionVisible(environmentConfig, 'upcoming') : !simpleMode;
+  const showLifeBalance = environmentConfig ? isOverviewSectionVisible(environmentConfig, 'lifeBalance') : !simpleMode;
+  const showProjects = environmentConfig ? isOverviewSectionVisible(environmentConfig, 'projects') : !simpleMode;
+  const showScratchpad = environmentConfig ? isOverviewSectionVisible(environmentConfig, 'scratchpad') : !simpleMode;
+
+  const row2Count = [showPriorities, showHabits, showUpcoming].filter(Boolean).length;
+  const row2Span = (kind: 'priorities' | 'habits' | 'upcoming') => {
+    if (row2Count === 1) return 'lg:col-span-12';
+    if (row2Count === 2) {
+      if (kind === 'priorities') return 'lg:col-span-7';
+      return showPriorities ? 'lg:col-span-5' : 'lg:col-span-6';
+    }
+    return kind === 'priorities' ? 'lg:col-span-5' : kind === 'habits' ? 'lg:col-span-3' : 'lg:col-span-4';
+  };
+  const row3Count = [showLifeBalance, showProjects, showScratchpad].filter(Boolean).length;
+  const row3Span = row3Count === 1 ? 'lg:col-span-12' : row3Count === 2 ? 'lg:col-span-6' : 'lg:col-span-4';
 
   const greeting =
     greetingHour < 12 ? 'Good morning' : greetingHour < 18 ? 'Good afternoon' : 'Good evening';
@@ -365,8 +402,10 @@ export function OverviewView({
 
   const checklistSteps = [
     { id: 'task', label: 'Add your first task', done: tasks.length > 0, action: () => (onOpenCapture ? onOpenCapture() : onNavigate('tasks')) },
-    { id: 'habit', label: 'Track one daily habit', done: habits.length > 0, action: () => onNavigate('habits') },
-    { id: 'tour', label: 'Run the 2-minute setup', done: tourCompleted, action: () => onOpenTour?.() },
+    habitsEnabled
+      ? { id: 'habit', label: 'Track one daily habit', done: habits.length > 0, action: () => onNavigate('habits') }
+      : { id: 'create', label: 'Open Create Studio', done: false, action: () => onNavigate('create') },
+    { id: 'tour', label: 'Personalise your environment', done: tourCompleted, action: () => (onOpenArchitect ? onOpenArchitect() : onOpenTour?.()) },
   ];
   const checklistDoneCount = checklistSteps.filter((s) => s.done).length;
   const showChecklist =
@@ -386,7 +425,9 @@ export function OverviewView({
   }> = simpleMode
     ? [
         { id: 'open-tasks', label: 'Open Tasks', value: openTasks.length, numeric: true, view: 'tasks' as WorkspaceView },
-        { id: 'habits-today', label: 'Habits Today', value: `${daily.habitsCompletedToday}/${daily.habitsTotal}`, view: 'habits' as WorkspaceView },
+        ...(habitsEnabled
+          ? [{ id: 'habits-today', label: 'Habits Today', value: `${daily.habitsCompletedToday}/${daily.habitsTotal}`, view: 'habits' as WorkspaceView }]
+          : [{ id: 'active-goals', label: 'Active Goals', value: projects.filter((p) => p.status !== 'completed').length, numeric: true, view: 'projects' as WorkspaceView }]),
       ]
     : [
         { id: 'open-tasks', label: 'Open Tasks', value: openTasks.length, numeric: true, view: 'tasks' as WorkspaceView },
@@ -482,9 +523,9 @@ export function OverviewView({
 
       {/* Row 1: Inverted Hero Today Card + Focus Studio */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <StaggerItem className="lg:col-span-8">
+        <StaggerItem className={showFocus ? 'lg:col-span-8' : 'lg:col-span-12'}>
           <div data-tour="hero-today" className="h-full">
-            <SpotlightCard inverted className="h-full p-7 md:p-9 flex flex-col justify-between gap-6">
+            <SpotlightCard inverted className="h-full p-6 sm:p-7 md:p-9 flex flex-col justify-between gap-6">
             {/* Subtle ambient drifting monochrome sheen */}
             <div
               data-spotlight="true"
@@ -507,8 +548,8 @@ export function OverviewView({
                   Today.
                 </h1>
                 <p className="mt-2.5 text-sm text-invert-muted">
-                  {displayName} — {daily.tasksCompletedToday}/{daily.tasksTotalToday} priority actions &amp;{' '}
-                  {daily.habitsCompletedToday}/{daily.habitsTotal} daily habits complete.
+                  {displayName} — {daily.tasksCompletedToday}/{daily.tasksTotalToday} priority actions
+                  {habitsEnabled ? ` & ${daily.habitsCompletedToday}/${daily.habitsTotal} daily habits` : ''} complete.
                 </p>
                 {overdueCount > 0 && (
                   <button
@@ -521,18 +562,41 @@ export function OverviewView({
                   </button>
                 )}
               </div>
-              <div className="flex flex-col items-end gap-3 shrink-0">
+              <div className="flex flex-col items-end gap-2.5 shrink-0">
                 <MiniRing percent={daily.overallPercent} size={82} stroke={6} inverted />
-                {onToggleSimpleMode && (
-                  <button
-                    type="button"
-                    onClick={onToggleSimpleMode}
-                    className="px-3 py-1 rounded-full bg-invert-chip border border-invert-rule font-mono text-[10px] uppercase tracking-[0.08em] text-invert-ink hover:opacity-85 transition-opacity cursor-pointer"
-                    title="Switch between Simple Focus and Full OS layout"
-                  >
-                    {simpleMode ? 'Simple View · Expand' : 'Full View · Simplify'}
-                  </button>
-                )}
+                <div className="flex flex-wrap justify-end gap-1.5">
+                  {onOpenArchitect && (
+                    <button
+                      type="button"
+                      onClick={onOpenArchitect}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-invert-chip border border-invert-rule font-mono text-[10px] uppercase tracking-[0.08em] text-invert-ink hover:opacity-85 transition-opacity cursor-pointer"
+                      title="Customise your environment with FORMA AI"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      Personalise
+                    </button>
+                  )}
+                  {onOpenAi && (
+                    <button
+                      type="button"
+                      onClick={onOpenAi}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-invert-chip border border-invert-rule font-mono text-[10px] uppercase tracking-[0.08em] text-invert-ink hover:opacity-85 transition-opacity cursor-pointer sm:hidden"
+                      title="Ask FORMA AI"
+                    >
+                      Ask AI
+                    </button>
+                  )}
+                  {onToggleSimpleMode && (
+                    <button
+                      type="button"
+                      onClick={onToggleSimpleMode}
+                      className="px-3 py-1 rounded-full bg-invert-chip border border-invert-rule font-mono text-[10px] uppercase tracking-[0.08em] text-invert-ink hover:opacity-85 transition-opacity cursor-pointer"
+                      title="Switch between Simple Focus and Full OS layout"
+                    >
+                      {simpleMode ? 'Expand' : 'Simplify'}
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -584,6 +648,7 @@ export function OverviewView({
         </StaggerItem>
 
         {/* Upgraded Focus Studio Card */}
+        {showFocus && (
         <StaggerItem className="lg:col-span-4">
           <div data-tour="focus-studio" className="h-full">
             <SpotlightCard className="h-full p-6 flex flex-col justify-between gap-4">
@@ -742,11 +807,14 @@ export function OverviewView({
           </SpotlightCard>
           </div>
         </StaggerItem>
+        )}
       </div>
 
-      {/* Row 2: Next Actions + Daily Habits (+ Upcoming Schedule in Full mode) */}
+      {/* Row 2: Next Actions + Daily Habits + Upcoming Schedule */}
+      {row2Count > 0 && (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <StaggerItem className={simpleMode ? 'lg:col-span-7' : 'lg:col-span-5'}>
+        {showPriorities && (
+        <StaggerItem className={row2Span('priorities')}>
           <div data-tour="next-actions" className="h-full">
             <SpotlightCard hoverLift className="h-full p-6">
               <div className="flex items-center justify-between mb-3.5">
@@ -837,8 +905,10 @@ export function OverviewView({
           </SpotlightCard>
           </div>
         </StaggerItem>
+        )}
 
-        <StaggerItem className={simpleMode ? 'lg:col-span-5' : 'lg:col-span-3'}>
+        {showHabits && (
+        <StaggerItem className={row2Span('habits')}>
           <div data-tour="overview-habits" className="h-full">
             <SpotlightCard hoverLift className="h-full p-6">
             <div className="flex items-center justify-between mb-4">
@@ -902,9 +972,10 @@ export function OverviewView({
             </SpotlightCard>
           </div>
         </StaggerItem>
+        )}
 
-        {!simpleMode && (
-          <StaggerItem className="lg:col-span-4">
+        {showUpcoming && (
+          <StaggerItem className={row2Span('upcoming')}>
             <SpotlightCard hoverLift className="h-full p-6">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="font-display text-lg font-semibold text-ink">Upcoming</h2>
@@ -954,12 +1025,14 @@ export function OverviewView({
           </StaggerItem>
         )}
       </div>
+      )}
 
       {/* Row 3: Secondary Insights (Calm compact layout until user has data) */}
-      {!simpleMode && (
+      {row3Count > 0 && (
         hasSecondaryActivity ? (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <StaggerItem className="lg:col-span-4">
+            {showLifeBalance && (
+            <StaggerItem className={row3Span}>
               <div data-tour="life-radar" className="h-full">
                 <SpotlightCard hoverLift className="h-full p-6">
                   <div className="flex items-center justify-between mb-2">
@@ -998,8 +1071,10 @@ export function OverviewView({
                 </SpotlightCard>
               </div>
             </StaggerItem>
+            )}
 
-            <StaggerItem className="lg:col-span-4">
+            {showProjects && (
+            <StaggerItem className={row3Span}>
               <SpotlightCard hoverLift className="h-full p-6">
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="font-display text-lg font-semibold text-ink">Active Projects</h2>
@@ -1047,8 +1122,10 @@ export function OverviewView({
                 )}
               </SpotlightCard>
             </StaggerItem>
+            )}
 
-            <StaggerItem className="lg:col-span-4">
+            {showScratchpad && (
+            <StaggerItem className={row3Span}>
               <div data-tour="scratchpad" className="h-full">
                 <SpotlightCard className="h-full p-6 flex flex-col">
                   <div className="flex items-center justify-between mb-3">
@@ -1065,6 +1142,7 @@ export function OverviewView({
                 </SpotlightCard>
               </div>
             </StaggerItem>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">

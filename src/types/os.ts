@@ -17,6 +17,20 @@ export type CurrencyCode =
 
 export type OptionalModuleId = 'academics' | 'agency' | 'finance';
 
+export type CapabilityId = 'habits' | 'health' | 'contacts' | 'academics' | 'agency' | 'finance';
+
+export type PrimaryDestination = 'overview' | 'organise' | 'knowledge' | 'create' | 'growth';
+
+export type OverviewSectionId =
+  | 'today'
+  | 'focus'
+  | 'priorities'
+  | 'upcoming'
+  | 'habits'
+  | 'projects'
+  | 'lifeBalance'
+  | 'scratchpad';
+
 export type WorkspaceView =
   | 'command'
   | 'inbox'
@@ -30,8 +44,73 @@ export type WorkspaceView =
   | 'agency'
   | 'finance'
   | 'vault'
+  | 'create'
   | 'reset'
   | 'settings';
+
+export interface EnvironmentConfig {
+  version: 1;
+  enabledCapabilities: CapabilityId[];
+  overviewSections: OverviewSectionId[];
+  defaultDestination: PrimaryDestination;
+  pace: 'simple' | 'full';
+  architectCompleted: boolean;
+  architectSummary?: string;
+  updatedAt: string;
+}
+
+export type AiProposedAction =
+  | {
+      type: 'create_task';
+      title: string;
+      priority?: TaskPriority;
+      dueDate?: string;
+      notes?: string;
+    }
+  | {
+      type: 'create_inbox';
+      title: string;
+      body?: string;
+    }
+  | {
+      type: 'create_project';
+      title: string;
+      purpose?: string;
+      kind?: ProjectKind;
+    }
+  | {
+      type: 'create_note';
+      title: string;
+      body?: string;
+      topic?: string;
+    }
+  | {
+      type: 'create_habit';
+      title: string;
+      cue?: string;
+    }
+  | {
+      type: 'update_environment';
+      summary: string;
+      enableCapabilities?: CapabilityId[];
+      disableCapabilities?: CapabilityId[];
+      overviewSections?: OverviewSectionId[];
+      pace?: 'simple' | 'full';
+    }
+  | {
+      type: 'navigate';
+      view: WorkspaceView;
+      label?: string;
+    };
+
+export interface AiEnvironmentProposal {
+  summary: string;
+  recommendedCapabilities: CapabilityId[];
+  recommendedOverviewSections: OverviewSectionId[];
+  pace: 'simple' | 'full';
+  reasoning: Array<{ capability: CapabilityId; reason: string }>;
+  suggestedFirstCapture?: string;
+}
 
 export type DomainType = 'life' | 'student' | 'agency';
 export type TaskStatus = 'todo' | 'doing' | 'done';

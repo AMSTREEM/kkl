@@ -13,8 +13,10 @@ import {
 } from 'lucide-react';
 import {
   AgencyClient,
+  CapabilityId,
   CurrencyCode,
   EditorFontPreference,
+  EnvironmentConfig,
   FinanceEntry,
   GpaScale,
   HabitItem,
@@ -23,6 +25,7 @@ import {
   OptionalModuleId,
   OsCalendarEvent,
   OsCollectionName,
+  OverviewSectionId,
   ProjectOrGoal,
   ReadingWidthPreference,
   StudentCourse,
@@ -31,6 +34,11 @@ import {
   UserProfileData,
   VaultEntry,
 } from '../../types/os';
+import {
+  CAPABILITY_CATALOG,
+  isCapabilityEnabled,
+  OVERVIEW_SECTION_CATALOG,
+} from '../../core/environment';
 import { SUPPORTED_CURRENCIES } from '../../core/osEngine';
 import {
   ImportValidationResult,
@@ -81,6 +89,10 @@ interface OsSettingsViewProps {
   onOpenTour?: () => void;
   onOpenFullTour?: () => void;
   onOpenGuide?: () => void;
+  environmentConfig?: EnvironmentConfig;
+  onToggleCapability?: (cap: CapabilityId) => void;
+  onToggleOverviewSection?: (section: OverviewSectionId) => void;
+  onOpenArchitect?: () => void;
 }
 
 const MODULE_META: { id: OptionalModuleId; label: string; desc: string }[] = [
@@ -120,6 +132,10 @@ export function OsSettingsView({
   onOpenTour,
   onOpenFullTour,
   onOpenGuide,
+  environmentConfig,
+  onToggleCapability,
+  onToggleOverviewSection,
+  onOpenArchitect,
 }: OsSettingsViewProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [validation, setValidation] = useState<ImportValidationResult | null>(null);
@@ -360,36 +376,137 @@ export function OsSettingsView({
         </SpotlightCard>
       </div>
 
-      {/* Optional Modules Toggle (Never deletes records!) */}
-      <SpotlightCard className="p-6">
-        <h2 className="font-display text-lg font-semibold text-ink mb-1">Optional Modules</h2>
-        <p className="text-xs text-ink-muted mb-4">
-          Hiding a module updates navigation visibility only — your stored records remain intact.
-        </p>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {MODULE_META.map((mod) => {
-            const enabled = profile.enabledModules.includes(mod.id);
-            return (
-              <button
-                key={mod.id}
-                type="button"
-                onClick={() => onToggleModule(mod.id)}
-                className={cn(
-                  'rounded-2xl border p-4 text-left transition-colors cursor-pointer',
-                  enabled
-                    ? 'bg-accent text-accent-ink border-accent'
-                    : 'bg-canvas text-ink border-rule hover:border-rule-strong'
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold">{mod.label}</span>
-                  <span className="font-mono text-[10px] uppercase">{enabled ? 'On' : 'Hidden'}</span>
-                </div>
-                <p className={cn('text-xs mt-1', enabled ? 'opacity-80' : 'text-ink-muted')}>{mod.desc}</p>
-              </button>
-            );
-          })}
+      {/* Personal Environment: Capabilities, Overview Sections & AI Architect (Never deletes records!) */}
+      <SpotlightCard className="p-6 space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div>
+            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
+              Personal Environment
+            </p>
+            <h2 className="mt-0.5 font-display text-lg font-semibold text-ink">
+              Capabilities &amp; Overview Layout
+            </h2>
+            <p className="text-xs text-ink-muted mt-1 max-w-xl">
+              Hiding updates visibility only — saved records remain intact and return whenever you switch a capability back on.
+            </p>
+            {environmentConfig?.architectSummary && (
+              <p className="mt-2 text-[11px] text-ink-secondary bg-canvas border border-rule rounded-2xl px-3.5 py-2 max-w-xl">
+                {environmentConfig.architectSummary}
+              </p>
+            )}
+          </div>
+          {onOpenArchitect && (
+            <Button size="sm" onClick={onOpenArchitect} className="shrink-0">
+              <Sparkles className="w-3.5 h-3.5" />
+              AI Environment Architect
+            </Button>
+          )}
         </div>
+
+        {environmentConfig && onToggleCapability ? (
+          <>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {CAPABILITY_CATALOG.map((cap) => {
+                const enabled = isCapabilityEnabled(environmentConfig, cap.id);
+                return (
+                  <button
+                    key={cap.id}
+                    type="button"
+                    onClick={() => onToggleCapability(cap.id)}
+                    className={cn(
+                      'rounded-2xl border p-4 text-left transition-colors cursor-pointer min-h-[96px]',
+                      enabled
+                        ? 'bg-accent text-accent-ink border-accent'
+                        : 'bg-canvas text-ink border-rule hover:border-rule-strong'
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold">{cap.label}</span>
+                      <span className="font-mono text-[10px] uppercase shrink-0">
+                        {enabled ? 'On' : 'Hidden'}
+                      </span>
+                    </div>
+                    <p className={cn('text-[10px] font-mono uppercase mt-1', enabled ? 'opacity-70' : 'text-ink-muted')}>
+                      Inside {cap.destination}
+                    </p>
+                    <p className={cn('text-xs mt-1.5 leading-relaxed', enabled ? 'opacity-85' : 'text-ink-muted')}>
+                      {cap.description}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {onToggleOverviewSection && (
+              <div className="pt-4 border-t border-rule space-y-3">
+                <div>
+                  <p className="text-xs font-semibold text-ink">Overview Sections</p>
+                  <p className="text-[11px] text-ink-muted mt-0.5">
+                    Choose which panels appear on your Overview screen. Daily Summary stays pinned as your anchor.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {OVERVIEW_SECTION_CATALOG.map((sec) => {
+                    const locked = sec.id === 'today';
+                    const capBlocked =
+                      sec.requiresCapability !== undefined &&
+                      !isCapabilityEnabled(environmentConfig, sec.requiresCapability);
+                    const active = !capBlocked && environmentConfig.overviewSections.includes(sec.id);
+                    return (
+                      <button
+                        key={sec.id}
+                        type="button"
+                        disabled={locked || capBlocked}
+                        title={
+                          locked
+                            ? 'Daily Summary stays visible on Overview'
+                            : capBlocked
+                            ? `Enable ${sec.requiresCapability} above first`
+                            : sec.description
+                        }
+                        onClick={() => onToggleOverviewSection(sec.id)}
+                        className={cn(
+                          'px-3.5 py-2 min-h-[38px] rounded-full border text-xs font-medium transition-colors',
+                          locked || capBlocked ? 'cursor-not-allowed opacity-55' : 'cursor-pointer',
+                          active
+                            ? 'bg-accent text-accent-ink border-accent'
+                            : 'bg-canvas text-ink-secondary border-rule hover:text-ink hover:border-rule-strong'
+                        )}
+                      >
+                        {sec.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {MODULE_META.map((mod) => {
+              const enabled = profile.enabledModules.includes(mod.id);
+              return (
+                <button
+                  key={mod.id}
+                  type="button"
+                  onClick={() => onToggleModule(mod.id)}
+                  className={cn(
+                    'rounded-2xl border p-4 text-left transition-colors cursor-pointer',
+                    enabled
+                      ? 'bg-accent text-accent-ink border-accent'
+                      : 'bg-canvas text-ink border-rule hover:border-rule-strong'
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold">{mod.label}</span>
+                    <span className="font-mono text-[10px] uppercase">{enabled ? 'On' : 'Hidden'}</span>
+                  </div>
+                  <p className={cn('text-xs mt-1', enabled ? 'opacity-80' : 'text-ink-muted')}>{mod.desc}</p>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </SpotlightCard>
 
       {/* Safe Data Portability (Merge & Stage-Verify-Prune Replace) */}

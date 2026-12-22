@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { BookOpen, CheckCircle2, Link2, Plus, Search, Star, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, BookOpen, CheckCircle2, Link2, Plus, Search, Star, Trash2, Users } from 'lucide-react';
 import {
   CollectionPageState,
   EditorFontPreference,
@@ -24,6 +24,7 @@ type EditorMode = 'write' | 'read' | 'split';
 interface VaultCrmViewProps {
   activeTab: VaultTab;
   onChangeTab: (tab: VaultTab) => void;
+  hideTabs?: boolean;
   vault: VaultEntry[];
   editorFont: EditorFontPreference;
   pageState: CollectionPageState;
@@ -36,6 +37,7 @@ interface VaultCrmViewProps {
 export function VaultCrmView({
   activeTab,
   onChangeTab,
+  hideTabs = false,
   vault,
   editorFont,
   pageState,
@@ -52,6 +54,7 @@ export function VaultCrmView({
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>('split');
+  const [mobileEditing, setMobileEditing] = useState(false);
 
   // CRM contact state
   const [crmSearch, setCrmSearch] = useState('');
@@ -149,13 +152,15 @@ export function VaultCrmView({
     });
     if (!res.ok) return;
     setSelectedId(res.entry.id);
-    setEditorMode('split');
+    setEditorMode('write');
+    setMobileEditing(true);
   };
 
   const handleNavigateWikilink = async (title: string) => {
     const existing = allNotes.find((n) => n.title.trim().toLowerCase() === title.trim().toLowerCase());
     if (existing) {
       setSelectedId(existing.id);
+      setMobileEditing(true);
     } else {
       await handleNewNote(title.trim());
     }
@@ -198,23 +203,25 @@ export function VaultCrmView({
   return (
     <div>
       <SectionHeading
-        eyebrow="Knowledge & Relationships"
-        title={activeTab === 'vault' ? 'Knowledge Vault' : 'Personal CRM'}
+        eyebrow="Knowledge"
+        title={activeTab === 'vault' ? 'Knowledge Vault' : 'People & Relationships'}
         description={
           activeTab === 'vault'
             ? 'Long-form Markdown notes with [[wikilinks]], automatic backlinks, reading estimates, and debounced cloud autosave.'
             : 'Structured contacts with organizations, follow-up cadence, urgency filtering, and last-contact tracking.'
         }
         actions={
-          <SlidingPillTabs
-            layoutId="forma-vault-tab-pill"
-            value={activeTab}
-            onChange={onChangeTab}
-            options={[
-              { id: 'vault', label: 'Vault', icon: BookOpen },
-              { id: 'contacts', label: 'Personal CRM', icon: Users, badge: dueFollowUpsCount > 0 ? dueFollowUpsCount : undefined },
-            ]}
-          />
+          hideTabs ? undefined : (
+            <SlidingPillTabs
+              layoutId="forma-vault-tab-pill"
+              value={activeTab}
+              onChange={onChangeTab}
+              options={[
+                { id: 'vault', label: 'Vault', icon: BookOpen },
+                { id: 'contacts', label: 'Personal CRM', icon: Users, badge: dueFollowUpsCount > 0 ? dueFollowUpsCount : undefined },
+              ]}
+            />
+          )
         }
       />
 
@@ -229,7 +236,12 @@ export function VaultCrmView({
           >
             <div data-tour="vault-workspace" className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               {/* List column */}
-              <SpotlightCard className="lg:col-span-4 p-4 flex flex-col gap-3 max-h-[740px]">
+              <SpotlightCard
+                className={cn(
+                  'lg:col-span-4 p-4 flex flex-col gap-3 max-h-[740px]',
+                  mobileEditing && selectedEntry ? 'hidden lg:flex' : 'flex'
+                )}
+              >
                 <div className="flex items-center gap-2">
                   <Input
                     value={search}
@@ -284,9 +296,12 @@ export function VaultCrmView({
                           layout
                           whileTap={{ scale: 0.985 }}
                           type="button"
-                          onClick={() => setSelectedId(entry.id)}
+                          onClick={() => {
+                            setSelectedId(entry.id);
+                            setMobileEditing(true);
+                          }}
                           className={cn(
-                            'w-full text-left rounded-2xl px-3.5 py-3 transition-colors cursor-pointer border',
+                            'w-full text-left rounded-2xl px-3.5 py-3 min-h-[52px] transition-colors cursor-pointer border',
                             active
                               ? 'bg-accent text-accent-ink border-accent'
                               : 'bg-canvas text-ink border-rule hover:border-rule-strong'
@@ -307,7 +322,12 @@ export function VaultCrmView({
               </SpotlightCard>
 
               {/* Editor column */}
-              <SpotlightCard className="lg:col-span-8 p-5 md:p-6 flex flex-col min-h-[560px]">
+              <SpotlightCard
+                className={cn(
+                  'lg:col-span-8 p-4 sm:p-5 md:p-6 flex flex-col min-h-[520px]',
+                  !mobileEditing && selectedEntry ? 'hidden lg:flex' : 'flex'
+                )}
+              >
                 {!selectedEntry ? (
                   <EmptyState
                     title="Select or create a note"
@@ -317,18 +337,28 @@ export function VaultCrmView({
                 ) : (
                   <>
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-rule">
-                      <SlidingPillTabs
-                        layoutId="forma-vault-editor-mode"
-                        size="sm"
-                        className="bg-canvas"
-                        value={editorMode}
-                        onChange={setEditorMode}
-                        options={[
-                          { id: 'write', label: 'Write' },
-                          { id: 'split', label: 'Split' },
-                          { id: 'read', label: 'Read' },
-                        ]}
-                      />
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setMobileEditing(false)}
+                          className="lg:hidden inline-flex items-center gap-1 px-3 py-1.5 min-h-[36px] rounded-full border border-rule bg-canvas text-xs font-medium text-ink cursor-pointer"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          Notes
+                        </button>
+                        <SlidingPillTabs
+                          layoutId="forma-vault-editor-mode"
+                          size="sm"
+                          className="bg-canvas"
+                          value={editorMode}
+                          onChange={setEditorMode}
+                          options={[
+                            { id: 'write', label: 'Write' },
+                            { id: 'split', label: 'Split' },
+                            { id: 'read', label: 'Read' },
+                          ]}
+                        />
+                      </div>
                       <div className="flex items-center gap-1.5">
                         <span className="hidden sm:inline font-mono text-[10px] text-ink-muted pr-2 tabular-nums">
                           {noteMeta.words} words · ~{noteMeta.readMins}m read

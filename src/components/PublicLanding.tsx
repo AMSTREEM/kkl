@@ -1,64 +1,43 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AnimatePresence,
+  motion,
+  MotionValue,
+  useReducedMotion,
+  useScroll,
+  useTransform,
+} from 'framer-motion';
+import {
+  Activity,
   ArrowRight,
   BookOpen,
   Calendar,
   Check,
-  Compass,
+  CheckSquare,
+  Feather,
   FolderKanban,
-  Inbox,
-  Layers,
+  LayoutGrid,
   Menu,
   Moon,
-  Pause,
-  Play,
-  RotateCcw,
   Sparkles,
   Sun,
   X,
 } from 'lucide-react';
 import { FormaMark } from './FormaMark';
-import { MarkdownView } from './MarkdownView';
-import {
-  ActivityDotMatrix,
-  CapsuleEqualizer,
-  DomainRadarChart,
-  MiniConstellation,
-  RadialProgress,
-} from './workspace/AnalyticsCharts';
 import {
   MOTION_EASE,
   MOTION_SPRING,
-  MagneticButton,
   ScrollProgressRail,
   SpotlightCard,
-  StaggerHeadline,
 } from './MotionPrimitives';
 import { MiniRing } from './os/OsPrimitives';
 import {
-  EXAMPLE_EVENTS,
   EXAMPLE_FOLIOS,
-  EXAMPLE_GOALS,
   EXAMPLE_HABITS,
   EXAMPLE_PROJECTS,
-  EXAMPLE_SHELVES,
   EXAMPLE_TASKS,
 } from '../core/seedData';
-import {
-  buildKnowledgeIndex,
-  estimateReadingMinutes,
-  normalizeTitleKey,
-} from '../core/knowledge';
-import { computeActivitySeries, computeWorkspaceMetrics } from '../core/analytics';
-import {
-  computeDomainBalance,
-  computeHabitStreak,
-  computeProjectProgress,
-  computeUnifiedRhythm,
-  formatShortDate,
-  toIsoDate,
-} from '../core/landingMetrics';
+import { cn } from '../lib/utils';
 
 interface PublicLandingProps {
   isAuthenticated: boolean;
@@ -69,140 +48,248 @@ interface PublicLandingProps {
   onEnterWorkspace: () => void;
 }
 
-type PillarKey = 'thinking' | 'learning' | 'creating' | 'organising' | 'developing';
-type WorkflowStepKey = 'thought' | 'capture' | 'organise' | 'schedule' | 'focus' | 'review';
-type ModePreview = 'simple' | 'full';
+type DestinationKey = 'overview' | 'organise' | 'knowledge' | 'create' | 'growth';
+type ProfilePresetKey = 'student' | 'creator' | 'founder' | 'minimalist';
+type JourneyStageKey = 'capture' | 'research' | 'plan' | 'write' | 'routine' | 'reflect';
 
-const PILLAR_META: Array<{
-  id: PillarKey;
+const NAV_LINKS: Array<{ id: string; label: string }> = [
+  { id: 'philosophy', label: 'Philosophy' },
+  { id: 'environment', label: 'Environment' },
+  { id: 'personalise', label: 'Personalise' },
+  { id: 'journey', label: 'Journey' },
+];
+
+const DESTINATIONS: Array<{
+  id: DestinationKey;
   label: string;
   headline: string;
   summary: string;
+  capabilities: string[];
+  icon: typeof LayoutGrid;
+  x: number;
+  y: number;
 }> = [
   {
-    id: 'thinking',
-    label: 'Thinking',
-    headline: 'Connected notes instead of buried folders.',
+    id: 'overview',
+    label: 'Overview',
+    headline: 'A clear sense of today before the day pulls at you.',
     summary:
-      'Write in plain Markdown with [[wikilinks]]. Ideas belong to multiple shelves and surface automatically through backlinks and a live constellation map.',
-  },
-  {
-    id: 'learning',
-    label: 'Learning',
-    headline: 'Reading notes that stay linked to your work.',
-    summary:
-      'Track courses, synthesize reading marginalia in your own words, and see your real writing cadence across the past two weeks.',
-  },
-  {
-    id: 'creating',
-    label: 'Creating',
-    headline: 'Projects and goals driven by finished steps.',
-    summary:
-      'Progress is computed directly from linked tasks and milestones. When you finish an action, the project ring moves with it.',
-  },
-  {
-    id: 'organising',
-    label: 'Organising',
-    headline: 'Commitments next to the time you actually have.',
-    summary:
-      'Prioritise concrete next actions and place deep-work blocks and deadlines straight onto a calm, uncluttered calendar.',
-  },
-  {
-    id: 'developing',
-    label: 'Developing',
-    headline: 'Steady rhythm without streak guilt.',
-    summary:
-      'Track daily habits, inspect your 130-day activity matrix, and review balance across all five pillars during a quiet weekly reset.',
-  },
-];
-
-const WORKFLOW_STEPS: Array<{
-  id: WorkflowStepKey;
-  step: string;
-  label: string;
-  surface: string;
-  title: string;
-  artifact: string;
-  body: string;
-}> = [
-  {
-    id: 'thought',
-    step: '01',
-    label: 'Thought',
-    surface: 'Anywhere',
-    title: 'An unfinished idea crosses your mind.',
-    artifact: '“Compare archival typography notes with the monograph outline”',
-    body: 'Instead of trusting memory or scattering sticky notes across apps, you give the thought a single place to land.',
-  },
-  {
-    id: 'capture',
-    step: '02',
-    label: 'Capture',
-    surface: 'Inbox · Quick Capture (C)',
-    title: 'Drop it into Inbox in seconds.',
-    artifact: 'Inbox · To review · “Tighten monograph section two transitions”',
-    body: 'Capture without deciding folders, tags, or dates yet. Clear your head first; structure comes second.',
+      'See where you stand, what deserves focus right now, and what is coming next — without a wall of widgets you never asked for.',
+    capabilities: ['Daily Summary', 'Focus Studio', 'Next Actions', 'Optional Balance View'],
+    icon: LayoutGrid,
+    x: 50,
+    y: 16,
   },
   {
     id: 'organise',
-    step: '03',
-    label: 'Task / Project',
-    surface: 'Work · Tasks & Projects',
-    title: 'Promote it when it matters.',
-    artifact: 'Task · High · Linked to Personal Systems Monograph',
-    body: 'One click turns an inbox item into a tracked task, a multi-step project, or a permanent note in your Vault.',
+    label: 'Organise',
+    headline: 'Commitments, projects, and time working as one.',
+    summary:
+      'Turn priorities into scheduled steps. Tasks feed project progress rings, and optional Client or Finance spaces sit cleanly inside when you need them.',
+    capabilities: ['Tasks & Board', 'Projects & Goals', 'Calendar', 'Clients · Finance'],
+    icon: CheckSquare,
+    x: 84,
+    y: 44,
   },
   {
-    id: 'schedule',
-    step: '04',
-    label: 'Schedule',
-    surface: 'Work · Calendar',
-    title: 'Give the work a place in time.',
-    artifact: 'Today · 09:30–11:30 · Deep Writing Block — Monograph',
-    body: 'Place focused sessions beside existing commitments and deadlines so your day reflects real capacity.',
+    id: 'knowledge',
+    label: 'Knowledge',
+    headline: 'Connected notes instead of buried folders.',
+    summary:
+      'Capture loose thoughts to Inbox, link ideas with [[wikilinks]], and keep optional Academics or People records alongside your reading notes.',
+    capabilities: ['Markdown Vault', 'Inbox Triage', 'People', 'Academics'],
+    icon: BookOpen,
+    x: 72,
+    y: 84,
   },
   {
-    id: 'focus',
-    step: '05',
-    label: 'Focus',
-    surface: 'Overview · Focus Studio',
-    title: 'Work calmly on one linked task.',
-    artifact: '25:00 Focus · Linked: Revise section two of Structures Over Folders',
-    body: 'Start a quiet countdown linked directly to the task in front of you. Mark it done when the session ends.',
+    id: 'create',
+    label: 'Create',
+    headline: 'A dedicated studio for turning research into finished work.',
+    summary:
+      'Pull directly from your connected notes, write in distraction-free Markdown, spawn next actions into Organise, and ship drafts with clarity.',
+    capabilities: ['Draft Studio', 'Wikilink Picker', 'Creative Pipeline', 'Publish Flow'],
+    icon: Feather,
+    x: 28,
+    y: 84,
   },
   {
-    id: 'review',
-    step: '06',
-    label: 'Review',
-    surface: 'Weekly Review',
-    title: 'Reflect, adjust, and begin clean.',
-    artifact: 'Weekly Reset · Momentum reviewed · Next week trimmed to 3 priorities',
-    body: 'Close each week by seeing what moved, pruning stale commitments, and starting Monday without backlog noise.',
+    id: 'growth',
+    label: 'Growth',
+    headline: 'Build steady momentum without streak guilt.',
+    summary:
+      'Track gentle daily habits, optional training notes, and a calm Weekly Review that helps you recalibrate without noise.',
+    capabilities: ['Habits & Routines', 'Health & Training', 'Weekly Review'],
+    icon: Activity,
+    x: 16,
+    y: 44,
   },
 ];
 
-const SIMPLE_NAV_ITEMS = [
-  { label: 'Overview', detail: 'Today ring, Focus Studio & priorities' },
-  { label: 'Work', detail: 'Projects, Tasks & Calendar' },
-  { label: 'Habits', detail: 'Daily consistency matrix' },
-  { label: 'Review', detail: 'Quiet weekly reset & reflection' },
-  { label: 'Settings', detail: 'Theme, export & walkthrough replay' },
+const FRAGMENTS: Array<{
+  label: string;
+  tag: string;
+  offsetX: number;
+  offsetY: number;
+  rotate: number;
+}> = [
+  { label: 'Loose ideas', tag: 'Notes app', offsetX: -260, offsetY: -120, rotate: -6 },
+  { label: 'Due Friday', tag: 'Task list', offsetX: 250, offsetY: -140, rotate: 5 },
+  { label: 'Course syllabus', tag: 'PDF folder', offsetX: -290, offsetY: 15, rotate: -4 },
+  { label: 'Project outline', tag: 'Docs tab', offsetX: 280, offsetY: 25, rotate: 4 },
+  { label: 'Morning walk', tag: 'Habit app', offsetX: -210, offsetY: 145, rotate: 3 },
+  { label: 'Meeting follow-up', tag: 'Email draft', offsetX: 220, offsetY: 135, rotate: -5 },
 ];
 
-const FULL_NAV_EXTRAS = [
-  { label: 'Inbox', detail: 'Rapid capture & triage queue' },
-  { label: 'Vault', detail: 'Markdown notes, [[wikilinks]] & backlinks' },
-  { label: 'Contacts', detail: 'People & relationship notes' },
-  { label: 'Health', detail: 'Workouts, sleep & energy logs' },
-  { label: 'Optional Modules', detail: 'Academics, Agency & Finance on demand' },
+const PRESETS: Record<
+  ProfilePresetKey,
+  {
+    label: string;
+    prompt: string;
+    summary: string;
+    capabilities: string[];
+    hidden: string[];
+    overviewSections: string[];
+  }
+> = {
+  student: {
+    label: 'Student',
+    prompt: 'I balance courses, reading notes, exam deadlines, and staying active.',
+    summary:
+      'Enables Academics and Health alongside Habits, surfaces Upcoming deadlines, and hides business tools so your week stays calm.',
+    capabilities: ['Habits & Routines', 'Health & Training', 'Academics & Courses'],
+    hidden: ['Client Pipeline', 'Personal Finance', 'People CRM'],
+    overviewSections: ['Daily Summary', 'Focus Studio', 'Next Actions', 'Upcoming Schedule', 'Daily Habits'],
+  },
+  creator: {
+    label: 'Creator',
+    prompt: 'I research deeply, write essays, and ship creative projects every month.',
+    summary:
+      'Pairs the Create Studio and Knowledge Vault with Active Projects and Scratchpad, keeping distractions tucked away.',
+    capabilities: ['Habits & Routines', 'People & Relationships'],
+    hidden: ['Academics', 'Client Pipeline', 'Personal Finance'],
+    overviewSections: ['Daily Summary', 'Focus Studio', 'Next Actions', 'Active Projects', 'Scratchpad'],
+  },
+  founder: {
+    label: 'Founder',
+    prompt: 'I manage clients, track cashflow, and want one calm daily command centre.',
+    summary:
+      'Unlocks Client Pipeline, Personal Finance, and People alongside your daily focus queue and upcoming schedule.',
+    capabilities: ['Habits & Routines', 'People & Relationships', 'Client Pipeline', 'Personal Finance'],
+    hidden: ['Academics', 'Health & Training'],
+    overviewSections: ['Daily Summary', 'Focus Studio', 'Next Actions', 'Upcoming Schedule', 'Active Projects', 'Domain Balance'],
+  },
+  minimalist: {
+    label: 'Minimalist',
+    prompt: 'Keep everything quiet — just my priorities, calendar, and one daily habit.',
+    summary:
+      'Hides every extra capability while keeping your saved data intact. Only what serves today stays visible on Overview.',
+    capabilities: ['Habits & Routines'],
+    hidden: ['Health', 'People', 'Academics', 'Client Pipeline', 'Personal Finance'],
+    overviewSections: ['Daily Summary', 'Next Actions', 'Daily Habits'],
+  },
+};
+
+const JOURNEY_STAGES: Array<{
+  id: JourneyStageKey;
+  destination: string;
+  label: string;
+  title: string;
+  description: string;
+  artifactTitle: string;
+  artifactBody: string;
+  nextAction: string;
+}> = [
+  {
+    id: 'capture',
+    destination: 'Knowledge · Inbox',
+    label: 'Capture Idea',
+    title: 'Get the thought out of your head in two seconds.',
+    description:
+      'Press C from anywhere or tap Quick Capture on mobile. Drop a loose note, task, or reference straight into Inbox without deciding where it lives yet.',
+    artifactTitle: 'Light & calm desks',
+    artifactBody: 'Why bright matte surfaces lower reading fatigue during long afternoon sessions.',
+    nextAction: 'Triage into Vault or Promote to Project',
+  },
+  {
+    id: 'research',
+    destination: 'Knowledge · Vault',
+    label: 'Research & Link',
+    title: 'Let ideas find each other naturally.',
+    description:
+      'Wrap concepts in [[wikilinks]]. FORMA tracks backlinks automatically so research stays connected across books, classes, and drafts.',
+    artifactTitle: 'Daylight as Structure',
+    artifactBody: 'Connects to [[Structures Over Folders]] and [[Archival Typography]] — 2 backlinks live.',
+    nextAction: 'Pull note directly into Create Studio',
+  },
+  {
+    id: 'plan',
+    destination: 'Organise · Projects',
+    label: 'Plan Project',
+    title: 'Break ambition into calm, finishable steps.',
+    description:
+      'Connect notes and milestones to a real project. Checking off an action step updates its completion ring everywhere automatically.',
+    artifactTitle: 'Personal Systems Monograph',
+    artifactBody: 'Target in 14 days · 3 linked research notes · next step scheduled today.',
+    nextAction: 'Open draft inside Create Studio',
+  },
+  {
+    id: 'write',
+    destination: 'Create · Draft Studio',
+    label: 'Write & Create',
+    title: 'Move from raw notes to finished work.',
+    description:
+      'Write in clean Markdown with live preview, insert references from Knowledge with one click, and send follow-up tasks straight to Organise.',
+    artifactTitle: 'Structures Over Folders — Draft',
+    artifactBody: 'Markdown split view with live reading estimate and Publish action when ready.',
+    nextAction: 'Keep steady momentum via Growth',
+  },
+  {
+    id: 'routine',
+    destination: 'Growth · Habits',
+    label: 'Build Routine',
+    title: 'Progress grows through gentle repetition.',
+    description:
+      'Anchor creative and study work to simple cues. Unlogged days stay neutral — FORMA supports consistency without guilt.',
+    artifactTitle: 'Write 250 Words Daily',
+    artifactBody: 'Cue: After lunch desk reset · one-tap check-in on Overview or Growth.',
+    nextAction: 'Close the loop in Weekly Review',
+  },
+  {
+    id: 'reflect',
+    destination: 'Growth · Weekly Review',
+    label: 'Reflect',
+    title: 'Reset the week with clarity, not catch-up anxiety.',
+    description:
+      'Review completed projects, clear loose Inbox thoughts, write a brief reflection, and begin next week intentionally.',
+    artifactTitle: 'Sunday Evening Reset',
+    artifactBody: 'Checklist + saved reflection tied to your real tasks, habits, and calendar.',
+    nextAction: 'Start the next cycle calm & focused',
+  },
 ];
 
-const NAV_LINKS = [
-  { href: '#system', label: 'System' },
-  { href: '#pillars', label: 'Pillars' },
-  { href: '#workflow', label: 'Workflow' },
-  { href: '#inside', label: 'Inside' },
-];
+function FragmentCard({
+  frag,
+  convergeFactor,
+}: {
+  frag: (typeof FRAGMENTS)[number];
+  convergeFactor: MotionValue<number>;
+}) {
+  const x = useTransform(convergeFactor, (v) => frag.offsetX * v);
+  const y = useTransform(convergeFactor, (v) => frag.offsetY * v);
+  const rotate = useTransform(convergeFactor, (v) => frag.rotate * v);
+  const opacity = useTransform(convergeFactor, [0, 0.25, 1], [0.22, 0.72, 1]);
+
+  return (
+    <motion.div
+      style={{ x, y, rotate, opacity }}
+      className="hidden sm:block absolute rounded-2xl border border-invert-rule bg-invert-chip px-4 py-2.5 text-left"
+    >
+      <p className="text-xs font-medium text-invert-ink">{frag.label}</p>
+      <p className="font-mono text-[10px] uppercase text-invert-muted">{frag.tag}</p>
+    </motion.div>
+  );
+}
 
 export function PublicLanding({
   isAuthenticated,
@@ -212,1176 +299,964 @@ export function PublicLanding({
   onEnterPreview,
   onEnterWorkspace,
 }: PublicLandingProps) {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [activePillar, setActivePillar] = useState<PillarKey>('thinking');
-  const [activeFolioId, setActiveFolioId] = useState<string>(EXAMPLE_FOLIOS[0].id);
-  const [workflowStep, setWorkflowStep] = useState<WorkflowStepKey>('thought');
-  const [modePreview, setModePreview] = useState<ModePreview>('simple');
+  const prefersReduced = useReducedMotion();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [activeNav, setActiveNav] = useState<string>('');
+  const [activeDest, setActiveDest] = useState<DestinationKey>('overview');
+  const [activePreset, setActivePreset] = useState<ProfilePresetKey>('creator');
+  const [activeStage, setActiveStage] = useState<JourneyStageKey>('capture');
 
-  // Local-only interactive state for the miniature hero Desk & Pillar demos
-  // (completely isolated from real user accounts and Firestore).
-  const [demoDoneTaskIds, setDemoDoneTaskIds] = useState<string[]>(() =>
-    EXAMPLE_TASKS.filter((t) => t.status === 'done').map((t) => t.id)
+  // Interactive Scene 04 cross-destination demo state (backed by real EXAMPLE_* data)
+  const demoProject = EXAMPLE_PROJECTS[0];
+  const initialDemoTasks = useMemo(
+    () =>
+      EXAMPLE_TASKS.filter((t) => t.projectId === demoProject.id).slice(0, 3).map((t, idx) => ({
+        id: t.id,
+        title: t.title,
+        done: idx === 0,
+      })),
+    [demoProject.id]
   );
-  const [demoHabitDoneIds, setDemoHabitDoneIds] = useState<string[]>(() => [
-    EXAMPLE_HABITS[0].id,
-    EXAMPLE_HABITS[1].id,
-  ]);
-  const [focusSeconds, setFocusSeconds] = useState(25 * 60);
-  const [focusRunning, setFocusRunning] = useState(false);
-  const [learningChecks, setLearningChecks] = useState<string[]>(['ch4', 'critique']);
+  const [demoTasks, setDemoTasks] = useState(initialDemoTasks);
+  const [demoHabits, setDemoHabits] = useState(() =>
+    EXAMPLE_HABITS.slice(0, 3).map((h, idx) => ({
+      id: h.id,
+      title: h.title,
+      cue: h.cue,
+      doneToday: idx === 0,
+    }))
+  );
+  const [selectedFolioId, setSelectedFolioId] = useState(EXAMPLE_FOLIOS[0]?.id || '');
 
-  useEffect(() => {
-    if (!focusRunning) return;
-    const id = window.setInterval(() => {
-      setFocusSeconds((prev) => {
-        if (prev <= 1) {
-          setFocusRunning(false);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [focusRunning]);
+  const selectedFolio =
+    EXAMPLE_FOLIOS.find((f) => f.id === selectedFolioId) ?? EXAMPLE_FOLIOS[0];
+  const demoPercent =
+    demoTasks.length > 0
+      ? Math.round((demoTasks.filter((t) => t.done).length / demoTasks.length) * 100)
+      : 0;
 
+  // Scroll-linked refs for atmospheric Scene 01 parallax & Scene 02 convergence
+  const heroRef = useRef<HTMLElement>(null);
+  const problemRef = useRef<HTMLElement>(null);
+  const { scrollYProgress: heroScroll } = useScroll({
+    target: heroRef,
+    offset: ['start start', 'end start'],
+  });
+  const { scrollYProgress: problemScroll } = useScroll({
+    target: problemRef,
+    offset: ['start end', 'center center'],
+  });
+
+  const gridY = useTransform(heroScroll, [0, 1], [0, prefersReduced ? 0 : 80]);
+  const convergeFactor = useTransform(problemScroll, [0.1, 0.9], [prefersReduced ? 0 : 1, 0]);
+  const anchorScale = useTransform(problemScroll, [0.2, 0.9], [prefersReduced ? 1 : 0.9, 1]);
+
+  // Close mobile drawer on Escape
   useEffect(() => {
-    if (!mobileMenuOpen) return;
+    if (!menuOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMobileMenuOpen(false);
+      if (e.key === 'Escape') setMenuOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mobileMenuOpen]);
+  }, [menuOpen]);
 
-  const todayIso = toIsoDate();
-  const index = useMemo(() => buildKnowledgeIndex(EXAMPLE_FOLIOS), []);
-  const metrics = useMemo(
-    () => computeWorkspaceMetrics(EXAMPLE_FOLIOS, EXAMPLE_SHELVES, index.edges),
-    [index.edges]
-  );
-  const activity = useMemo(() => computeActivitySeries(EXAMPLE_FOLIOS, 14), []);
-  const domainBalance = useMemo(
-    () =>
-      computeDomainBalance({
-        folios: EXAMPLE_FOLIOS,
-        projects: EXAMPLE_PROJECTS,
-        goals: EXAMPLE_GOALS,
-        tasks: EXAMPLE_TASKS,
-        habits: EXAMPLE_HABITS,
-        events: EXAMPLE_EVENTS,
-      }),
-    []
-  );
-  const rhythm = useMemo(
-    () => computeUnifiedRhythm(EXAMPLE_FOLIOS, EXAMPLE_HABITS, EXAMPLE_TASKS, 130, todayIso),
-    [todayIso]
-  );
-  const heatmapAdapter = useMemo(
-    () =>
-      rhythm.map((d) => ({
-        isoDate: d.isoDate,
-        label: d.label,
-        words: d.count,
-        folios: d.count,
-        level: d.level,
-      })),
-    [rhythm]
-  );
-  const existingTitles = useMemo(
-    () => new Set(EXAMPLE_FOLIOS.map((f) => normalizeTitleKey(f.title))),
-    []
-  );
-  const activeFolio =
-    EXAMPLE_FOLIOS.find((f) => f.id === activeFolioId) ?? EXAMPLE_FOLIOS[0];
-  const backlinks = index.backlinks.get(activeFolio.id) ?? [];
-  const outgoing = index.outgoing.get(activeFolio.id) ?? [];
+  // Highlight active header nav section via IntersectionObserver
+  useEffect(() => {
+    const sections = NAV_LINKS.map((l) => document.getElementById(l.id)).filter(
+      (el): el is HTMLElement => Boolean(el)
+    );
+    if (sections.length === 0 || typeof IntersectionObserver === 'undefined') return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+        if (visible?.target.id) setActiveNav(visible.target.id);
+      },
+      { threshold: [0.25, 0.55] }
+    );
+    sections.forEach((s) => obs.observe(s));
+    return () => obs.disconnect();
+  }, []);
 
-  const heroTasks = EXAMPLE_TASKS.slice(0, 4);
-  const heroHabits = EXAMPLE_HABITS.slice(0, 3);
-  const completedCount =
-    heroTasks.filter((t) => demoDoneTaskIds.includes(t.id)).length +
-    heroHabits.filter((h) => demoHabitDoneIds.includes(h.id)).length;
-  const totalCount = heroTasks.length + heroHabits.length;
-  const heroPercent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
-
-  const focusMm = String(Math.floor(focusSeconds / 60)).padStart(2, '0');
-  const focusSs = String(focusSeconds % 60).padStart(2, '0');
-  const focusRingProgress = ((25 * 60 - focusSeconds) / (25 * 60)) * 100;
-
-  const activePillarMeta = PILLAR_META.find((p) => p.id === activePillar) ?? PILLAR_META[0];
-  const activeWorkflow = WORKFLOW_STEPS.find((w) => w.id === workflowStep) ?? WORKFLOW_STEPS[0];
-
-  const handlePrimaryAction = () => {
+  const primaryAction = () => {
     if (isAuthenticated) onEnterWorkspace();
     else onOpenAuth();
   };
+  const primaryLabel = isAuthenticated ? 'Open workspace' : 'Start with FORMA';
 
-  const handlePreviewLink = (title: string) => {
-    const found = EXAMPLE_FOLIOS.find(
-      (f) => normalizeTitleKey(f.title) === normalizeTitleKey(title)
-    );
-    if (found) {
-      setActiveFolioId(found.id);
-      setActivePillar('thinking');
-    }
-  };
-
-  const toggleDemoTask = (id: string) => {
-    setDemoDoneTaskIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
-
-  const toggleDemoHabit = (id: string) => {
-    setDemoHabitDoneIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
-
-  const toggleLearningCheck = (id: string) => {
-    setLearningChecks((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
+  const currentDest = DESTINATIONS.find((d) => d.id === activeDest) ?? DESTINATIONS[0];
+  const currentPreset = PRESETS[activePreset];
+  const currentStage =
+    JOURNEY_STAGES.find((s) => s.id === activeStage) ?? JOURNEY_STAGES[0];
+  const currentStageIdx = JOURNEY_STAGES.findIndex((s) => s.id === activeStage);
 
   return (
-    <div className="min-h-screen forma-dot-canvas text-ink overflow-x-clip">
+    <div className="min-h-screen bg-canvas text-ink overflow-x-clip">
       <ScrollProgressRail />
 
-      {/* Clean 3-Zone Floating Header */}
-      <header className="sticky top-0 z-30 px-4 md:px-8 pt-3 md:pt-4 pointer-events-none">
-        <div className="max-w-[1320px] mx-auto flex items-center justify-between gap-4">
+      {/* Integrated minimal navigation */}
+      <header className="fixed top-0 inset-x-0 z-40 px-3 sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pointer-events-none">
+        <div className="max-w-[1280px] mx-auto pointer-events-auto flex items-center justify-between gap-2 rounded-full border border-rule bg-surface/90 backdrop-blur-md px-3.5 sm:px-5 h-14 shadow-sm">
           <a
             href="#top"
-            className="pointer-events-auto h-11 px-4 rounded-full bg-surface/90 backdrop-blur-md border border-rule forma-float-shadow flex items-center gap-2 text-ink whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2.5 text-ink font-display font-semibold tracking-[0.06em] text-sm shrink-0"
           >
-            <FormaMark className="w-4 h-4 text-ink" />
-            <span className="font-display text-sm font-semibold tracking-[0.07em]">
-              FORMA
-            </span>
+            <FormaMark className="w-5 h-5" />
+            <span>FORMA</span>
           </a>
 
-          <nav
-            aria-label="Primary navigation"
-            className="pointer-events-auto hidden md:flex items-center gap-1 p-1.5 rounded-full bg-surface/90 backdrop-blur-md border border-rule forma-float-shadow text-xs font-medium text-ink-secondary"
-          >
-            {NAV_LINKS.map((item) => (
-              <a
-                key={item.href}
-                href={item.href}
-                className="px-4 py-1.5 rounded-full hover:text-ink hover:bg-canvas transition-colors whitespace-nowrap"
-              >
-                {item.label}
-              </a>
-            ))}
+          <nav className="hidden md:flex items-center gap-1" aria-label="Landing sections">
+            {NAV_LINKS.map((link) => {
+              const active = activeNav === link.id;
+              return (
+                <a
+                  key={link.id}
+                  href={`#${link.id}`}
+                  className={cn(
+                    'px-3.5 py-2 rounded-full text-xs font-medium transition-colors',
+                    active
+                      ? 'bg-accent text-accent-ink'
+                      : 'text-ink-secondary hover:text-ink hover:bg-canvas'
+                  )}
+                >
+                  {link.label}
+                </a>
+              );
+            })}
           </nav>
 
-          <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={onToggleTheme}
-              aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-              className="h-11 w-11 rounded-full bg-surface/90 backdrop-blur-md border border-rule forma-float-shadow text-ink-secondary hover:text-ink inline-flex items-center justify-center transition-colors cursor-pointer"
+              aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+              className="w-9 h-9 rounded-full border border-rule bg-canvas flex items-center justify-center text-ink-secondary hover:text-ink transition-colors cursor-pointer"
             >
               {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
-            <MagneticButton
-              onClick={handlePrimaryAction}
-              className="hidden sm:inline-flex items-center gap-1.5 h-11 px-5 text-xs font-medium bg-accent text-accent-ink rounded-full forma-float-shadow hover:bg-accent-hover transition-colors whitespace-nowrap cursor-pointer"
-            >
-              {isAuthenticated ? 'Go to Desk' : 'Enter FORMA'}
-              <ArrowRight className="w-3.5 h-3.5" />
-            </MagneticButton>
+            {!isAuthenticated && (
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="hidden sm:inline-flex items-center px-3 py-2 rounded-full text-xs font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+              >
+                Sign in
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setMobileMenuOpen((v) => !v)}
-              aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
-              aria-expanded={mobileMenuOpen}
-              className="md:hidden h-11 w-11 rounded-full bg-surface/90 backdrop-blur-md border border-rule forma-float-shadow text-ink inline-flex items-center justify-center cursor-pointer"
+              onClick={primaryAction}
+              className="hidden sm:inline-flex items-center gap-1.5 px-4 h-9 rounded-full bg-accent text-accent-ink text-xs font-medium hover:opacity-90 transition-opacity cursor-pointer"
             >
-              {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+              {primaryLabel}
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMenuOpen(true)}
+              aria-label="Open menu"
+              className="md:hidden w-9 h-9 rounded-full border border-rule bg-canvas flex items-center justify-center text-ink cursor-pointer"
+            >
+              <Menu className="w-4 h-4" />
             </button>
           </div>
         </div>
-
-        <AnimatePresence>
-          {mobileMenuOpen && (
-            <motion.nav
-              aria-label="Mobile navigation"
-              initial={{ opacity: 0, y: -12, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -12, scale: 0.97 }}
-              transition={MOTION_SPRING}
-              className="pointer-events-auto md:hidden mt-3 p-4 rounded-[28px] bg-surface border border-rule forma-float-shadow flex flex-col gap-1.5"
-            >
-              {NAV_LINKS.map((item) => (
-                <a
-                  key={item.href}
-                  href={item.href}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="px-4 py-2.5 rounded-full text-sm text-ink-secondary hover:text-ink hover:bg-canvas"
-                >
-                  {item.label}
-                </a>
-              ))}
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  handlePrimaryAction();
-                }}
-                className="mt-2 py-3 rounded-full bg-accent text-accent-ink text-sm font-medium cursor-pointer"
-              >
-                {isAuthenticated ? 'Go to Desk' : 'Enter FORMA'}
-              </button>
-            </motion.nav>
-          )}
-        </AnimatePresence>
       </header>
 
-      <main id="top">
-        {/* SECTION 1 — OPENING: Clear Value Proposition + Interactive Mini FORMA Desk */}
-        <section className="max-w-[1320px] mx-auto px-4 md:px-8 pt-10 md:pt-16 pb-16 md:pb-24">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
-            <div className="lg:col-span-5 space-y-6 pt-2">
-              <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted">
-                Personal Operating Environment
-              </p>
-
-              <StaggerHeadline
-                words={['One', 'calm', 'place', 'to', 'think,', 'plan,', 'and', 'follow', 'through.']}
-                className="font-display text-4xl sm:text-5xl lg:text-[3.4rem] font-semibold tracking-[-0.045em] leading-[1.03] text-ink"
-              />
-
-              <p className="text-base text-ink-secondary leading-relaxed max-w-[46ch]">
-                FORMA connects your notes, tasks, projects, calendar, and habits inside one quiet
-                workspace. Start with what matters today and open deeper tools as your plans grow.
-              </p>
-
-              <div className="flex flex-wrap items-center gap-4 pt-2">
-                <MagneticButton
-                  onClick={handlePrimaryAction}
-                  className="inline-flex items-center gap-2 h-12 px-6 rounded-full bg-accent text-accent-ink text-sm font-medium hover:bg-accent-hover transition-colors cursor-pointer"
-                >
-                  {isAuthenticated ? 'Open your Desk' : 'Start with FORMA'}
-                  <ArrowRight className="w-4 h-4" />
-                </MagneticButton>
+      {/* Mobile navigation drawer */}
+      <AnimatePresence>
+        {menuOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setMenuOpen(false)}
+              className="fixed inset-0 z-50 bg-black/55 md:hidden"
+            />
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Navigation menu"
+              initial={{ y: '-100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '-100%' }}
+              transition={MOTION_SPRING}
+              className="fixed top-0 inset-x-0 z-50 bg-surface border-b border-rule-strong rounded-b-[28px] p-6 pt-[max(1.5rem,env(safe-area-inset-top))] shadow-2xl md:hidden space-y-5"
+            >
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-2 font-display text-sm font-semibold tracking-[0.06em]">
+                  <FormaMark className="w-5 h-5" />
+                  FORMA
+                </span>
                 <button
                   type="button"
-                  onClick={onEnterPreview}
-                  className="text-sm font-medium text-ink-secondary hover:text-ink underline underline-offset-4 decoration-rule-strong hover:decoration-ink transition-colors cursor-pointer"
+                  onClick={() => setMenuOpen(false)}
+                  aria-label="Close menu"
+                  className="w-10 h-10 rounded-full border border-rule flex items-center justify-center text-ink cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <nav className="flex flex-col gap-1">
+                {NAV_LINKS.map((link) => (
+                  <a
+                    key={link.id}
+                    href={`#${link.id}`}
+                    onClick={() => setMenuOpen(false)}
+                    className="px-4 py-3 rounded-2xl text-sm font-medium text-ink hover:bg-canvas transition-colors"
+                  >
+                    {link.label}
+                  </a>
+                ))}
+              </nav>
+              <div className="flex flex-col gap-2 pt-3 border-t border-rule">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    primaryAction();
+                  }}
+                  className="h-11 rounded-full bg-accent text-accent-ink text-sm font-medium flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {primaryLabel}
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onEnterPreview();
+                  }}
+                  className="h-11 rounded-full border border-rule bg-canvas text-ink text-sm font-medium cursor-pointer"
                 >
                   Try local preview
                 </button>
               </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
 
-              <p className="font-mono text-[11px] text-ink-muted pt-2">
-                Simple Focus or Full OS · Local preview or cloud sync · Light &amp; dark monochrome
-              </p>
-            </div>
-
-            {/* Interactive Miniature FORMA Desk Preview */}
-            <div className="lg:col-span-7">
-              <SpotlightCard className="p-4 sm:p-6 space-y-4">
-                <div className="flex items-center justify-between gap-3 px-1">
-                  <div className="flex items-center gap-2">
-                    <FormaMark className="w-3.5 h-3.5 text-ink" />
-                    <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                      Interactive Preview · Try checking items below
-                    </span>
-                  </div>
-                  <span className="font-mono text-[10px] text-ink-muted tabular-nums">
-                    {completedCount}/{totalCount} complete
-                  </span>
-                </div>
-
-                {/* Inverted Today Card */}
-                <div className="rounded-[24px] bg-invert text-invert-ink p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-invert-muted">
-                      {formatShortDate(todayIso)} · Overview
-                    </p>
-                    <p className="font-display text-3xl font-semibold tracking-[-0.04em] leading-none">
-                      Today.
-                    </p>
-                    <p className="text-xs text-invert-muted pt-1">
-                      Daily progress updates live as you interact with tasks and habits.
-                    </p>
-                  </div>
-                  <MiniRing percent={heroPercent} size={74} stroke={6} inverted />
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
-                  {/* Live checkable Next Actions */}
-                  <div className="md:col-span-7 rounded-2xl bg-canvas border border-rule p-4 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <p className="font-display text-sm font-semibold text-ink">Next Actions</p>
-                      <span className="font-mono text-[10px] uppercase text-ink-muted">Tasks</span>
-                    </div>
-                    <ul className="space-y-1.5">
-                      {heroTasks.map((t) => {
-                        const done = demoDoneTaskIds.includes(t.id);
-                        return (
-                          <li key={t.id}>
-                            <button
-                              type="button"
-                              onClick={() => toggleDemoTask(t.id)}
-                              className={`w-full flex items-start gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
-                                done
-                                  ? 'bg-surface-muted border-rule text-ink-muted'
-                                  : 'bg-surface border-rule text-ink hover:border-rule-strong'
-                              }`}
-                            >
-                              <span
-                                className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
-                                  done
-                                    ? 'bg-accent border-accent text-accent-ink'
-                                    : 'border-rule-strong'
-                                }`}
-                              >
-                                {done && <Check className="w-2.5 h-2.5" />}
-                              </span>
-                              <span className="min-w-0 flex-1">
-                                <span
-                                  className={`block text-xs font-medium truncate ${
-                                    done ? 'line-through' : ''
-                                  }`}
-                                >
-                                  {t.title}
-                                </span>
-                                <span className="block font-mono text-[10px] text-ink-muted uppercase">
-                                  {t.domain} · {t.priority}
-                                </span>
-                              </span>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-
-                  {/* Interactive Focus Snippet + Habits */}
-                  <div className="md:col-span-5 flex flex-col gap-3.5">
-                    <div className="rounded-2xl bg-canvas border border-rule p-4 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <p className="font-display text-sm font-semibold text-ink">Focus Studio</p>
-                        <span className="font-mono text-[10px] uppercase text-ink-muted">
-                          {focusRunning ? 'Running' : focusSeconds === 0 ? 'Done' : '25m'}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="space-y-0.5">
-                          <p className="font-display text-2xl font-semibold tracking-[-0.03em] tabular-nums text-ink">
-                            {focusMm}:{focusSs}
-                          </p>
-                          <p className="text-[11px] text-ink-muted">Single-task session</p>
-                        </div>
-                        <MiniRing percent={focusRingProgress} size={46} stroke={4} />
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setFocusRunning((v) => !v)}
-                          className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 rounded-full bg-accent text-accent-ink text-xs font-medium hover:bg-accent-hover transition-colors cursor-pointer"
-                        >
-                          {focusRunning ? (
-                            <Pause className="w-3 h-3" />
-                          ) : (
-                            <Play className="w-3 h-3" />
-                          )}
-                          {focusRunning ? 'Pause' : 'Start'}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Reset demo focus timer"
-                          onClick={() => {
-                            setFocusRunning(false);
-                            setFocusSeconds(25 * 60);
-                          }}
-                          className="h-8 w-8 rounded-full border border-rule bg-surface text-ink-secondary hover:text-ink inline-flex items-center justify-center cursor-pointer"
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="rounded-2xl bg-canvas border border-rule p-4 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <p className="font-display text-sm font-semibold text-ink">Habits</p>
-                        <span className="font-mono text-[10px] uppercase text-ink-muted">Today</span>
-                      </div>
-                      <div className="space-y-1.5">
-                        {heroHabits.map((h) => {
-                          const done = demoHabitDoneIds.includes(h.id);
-                          return (
-                            <button
-                              key={h.id}
-                              type="button"
-                              onClick={() => toggleDemoHabit(h.id)}
-                              className={`w-full flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-left text-xs transition-colors cursor-pointer ${
-                                done
-                                  ? 'bg-accent text-accent-ink border-accent'
-                                  : 'bg-surface text-ink border-rule hover:border-rule-strong'
-                              }`}
-                            >
-                              <span className="truncate font-medium">{h.title}</span>
-                              {done && <Check className="w-3 h-3 shrink-0" />}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </SpotlightCard>
-            </div>
-          </div>
-        </section>
-
-        {/* SECTION 2 — THE PROBLEM: Editorial Typography Contrast (Zero Photography) */}
-        <section
-          id="system"
-          className="border-y border-rule bg-surface/60 py-20 md:py-28 px-4 md:px-8"
+      {/* SCENE 01 — The Introduction */}
+      <section
+        id="top"
+        ref={heroRef}
+        className="relative min-h-[100svh] flex flex-col justify-center px-5 sm:px-8 pt-24 pb-16 overflow-hidden"
+      >
+        <motion.svg
+          style={{ y: gridY }}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 w-full h-full opacity-[0.45]"
+          viewBox="0 0 1440 900"
+          preserveAspectRatio="xMidYMid slice"
         >
-          <div className="max-w-[1180px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
-            <div className="lg:col-span-5 space-y-4">
-              <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted">
-                The Problem
-              </p>
-              <h2 className="font-display text-3xl sm:text-4xl font-semibold tracking-[-0.04em] leading-[1.08] text-ink">
-                Your work is connected.
-                <br />
-                Most tools split it apart.
-              </h2>
-            </div>
+          <defs>
+            <pattern id="forma-arch-grid" width="120" height="120" patternUnits="userSpaceOnUse">
+              <path
+                d="M 120 0 L 0 0 0 120"
+                fill="none"
+                stroke="var(--forma-rule)"
+                strokeWidth="0.8"
+              />
+            </pattern>
+          </defs>
+          <rect width="1440" height="900" fill="url(#forma-arch-grid)" />
+          <circle
+            cx="720"
+            cy="450"
+            r="340"
+            fill="none"
+            stroke="var(--forma-rule-strong)"
+            strokeWidth="0.7"
+          />
+          <circle
+            cx="720"
+            cy="450"
+            r="490"
+            fill="none"
+            stroke="var(--forma-rule)"
+            strokeWidth="0.7"
+          />
+        </motion.svg>
 
-            <div className="lg:col-span-7 space-y-8">
-              <p className="text-base sm:text-lg text-ink-secondary leading-relaxed max-w-[60ch]">
-                Ideas sit in one note app. Deadlines hide on a separate calendar. Reading notes
-                disappear into folders you never reopen, and habits live detached from the goals
-                they serve. The friction is rarely effort — it is fragmentation.
-              </p>
+        <div className="relative z-10 max-w-[1040px] mx-auto w-full text-center space-y-7">
+          <motion.p
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.6, ease: MOTION_EASE }}
+            className="font-mono text-[11px] uppercase tracking-[0.22em] text-ink-muted"
+          >
+            Personal Operating Environment
+          </motion.p>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 pt-6 border-t border-rule">
-                <div className="space-y-1.5">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                    Scattered capture
-                  </p>
-                  <p className="text-sm text-ink leading-relaxed">
-                    Thoughts written in transit get lost before they become real decisions or plans.
-                  </p>
-                </div>
-                <div className="space-y-1.5">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                    Disconnected goals
-                  </p>
-                  <p className="text-sm text-ink leading-relaxed">
-                    Long-term outcomes drift away from what you actually schedule and do this week.
-                  </p>
-                </div>
-                <div className="space-y-1.5">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                    Setup fatigue
-                  </p>
-                  <p className="text-sm text-ink leading-relaxed">
-                    Overbuilt dashboards ask you to maintain the tool instead of doing your work.
-                  </p>
-                </div>
+          <motion.h1
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.75, delay: 0.08, ease: MOTION_EASE }}
+            className="font-display text-[clamp(2.9rem,8.5vw,6.8rem)] font-semibold tracking-[-0.055em] leading-[0.94] text-ink"
+          >
+            Your life.
+            <br />
+            In formation.
+          </motion.h1>
+
+          <motion.p
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.7, delay: 0.16, ease: MOTION_EASE }}
+            className="max-w-[52ch] mx-auto text-sm sm:text-base text-ink-secondary leading-relaxed"
+          >
+            One calm, adaptable environment to think clearly, organise commitments, create finished work, and grow with intention — shaped around how you actually live.
+          </motion.p>
+
+          <motion.div
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.65, delay: 0.24, ease: MOTION_EASE }}
+            className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2"
+          >
+            <button
+              type="button"
+              onClick={primaryAction}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 h-12 px-7 rounded-full bg-accent text-accent-ink text-sm font-medium hover:opacity-90 transition-opacity cursor-pointer"
+            >
+              {primaryLabel}
+              <ArrowRight className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onEnterPreview}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 h-12 px-7 rounded-full border border-rule-strong bg-surface text-ink text-sm font-medium hover:border-ink transition-colors cursor-pointer"
+            >
+              Try preview
+            </button>
+          </motion.div>
+
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.8, delay: 0.4 }}
+            className="pt-10 flex flex-wrap items-center justify-center gap-2"
+          >
+            {DESTINATIONS.map((d) => (
+              <a
+                key={d.id}
+                href="#philosophy"
+                onClick={() => setActiveDest(d.id)}
+                className="px-3.5 py-1.5 rounded-full border border-rule bg-surface/80 text-[11px] font-mono uppercase tracking-[0.1em] text-ink-secondary hover:text-ink hover:border-rule-strong transition-colors"
+              >
+                {d.label}
+              </a>
+            ))}
+          </motion.div>
+        </div>
+      </section>
+
+      {/* SCENE 02 — The Problem (Inverted Obsidian Convergence) */}
+      <section
+        ref={problemRef}
+        className="relative min-h-[100svh] bg-invert text-invert-ink flex flex-col justify-center px-5 sm:px-8 py-24 overflow-hidden"
+      >
+        <div className="max-w-[1160px] mx-auto w-full space-y-12">
+          <div className="max-w-2xl mx-auto text-center space-y-4">
+            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-invert-muted">
+              Clarity begins with structure
+            </p>
+            <h2 className="font-display text-[clamp(2rem,5vw,3.75rem)] font-semibold tracking-[-0.04em] leading-[1.03]">
+              Good minds don’t struggle with effort. They struggle with fragmentation.
+            </h2>
+            <p className="text-sm sm:text-base text-invert-muted leading-relaxed">
+              Ideas in one app, tasks in another, deadlines buried in tabs, habits forgotten by Wednesday. FORMA brings every part back into quiet alignment.
+            </p>
+          </div>
+
+          <div className="relative h-[340px] sm:h-[380px] flex items-center justify-center">
+            {FRAGMENTS.map((frag) => (
+              <FragmentCard key={frag.label} frag={frag} convergeFactor={convergeFactor} />
+            ))}
+
+            <motion.div
+              style={{ scale: anchorScale }}
+              className="relative z-10 w-full max-w-md rounded-[30px] border border-invert-rule bg-invert-chip/90 backdrop-blur-sm p-7 sm:p-8 text-center space-y-4"
+            >
+              <div className="w-12 h-12 rounded-2xl bg-invert-ink text-invert flex items-center justify-center mx-auto">
+                <FormaMark className="w-6 h-6" />
+              </div>
+              <p className="font-display text-2xl font-semibold tracking-[-0.03em]">
+                One calm environment
+              </p>
+              <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                {FRAGMENTS.map((f) => (
+                  <span
+                    key={f.label}
+                    className="px-2.5 py-1 rounded-full border border-invert-rule text-[10px] font-mono text-invert-muted"
+                  >
+                    {f.label}
+                  </span>
+                ))}
+              </div>
+            </motion.div>
+          </div>
+        </div>
+      </section>
+
+      {/* SCENE 03 — The Philosophy (Interactive 5-Destination Compass) */}
+      <section
+        id="philosophy"
+        className="min-h-[100svh] flex flex-col justify-center px-5 sm:px-8 py-24 bg-canvas"
+      >
+        <div className="max-w-[1200px] mx-auto w-full space-y-12">
+          <div className="max-w-2xl space-y-3">
+            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-ink-muted">
+              Five primary destinations
+            </p>
+            <h2 className="font-display text-[clamp(2rem,4.8vw,3.5rem)] font-semibold tracking-[-0.04em] leading-[1.05]">
+              Simple on the surface. Connected underneath.
+            </h2>
+            <p className="text-sm sm:text-base text-ink-secondary leading-relaxed">
+              Every part of your life fits cleanly into five calm spaces. Select any destination to see what belongs inside and how it connects.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            {/* Interactive Compass */}
+            <div className="lg:col-span-6">
+              <div className="relative aspect-square max-w-[440px] mx-auto rounded-[32px] border border-rule bg-surface p-4 overflow-hidden">
+                <svg
+                  viewBox="0 0 100 100"
+                  className="absolute inset-0 w-full h-full pointer-events-none"
+                  aria-hidden="true"
+                >
+                  <circle cx="50" cy="50" r="35" fill="none" stroke="var(--forma-rule)" strokeWidth="0.4" />
+                  {DESTINATIONS.filter((d) => d.id !== currentDest.id).map((d) => (
+                    <motion.line
+                      key={`${currentDest.id}-${d.id}`}
+                      x1={currentDest.x}
+                      y1={currentDest.y}
+                      x2={d.x}
+                      y2={d.y}
+                      stroke="var(--forma-ink)"
+                      strokeWidth="0.45"
+                      strokeOpacity="0.28"
+                      initial={{ pathLength: 0 }}
+                      animate={{ pathLength: 1 }}
+                      transition={{ duration: 0.45, ease: MOTION_EASE }}
+                    />
+                  ))}
+                </svg>
+
+                {DESTINATIONS.map((dest) => {
+                  const Icon = dest.icon;
+                  const active = dest.id === activeDest;
+                  return (
+                    <button
+                      key={dest.id}
+                      type="button"
+                      onClick={() => setActiveDest(dest.id)}
+                      style={{ left: `${dest.x}%`, top: `${dest.y}%` }}
+                      className={cn(
+                        'absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1.5 cursor-pointer transition-transform hover:scale-105',
+                        active ? 'z-20' : 'z-10'
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'w-12 h-12 sm:w-14 sm:h-14 rounded-2xl border flex items-center justify-center transition-colors shadow-sm',
+                          active
+                            ? 'bg-accent text-accent-ink border-accent'
+                            : 'bg-canvas text-ink border-rule-strong'
+                        )}
+                      >
+                        <Icon className="w-5 h-5" />
+                      </span>
+                      <span
+                        className={cn(
+                          'text-[11px] font-medium px-2 py-0.5 rounded-full',
+                          active ? 'bg-accent text-accent-ink' : 'bg-surface/90 text-ink-secondary'
+                        )}
+                      >
+                        {dest.label}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
-          </div>
-        </section>
 
-        {/* SECTION 3 — THE IDEA: Start Simple, Grow Without Switching Tools */}
-        <section className="max-w-[1180px] mx-auto px-4 md:px-8 py-20 md:py-24">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-end">
-            <div className="lg:col-span-7 space-y-4">
-              <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted">
-                The Idea
+            {/* Active Pillar Details */}
+            <div className="lg:col-span-6">
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={currentDest.id}
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
+                  transition={{ duration: 0.25, ease: MOTION_EASE }}
+                  className="rounded-[30px] border border-rule bg-surface p-7 sm:p-9 space-y-5"
+                >
+                  <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-ink-muted">
+                    Destination · {currentDest.label}
+                  </p>
+                  <h3 className="font-display text-2xl sm:text-3xl font-semibold tracking-[-0.03em] leading-tight text-ink">
+                    {currentDest.headline}
+                  </h3>
+                  <p className="text-sm text-ink-secondary leading-relaxed">
+                    {currentDest.summary}
+                  </p>
+                  <div className="flex flex-wrap gap-2 pt-2">
+                    {currentDest.capabilities.map((cap) => (
+                      <span
+                        key={cap}
+                        className="px-3.5 py-1.5 rounded-full border border-rule bg-canvas text-xs font-medium text-ink"
+                      >
+                        {cap}
+                      </span>
+                    ))}
+                  </div>
+                </motion.div>
+              </AnimatePresence>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* SCENE 04 — One Environment (Live Interactive Cross-Destination Demo) */}
+      <section
+        id="environment"
+        className="min-h-[100svh] flex flex-col justify-center px-5 sm:px-8 py-24 bg-surface border-y border-rule"
+      >
+        <div className="max-w-[1200px] mx-auto w-full space-y-10">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div className="max-w-xl space-y-3">
+              <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-ink-muted">
+                Live interactive preview
               </p>
-              <h2 className="font-display text-3xl sm:text-4xl md:text-[2.8rem] font-semibold tracking-[-0.04em] leading-[1.06] text-ink text-balance">
-                Start with today&apos;s commitments. Reveal the rest only when you need it.
+              <h2 className="font-display text-[clamp(2rem,4.6vw,3.4rem)] font-semibold tracking-[-0.04em] leading-[1.05]">
+                Touch one area. Everything stays in sync.
               </h2>
             </div>
-            <div className="lg:col-span-5">
-              <p className="text-sm sm:text-base text-ink-secondary leading-relaxed">
-                FORMA begins quiet: your tasks, calendar, habits, and focus timer. Whenever your
-                life calls for linked notes, inbox triage, or optional Academics, Agency, and
-                Finance views, they are already built in and connected to the same workspace.
-              </p>
-            </div>
+            <p className="text-xs sm:text-sm text-ink-secondary max-w-xs">
+              Try checking a task below — watch the linked project ring update right away.
+            </p>
           </div>
-        </section>
 
-        {/* SECTION 4 — THE FIVE PILLARS: Live Interactive Product Demonstrations */}
-        <section id="pillars" className="max-w-[1320px] mx-auto px-4 md:px-8 pb-20 md:pb-28">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-8">
-            <div className="space-y-2">
-              <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted">
-                Five Interconnected Pillars
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Organise: Project + Linked Tasks */}
+            <SpotlightCard className="lg:col-span-5 p-6 space-y-5 bg-canvas">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted flex items-center gap-1.5">
+                    <FolderKanban className="w-3.5 h-3.5" />
+                    Organise
+                  </p>
+                  <h3 className="mt-1 font-display text-lg font-semibold text-ink">
+                    {demoProject.title}
+                  </h3>
+                </div>
+                <MiniRing percent={demoPercent} size={58} stroke={5} />
+              </div>
+
+              <div className="space-y-2">
+                {demoTasks.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() =>
+                      setDemoTasks((prev) =>
+                        prev.map((item) =>
+                          item.id === t.id ? { ...item, done: !item.done } : item
+                        )
+                      )
+                    }
+                    className={cn(
+                      'w-full flex items-center gap-3 rounded-2xl border px-3.5 py-3 text-left text-xs font-medium transition-colors cursor-pointer min-h-[48px]',
+                      t.done
+                        ? 'bg-accent text-accent-ink border-accent'
+                        : 'bg-surface text-ink border-rule hover:border-rule-strong'
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'w-5 h-5 rounded-full border flex items-center justify-center shrink-0',
+                        t.done ? 'border-accent-ink/50 bg-accent-ink/15' : 'border-rule-strong'
+                      )}
+                    >
+                      {t.done && <Check className="w-3 h-3" />}
+                    </span>
+                    <span className={cn('leading-snug', t.done && 'line-through opacity-85')}>
+                      {t.title}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </SpotlightCard>
+
+            {/* Knowledge -> Create link */}
+            <SpotlightCard className="lg:col-span-4 p-6 space-y-4 bg-canvas flex flex-col">
+              <div className="flex items-center justify-between">
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted flex items-center gap-1.5">
+                  <BookOpen className="w-3.5 h-3.5" />
+                  Knowledge → Create
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {EXAMPLE_FOLIOS.slice(0, 3).map((folio) => (
+                  <button
+                    key={folio.id}
+                    type="button"
+                    onClick={() => setSelectedFolioId(folio.id)}
+                    className={cn(
+                      'px-3 py-1.5 rounded-full border text-[11px] font-medium transition-colors cursor-pointer',
+                      selectedFolio.id === folio.id
+                        ? 'bg-accent text-accent-ink border-accent'
+                        : 'bg-surface text-ink-secondary border-rule hover:text-ink'
+                    )}
+                  >
+                    {folio.title}
+                  </button>
+                ))}
+              </div>
+              <div className="flex-1 rounded-2xl border border-rule bg-surface p-4 space-y-2.5">
+                <p className="font-display text-base font-semibold text-ink">
+                  {selectedFolio.title}
+                </p>
+                <p className="text-xs text-ink-secondary leading-relaxed">
+                  {selectedFolio.excerpt}
+                </p>
+                <div className="flex flex-wrap gap-1.5 pt-2 border-t border-rule">
+                  {selectedFolio.outgoingTitles.slice(0, 3).map((link) => (
+                    <span
+                      key={link}
+                      className="px-2 py-0.5 rounded-full bg-canvas border border-rule font-mono text-[10px] text-ink-muted"
+                    >
+                      [[{link}]]
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </SpotlightCard>
+
+            {/* Growth Habits */}
+            <SpotlightCard className="lg:col-span-3 p-6 space-y-4 bg-canvas">
+              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5" />
+                Growth
               </p>
-              <h2 className="font-display text-3xl sm:text-4xl font-semibold tracking-[-0.04em] text-ink">
-                Every part of the system works together.
-              </h2>
-            </div>
+              <p className="text-xs text-ink-secondary">
+                {demoHabits.filter((h) => h.doneToday).length} of {demoHabits.length} checked in today.
+              </p>
+              <div className="space-y-2">
+                {demoHabits.map((h) => (
+                  <button
+                    key={h.id}
+                    type="button"
+                    onClick={() =>
+                      setDemoHabits((prev) =>
+                        prev.map((item) =>
+                          item.id === h.id ? { ...item, doneToday: !item.doneToday } : item
+                        )
+                      )
+                    }
+                    className={cn(
+                      'w-full rounded-2xl border px-3.5 py-3 text-left transition-colors cursor-pointer min-h-[54px]',
+                      h.doneToday
+                        ? 'bg-accent text-accent-ink border-accent'
+                        : 'bg-surface text-ink border-rule hover:border-rule-strong'
+                    )}
+                  >
+                    <p className="text-xs font-medium">{h.title}</p>
+                    <p className={cn('text-[10px] mt-0.5', h.doneToday ? 'opacity-80' : 'text-ink-muted')}>
+                      {h.cue}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </SpotlightCard>
+          </div>
+        </div>
+      </section>
 
-            <div
-              role="tablist"
-              aria-label="FORMA pillars"
-              className="flex flex-wrap items-center gap-1 p-1.5 rounded-full bg-surface border border-rule"
+      {/* SCENE 05 — Built Around You (AI Personal Environment Architect Showcase) */}
+      <section
+        id="personalise"
+        className="min-h-[100svh] bg-invert text-invert-ink flex flex-col justify-center px-5 sm:px-8 py-24"
+      >
+        <div className="max-w-[1200px] mx-auto w-full space-y-10">
+          <div className="max-w-2xl space-y-3">
+            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-invert-muted flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              AI Personal Environment Architect
+            </p>
+            <h2 className="font-display text-[clamp(2rem,4.8vw,3.6rem)] font-semibold tracking-[-0.04em] leading-[1.04]">
+              Built around you — never the other way around.
+            </h2>
+            <p className="text-sm sm:text-base text-invert-muted leading-relaxed">
+              Describe how you live in plain language. FORMA proposes which capabilities and Overview sections to show — and you confirm every change before it applies.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {(Object.keys(PRESETS) as ProfilePresetKey[]).map((key) => {
+              const active = key === activePreset;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setActivePreset(key)}
+                  className={cn(
+                    'relative px-4 py-2.5 min-h-[42px] rounded-full text-xs font-medium transition-colors cursor-pointer border',
+                    active
+                      ? 'bg-invert-ink text-invert border-invert-ink'
+                      : 'bg-transparent text-invert-muted border-invert-rule hover:text-invert-ink'
+                  )}
+                >
+                  {PRESETS[key].label}
+                </button>
+              );
+            })}
+          </div>
+
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={activePreset}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.24, ease: MOTION_EASE }}
+              className="grid grid-cols-1 lg:grid-cols-12 gap-5"
             >
-              {PILLAR_META.map((pillar) => {
-                const selected = activePillar === pillar.id;
+              <div className="lg:col-span-5 rounded-[28px] border border-invert-rule bg-invert-chip p-6 sm:p-7 space-y-4">
+                <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-invert-muted">
+                  Example prompt
+                </p>
+                <p className="font-display text-xl sm:text-2xl font-medium leading-snug text-invert-ink">
+                  “{currentPreset.prompt}”
+                </p>
+                <p className="text-xs sm:text-sm text-invert-muted leading-relaxed pt-2 border-t border-invert-rule">
+                  {currentPreset.summary}
+                </p>
+              </div>
+
+              <div className="lg:col-span-7 rounded-[28px] border border-invert-rule bg-invert-chip p-6 sm:p-7 space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                  <div className="space-y-2.5">
+                    <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-invert-muted">
+                      Active capabilities
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {currentPreset.capabilities.map((cap) => (
+                        <span
+                          key={cap}
+                          className="px-3 py-1.5 rounded-full bg-invert-ink text-invert text-xs font-medium"
+                        >
+                          {cap}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-2.5">
+                    <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-invert-muted">
+                      Hidden (data preserved)
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {currentPreset.hidden.map((h) => (
+                        <span
+                          key={h}
+                          className="px-3 py-1.5 rounded-full border border-invert-rule text-invert-muted text-xs"
+                        >
+                          {h}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-4 border-t border-invert-rule space-y-2.5">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-invert-muted">
+                    Tailored Overview layout
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {currentPreset.overviewSections.map((sec) => (
+                      <span
+                        key={sec}
+                        className="px-3 py-1 rounded-full border border-invert-rule text-[11px] font-mono text-invert-ink"
+                      >
+                        {sec}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          </AnimatePresence>
+        </div>
+      </section>
+
+      {/* SCENE 06 — Think. Learn. Create. Grow. */}
+      <section
+        id="journey"
+        className="min-h-[100svh] flex flex-col justify-center px-5 sm:px-8 py-24 bg-canvas"
+      >
+        <div className="max-w-[1200px] mx-auto w-full space-y-10">
+          <div className="max-w-2xl space-y-3">
+            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-ink-muted">
+              One continuous rhythm
+            </p>
+            <h2 className="font-display text-[clamp(2rem,4.8vw,3.5rem)] font-semibold tracking-[-0.04em] leading-[1.05]">
+              Think. Learn. Create. Grow.
+            </h2>
+            <p className="text-sm sm:text-base text-ink-secondary leading-relaxed">
+              Follow how a single passing thought moves naturally across FORMA into finished work and lasting habits.
+            </p>
+          </div>
+
+          <div className="-mx-5 px-5 sm:mx-0 sm:px-0 overflow-x-auto forma-scroll">
+            <div className="inline-flex items-center gap-1.5 p-1.5 rounded-full border border-rule bg-surface min-w-max">
+              {JOURNEY_STAGES.map((stage, i) => {
+                const active = stage.id === activeStage;
                 return (
                   <button
-                    key={pillar.id}
+                    key={stage.id}
                     type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    onClick={() => setActivePillar(pillar.id)}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                      selected
+                    onClick={() => setActiveStage(stage.id)}
+                    className={cn(
+                      'px-4 py-2 min-h-[38px] rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer',
+                      active
                         ? 'bg-accent text-accent-ink'
                         : 'text-ink-secondary hover:text-ink'
-                    }`}
+                    )}
                   >
-                    {pillar.label}
+                    {i + 1}. {stage.label}
                   </button>
                 );
               })}
             </div>
           </div>
 
-          <SpotlightCard className="p-6 sm:p-8 lg:p-10">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              <div className="lg:col-span-4 space-y-4">
-                <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted">
-                  {activePillarMeta.label}
-                </p>
-                <h3 className="font-display text-2xl sm:text-3xl font-semibold tracking-[-0.035em] leading-[1.12] text-ink">
-                  {activePillarMeta.headline}
-                </h3>
-                <p className="text-sm text-ink-secondary leading-relaxed">
-                  {activePillarMeta.summary}
-                </p>
-                <div className="pt-2 space-y-1.5 font-mono text-[11px] text-ink-muted">
-                  {activePillar === 'thinking' && (
-                    <p>
-                      {metrics.totalFolios} sample folios · {metrics.totalEdges} wikilink connections
-                    </p>
-                  )}
-                  {activePillar === 'learning' && (
-                    <p>
-                      {EXAMPLE_SHELVES.length} shelves · 14-day writing cadence
-                    </p>
-                  )}
-                  {activePillar === 'creating' && (
-                    <p>
-                      {EXAMPLE_PROJECTS.length} active tracks · computed progress rings
-                    </p>
-                  )}
-                  {activePillar === 'organising' && (
-                    <p>
-                      {EXAMPLE_TASKS.length} tasks · {EXAMPLE_EVENTS.length} scheduled blocks
-                    </p>
-                  )}
-                  {activePillar === 'developing' && (
-                    <p>
-                      {EXAMPLE_HABITS.length} habits · 130-day rhythm matrix
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              <div className="lg:col-span-8 min-w-0">
-                <AnimatePresence mode="wait">
-                  {activePillar === 'thinking' && (
-                    <motion.div
-                      key="pillar-thinking"
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -8 }}
-                      transition={{ duration: 0.22, ease: MOTION_EASE }}
-                      className="grid grid-cols-1 xl:grid-cols-12 gap-4"
-                    >
-                      <div className="xl:col-span-7 rounded-2xl bg-canvas border border-rule p-5 space-y-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-rule">
-                          <div>
-                            <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
-                              Vault Reader · {estimateReadingMinutes(activeFolio.wordCount)} min read
-                            </p>
-                            <p className="font-display text-lg font-semibold text-ink">
-                              {activeFolio.title}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            {EXAMPLE_FOLIOS.slice(0, 3).map((f) => (
-                              <button
-                                key={f.id}
-                                type="button"
-                                onClick={() => setActiveFolioId(f.id)}
-                                className={`px-2.5 py-1 rounded-full text-[11px] transition-colors cursor-pointer ${
-                                  activeFolioId === f.id
-                                    ? 'bg-accent text-accent-ink'
-                                    : 'bg-surface border border-rule text-ink-secondary hover:text-ink'
-                                }`}
-                              >
-                                {f.title.split(' ')[0]}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div className="max-h-[260px] overflow-y-auto forma-scroll pr-2 text-sm">
-                          <MarkdownView
-                            content={activeFolio.body}
-                            existingTitles={existingTitles}
-                            onNavigateLink={handlePreviewLink}
-                          />
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-3 border-t border-rule font-mono text-[10px] text-ink-muted">
-                          <span>Outgoing: {outgoing.length}</span>
-                          <span>Backlinks: {backlinks.length}</span>
-                          <span>Click any node or link to navigate</span>
-                        </div>
-                      </div>
-
-                      <div className="xl:col-span-5 rounded-2xl bg-canvas border border-rule p-4 flex flex-col justify-between gap-3">
-                        <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                          Live Knowledge Constellation
-                        </p>
-                        <MiniConstellation
-                          folios={EXAMPLE_FOLIOS}
-                          edges={index.edges}
-                          activeId={activeFolio.id}
-                          onSelectFolio={(id) => setActiveFolioId(id)}
-                          height={240}
-                        />
-                      </div>
-                    </motion.div>
-                  )}
-
-                  {activePillar === 'learning' && (
-                    <motion.div
-                      key="pillar-learning"
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -8 }}
-                      transition={{ duration: 0.22, ease: MOTION_EASE }}
-                      className="grid grid-cols-1 md:grid-cols-2 gap-4"
-                    >
-                      <div className="rounded-2xl bg-canvas border border-rule p-5 space-y-4">
-                        <div>
-                          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                            Course &amp; Reading Track
-                          </p>
-                          <p className="mt-1 font-display text-lg font-semibold text-ink">
-                            Information Architecture Course
-                          </p>
-                          <p className="mt-1 text-xs text-ink-secondary">
-                            Reading synthesis linked directly to coursework and notes.
-                          </p>
-                        </div>
-
-                        <ul className="space-y-2">
-                          {[
-                            { id: 'ch4', label: 'Synthesize chapter 4 reading marginalia' },
-                            { id: 'critique', label: 'Outline Module 6 typography critique' },
-                            { id: 'links', label: 'Cross-link progressive summarization note' },
-                          ].map((item) => {
-                            const done = learningChecks.includes(item.id);
-                            return (
-                              <li key={item.id}>
-                                <button
-                                  type="button"
-                                  onClick={() => toggleLearningCheck(item.id)}
-                                  className={`w-full flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left text-xs transition-colors cursor-pointer ${
-                                    done
-                                      ? 'bg-surface-muted border-rule text-ink-muted'
-                                      : 'bg-surface border-rule text-ink hover:border-rule-strong'
-                                  }`}
-                                >
-                                  <span
-                                    className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                                      done
-                                        ? 'bg-accent border-accent text-accent-ink'
-                                        : 'border-rule-strong'
-                                    }`}
-                                  >
-                                    {done && <Check className="w-2.5 h-2.5" />}
-                                  </span>
-                                  <span className={done ? 'line-through' : 'font-medium'}>
-                                    {item.label}
-                                  </span>
-                                </button>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </div>
-
-                      <div className="rounded-2xl bg-invert text-invert-ink p-5 flex flex-col justify-between gap-5">
-                        <div>
-                          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-invert-muted">
-                            14-Day Writing &amp; Study Cadence
-                          </p>
-                          <p className="mt-1 font-display text-2xl font-semibold tracking-[-0.03em]">
-                            {metrics.totalWords.toLocaleString()} words
-                          </p>
-                          <p className="text-xs text-invert-muted mt-0.5">
-                            Hover any bar to inspect daily output.
-                          </p>
-                        </div>
-                        <CapsuleEqualizer data={activity} inverted />
-                      </div>
-                    </motion.div>
-                  )}
-
-                  {activePillar === 'creating' && (
-                    <motion.div
-                      key="pillar-creating"
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -8 }}
-                      transition={{ duration: 0.22, ease: MOTION_EASE }}
-                      className="grid grid-cols-1 md:grid-cols-2 gap-4"
-                    >
-                      {EXAMPLE_PROJECTS.map((proj) => {
-                        const pct = computeProjectProgress(proj.id, EXAMPLE_TASKS);
-                        const linked = EXAMPLE_TASKS.filter((t) => t.projectId === proj.id);
-                        return (
-                          <div
-                            key={proj.id}
-                            className="rounded-2xl bg-canvas border border-rule p-5 flex flex-col justify-between gap-4"
-                          >
-                            <div className="space-y-1.5">
-                              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                                {proj.kind} · {proj.domain} · Due {formatShortDate(proj.targetDate)}
-                              </p>
-                              <p className="font-display text-lg font-semibold text-ink">
-                                {proj.title}
-                              </p>
-                              <p className="text-xs text-ink-secondary leading-relaxed">
-                                {proj.description}
-                              </p>
-                            </div>
-                            <RadialProgress
-                              percent={pct.percent}
-                              size={74}
-                              stroke={7}
-                              label={`${linked.filter((t) => t.status === 'done').length}/${linked.length} tasks finished`}
-                              subtitle={`${proj.linkedFolioIds.length} linked note${proj.linkedFolioIds.length === 1 ? '' : 's'}`}
-                            />
-                          </div>
-                        );
-                      })}
-                    </motion.div>
-                  )}
-
-                  {activePillar === 'organising' && (
-                    <motion.div
-                      key="pillar-organising"
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -8 }}
-                      transition={{ duration: 0.22, ease: MOTION_EASE }}
-                      className="grid grid-cols-1 md:grid-cols-12 gap-4"
-                    >
-                      <div className="md:col-span-7 rounded-2xl bg-canvas border border-rule p-5 space-y-3">
-                        <div className="flex items-center justify-between">
-                          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                            Interactive Task Queue
-                          </p>
-                          <span className="font-mono text-[10px] text-ink-muted tabular-nums">
-                            {demoDoneTaskIds.length}/{EXAMPLE_TASKS.length} done
-                          </span>
-                        </div>
-                        <ul className="space-y-2">
-                          {EXAMPLE_TASKS.slice(0, 5).map((t) => {
-                            const done = demoDoneTaskIds.includes(t.id);
-                            return (
-                              <li key={t.id}>
-                                <button
-                                  type="button"
-                                  onClick={() => toggleDemoTask(t.id)}
-                                  className={`w-full flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
-                                    done
-                                      ? 'bg-surface-muted border-rule text-ink-muted'
-                                      : 'bg-surface border-rule text-ink hover:border-rule-strong'
-                                  }`}
-                                >
-                                  <span className="flex items-center gap-2.5 min-w-0">
-                                    <span
-                                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                                        done
-                                          ? 'bg-accent border-accent text-accent-ink'
-                                          : 'border-rule-strong'
-                                      }`}
-                                    >
-                                      {done && <Check className="w-2.5 h-2.5" />}
-                                    </span>
-                                    <span className={`text-xs font-medium truncate ${done ? 'line-through' : ''}`}>
-                                      {t.title}
-                                    </span>
-                                  </span>
-                                  <span className="font-mono text-[10px] text-ink-muted uppercase shrink-0">
-                                    {t.dueTime || formatShortDate(t.dueDate)}
-                                  </span>
-                                </button>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </div>
-
-                      <div className="md:col-span-5 rounded-2xl bg-canvas border border-rule p-5 space-y-3">
-                        <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                          Upcoming Schedule
-                        </p>
-                        <ul className="space-y-2">
-                          {EXAMPLE_EVENTS.map((evt) => (
-                            <li
-                              key={evt.id}
-                              className="rounded-xl bg-surface border border-rule px-3.5 py-2.5 flex items-start gap-2.5"
-                            >
-                              <Calendar className="w-3.5 h-3.5 text-ink-muted mt-0.5 shrink-0" />
-                              <div className="min-w-0 flex-1">
-                                <p className="text-xs font-medium text-ink truncate">{evt.title}</p>
-                                <p className="font-mono text-[10px] text-ink-muted uppercase">
-                                  {formatShortDate(evt.date)} · {evt.startTime}
-                                  {evt.endTime ? `–${evt.endTime}` : ''}
-                                </p>
-                              </div>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    </motion.div>
-                  )}
-
-                  {activePillar === 'developing' && (
-                    <motion.div
-                      key="pillar-developing"
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -8 }}
-                      transition={{ duration: 0.22, ease: MOTION_EASE }}
-                      className="space-y-4"
-                    >
-                      <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-                        <div className="md:col-span-6 rounded-2xl bg-canvas border border-rule p-5 space-y-2.5">
-                          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                            Daily Habits
-                          </p>
-                          {EXAMPLE_HABITS.map((h) => {
-                            const done = demoHabitDoneIds.includes(h.id);
-                            const streak = computeHabitStreak(h.completedDates, todayIso);
-                            return (
-                              <button
-                                key={h.id}
-                                type="button"
-                                onClick={() => toggleDemoHabit(h.id)}
-                                className={`w-full flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
-                                  done
-                                    ? 'bg-accent text-accent-ink border-accent'
-                                    : 'bg-surface text-ink border-rule hover:border-rule-strong'
-                                }`}
-                              >
-                                <span className="min-w-0">
-                                  <span className="block text-xs font-medium truncate">
-                                    {h.title}
-                                  </span>
-                                  <span
-                                    className={`block text-[10px] ${
-                                      done ? 'opacity-80' : 'text-ink-muted'
-                                    }`}
-                                  >
-                                    {h.cue}
-                                  </span>
-                                </span>
-                                <span
-                                  className={`font-mono text-[10px] shrink-0 tabular-nums ${
-                                    done ? 'opacity-90' : 'text-ink-muted'
-                                  }`}
-                                >
-                                  {streak}d
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        <div className="md:col-span-6 rounded-2xl bg-canvas border border-rule p-5">
-                          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted mb-2">
-                            Five-Pillar Balance
-                          </p>
-                          <DomainRadarChart data={domainBalance} />
-                        </div>
-                      </div>
-
-                      <div className="rounded-2xl bg-canvas border border-rule p-5">
-                        <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted mb-3">
-                          130-Day Activity Rhythm
-                        </p>
-                        <ActivityDotMatrix days={heatmapAdapter} unitLabel="actions" />
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-            </div>
-          </SpotlightCard>
-        </section>
-
-        {/* SECTION 5 — SYSTEM IN ACTION: Interactive 6-Step Connected Workflow */}
-        <section
-          id="workflow"
-          className="border-y border-rule bg-surface/60 py-20 md:py-28 px-4 md:px-8"
-        >
-          <div className="max-w-[1220px] mx-auto space-y-10">
-            <div className="max-w-2xl space-y-3">
-              <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted">
-                System in Action
-              </p>
-              <h2 className="font-display text-3xl sm:text-4xl font-semibold tracking-[-0.04em] leading-[1.08] text-ink">
-                Follow one thought from capture to weekly review.
-              </h2>
-              <p className="text-sm sm:text-base text-ink-secondary leading-relaxed">
-                Select any stage below to see how FORMA moves real work forward without copying the
-                same note into three different apps.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-              {WORKFLOW_STEPS.map((s) => {
-                const active = s.id === workflowStep;
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => setWorkflowStep(s.id)}
-                    className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-invert text-invert-ink border-invert'
-                        : 'bg-canvas text-ink border-rule hover:border-rule-strong'
-                    }`}
-                  >
-                    <p
-                      className={`font-mono text-[10px] tracking-[0.12em] ${
-                        active ? 'text-invert-muted' : 'text-ink-muted'
-                      }`}
-                    >
-                      {s.step}
-                    </p>
-                    <p className="mt-1.5 font-display text-sm font-semibold">{s.label}</p>
-                  </button>
-                );
-              })}
-            </div>
-
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={activeWorkflow.id}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.2, ease: MOTION_EASE }}
-                className="rounded-[28px] bg-surface border border-rule p-6 sm:p-8 lg:p-10 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center"
-              >
-                <div className="lg:col-span-6 space-y-2.5">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                    Stage {activeWorkflow.step} · {activeWorkflow.surface}
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={currentStage.id}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.24, ease: MOTION_EASE }}
+              className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch"
+            >
+              <div className="lg:col-span-7 rounded-[30px] border border-rule bg-surface p-7 sm:p-9 flex flex-col justify-between gap-6">
+                <div className="space-y-4">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-ink-muted">
+                    {currentStage.destination}
                   </p>
-                  <h3 className="font-display text-2xl sm:text-3xl font-semibold tracking-[-0.035em] text-ink">
-                    {activeWorkflow.title}
+                  <h3 className="font-display text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-ink leading-tight">
+                    {currentStage.title}
                   </h3>
-                  <p className="text-sm text-ink-secondary leading-relaxed max-w-[54ch]">
-                    {activeWorkflow.body}
+                  <p className="text-sm sm:text-base text-ink-secondary leading-relaxed">
+                    {currentStage.description}
                   </p>
                 </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-rule">
+                  <span className="text-xs font-mono text-ink-muted">
+                    Next: {currentStage.nextAction}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = JOURNEY_STAGES[(currentStageIdx + 1) % JOURNEY_STAGES.length];
+                      setActiveStage(next.id);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-rule-strong bg-canvas text-xs font-medium text-ink hover:border-ink transition-colors cursor-pointer"
+                  >
+                    Next stage
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
 
-                <div className="lg:col-span-6 rounded-2xl bg-canvas border border-rule p-5 space-y-2">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                    Inside FORMA
-                  </p>
-                  <p className="font-mono text-xs sm:text-sm text-ink leading-relaxed">
-                    {activeWorkflow.artifact}
+              <div className="lg:col-span-5 rounded-[30px] border border-rule bg-surface-elevated p-7 flex flex-col justify-between gap-6">
+                <div className="space-y-3">
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-canvas border border-rule font-mono text-[10px] uppercase text-ink-muted">
+                    <Calendar className="w-3 h-3" />
+                    Stage {currentStageIdx + 1} of {JOURNEY_STAGES.length}
+                  </div>
+                  <h4 className="font-display text-xl font-semibold text-ink">
+                    {currentStage.artifactTitle}
+                  </h4>
+                  <p className="text-sm text-ink-secondary leading-relaxed">
+                    {currentStage.artifactBody}
                   </p>
                 </div>
-              </motion.div>
-            </AnimatePresence>
-          </div>
-        </section>
-
-        {/* SECTION 6 — THE EXPERIENCE: Simple Focus vs Full OS + Architecture Specs */}
-        <section id="inside" className="max-w-[1220px] mx-auto px-4 md:px-8 py-20 md:py-28 space-y-12">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
-            <div className="space-y-2 max-w-xl">
-              <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted">
-                Progressive Depth
-              </p>
-              <h2 className="font-display text-3xl sm:text-4xl font-semibold tracking-[-0.04em] text-ink">
-                Quiet when you start. Capable when you expand.
-              </h2>
-            </div>
-
-            <div className="inline-flex items-center p-1 rounded-full bg-surface border border-rule self-start">
-              <button
-                type="button"
-                onClick={() => setModePreview('simple')}
-                className={`px-4 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
-                  modePreview === 'simple'
-                    ? 'bg-accent text-accent-ink'
-                    : 'text-ink-secondary hover:text-ink'
-                }`}
-              >
-                Simple Focus
-              </button>
-              <button
-                type="button"
-                onClick={() => setModePreview('full')}
-                className={`px-4 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
-                  modePreview === 'full'
-                    ? 'bg-accent text-accent-ink'
-                    : 'text-ink-secondary hover:text-ink'
-                }`}
-              >
-                Full OS
-              </button>
-            </div>
-          </div>
-
-          <SpotlightCard className="p-6 sm:p-8">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-3">
-                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                  Core Navigation {modePreview === 'simple' ? '· Active by default' : '· Always present'}
-                </p>
-                <ul className="divide-y divide-rule border-t border-rule">
-                  {SIMPLE_NAV_ITEMS.map((item) => (
-                    <li key={item.label} className="py-3 flex items-center justify-between gap-4">
-                      <span className="text-sm font-medium text-ink">{item.label}</span>
-                      <span className="text-xs text-ink-muted text-right">{item.detail}</span>
-                    </li>
+                <div className="grid grid-cols-6 gap-1.5">
+                  {JOURNEY_STAGES.map((s, idx) => (
+                    <span
+                      key={s.id}
+                      className={cn(
+                        'h-1.5 rounded-full transition-colors',
+                        idx <= currentStageIdx ? 'bg-accent' : 'bg-rule-strong'
+                      )}
+                    />
                   ))}
-                </ul>
+                </div>
               </div>
+            </motion.div>
+          </AnimatePresence>
+        </div>
+      </section>
 
-              <div className="space-y-3">
-                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                  Expanded Modules{' '}
-                  {modePreview === 'simple' ? '· Hidden until enabled' : '· Unlocked in Full OS'}
-                </p>
-                <ul className="divide-y divide-rule border-t border-rule">
-                  {FULL_NAV_EXTRAS.map((item) => (
-                    <li
-                      key={item.label}
-                      className={`py-3 flex items-center justify-between gap-4 transition-opacity ${
-                        modePreview === 'simple' ? 'opacity-45' : 'opacity-100'
-                      }`}
-                    >
-                      <span className="text-sm font-medium text-ink flex items-center gap-2">
-                        {item.label === 'Inbox' && <Inbox className="w-3.5 h-3.5 text-ink-muted" />}
-                        {item.label === 'Vault' && <BookOpen className="w-3.5 h-3.5 text-ink-muted" />}
-                        {item.label === 'Contacts' && <Compass className="w-3.5 h-3.5 text-ink-muted" />}
-                        {item.label === 'Health' && <Sparkles className="w-3.5 h-3.5 text-ink-muted" />}
-                        {item.label === 'Optional Modules' && <Layers className="w-3.5 h-3.5 text-ink-muted" />}
-                        {item.label}
-                      </span>
-                      <span className="text-xs text-ink-muted text-right">{item.detail}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-          </SpotlightCard>
-
-          {/* Honest Real Architecture Specs */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4 border-t border-rule">
-            <div className="space-y-1.5">
-              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted flex items-center gap-1.5">
-                <FolderKanban className="w-3.5 h-3.5" />
-                Account Isolation
-              </p>
-              <p className="text-sm text-ink-secondary leading-relaxed">
-                Your data is stored privately under your account with owner-only database rules and
-                email verification checks on writes.
-              </p>
-            </div>
-            <div className="space-y-1.5">
-              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted flex items-center gap-1.5">
-                <BookOpen className="w-3.5 h-3.5" />
-                Portable Export
-              </p>
-              <p className="text-sm text-ink-secondary leading-relaxed">
-                Export your entire workspace as plain JSON or Markdown anytime so your notes and
-                commitments remain yours.
-              </p>
-            </div>
-            <div className="space-y-1.5">
-              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted flex items-center gap-1.5">
-                <Compass className="w-3.5 h-3.5" />
-                Guided Onboarding
-              </p>
-              <p className="text-sm text-ink-secondary leading-relaxed">
-                Start with a short hands-on walkthrough that teaches real actions — and replay or
-                explore the full OS tour whenever you like.
-              </p>
-            </div>
+      {/* SCENE 07 — The Invitation */}
+      <section className="min-h-[100svh] bg-invert text-invert-ink flex flex-col justify-between px-5 sm:px-8 pt-28 pb-10">
+        <div className="max-w-[960px] mx-auto w-full text-center space-y-8 my-auto">
+          <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-invert-muted">
+            Ready when you are
+          </p>
+          <h2 className="font-display text-[clamp(2.4rem,6.5vw,5.4rem)] font-semibold tracking-[-0.048em] leading-[0.98]">
+            Power underneath.
+            <br />
+            Calm on the surface.
+          </h2>
+          <p className="max-w-[48ch] mx-auto text-sm sm:text-base text-invert-muted leading-relaxed">
+            Begin with a quiet workspace tailored to you — synced privately when you sign in, or explore locally right now.
+          </p>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+            <button
+              type="button"
+              onClick={primaryAction}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 h-12 px-8 rounded-full bg-invert-ink text-invert text-sm font-medium hover:opacity-90 transition-opacity cursor-pointer"
+            >
+              {primaryLabel}
+              <ArrowRight className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onEnterPreview}
+              className="w-full sm:w-auto inline-flex items-center justify-center h-12 px-8 rounded-full border border-invert-rule text-invert-ink text-sm font-medium hover:bg-invert-chip transition-colors cursor-pointer"
+            >
+              Explore preview
+            </button>
           </div>
-        </section>
+        </div>
 
-        {/* SECTION 7 — CALM CLOSING INVITATION */}
-        <section className="max-w-[1220px] mx-auto px-4 md:px-8 pb-20">
-          <div className="rounded-[36px] bg-invert text-invert-ink p-8 sm:p-12 md:p-16 text-center space-y-6">
-            <div className="flex justify-center">
-              <FormaMark className="w-7 h-7 text-invert-ink" />
-            </div>
-            <h2 className="font-display text-3xl sm:text-4xl md:text-5xl font-semibold tracking-[-0.045em] leading-[1.05] max-w-2xl mx-auto text-balance">
-              Give the things that matter a quiet place to live.
-            </h2>
-            <p className="text-sm sm:text-base text-invert-muted max-w-lg mx-auto leading-relaxed">
-              Begin in Simple Focus with zero sample clutter, or try the local preview right away.
-            </p>
-            <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
-              <MagneticButton
-                onClick={handlePrimaryAction}
-                className="inline-flex items-center gap-2 h-12 px-7 rounded-full bg-invert-ink text-invert text-sm font-medium hover:opacity-90 transition-opacity cursor-pointer"
+        <footer className="max-w-[1200px] mx-auto w-full pt-12 border-t border-invert-rule flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-invert-muted">
+          <div className="inline-flex items-center gap-2 font-display text-invert-ink tracking-[0.06em]">
+            <FormaMark className="w-4 h-4" />
+            <span>FORMA</span>
+          </div>
+          <div className="flex flex-wrap justify-center gap-4">
+            {NAV_LINKS.map((link) => (
+              <a
+                key={link.id}
+                href={`#${link.id}`}
+                className="hover:text-invert-ink transition-colors"
               >
-                {isAuthenticated ? 'Go to Desk' : 'Enter FORMA'}
-                <ArrowRight className="w-4 h-4" />
-              </MagneticButton>
-              <button
-                type="button"
-                onClick={onEnterPreview}
-                className="text-sm font-medium text-invert-muted hover:text-invert-ink underline underline-offset-4 transition-colors cursor-pointer"
-              >
-                Open local preview
-              </button>
-            </div>
-          </div>
-        </section>
-      </main>
-
-      <footer className="border-t border-rule px-4 md:px-8 py-8">
-        <div className="max-w-[1220px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-ink-muted">
-          <div className="flex items-center gap-2">
-            <FormaMark className="w-3.5 h-3.5 text-ink" />
-            <span className="font-display font-semibold tracking-[0.06em] text-ink">FORMA</span>
-            <span>·</span>
-            <span>© 2026 FORMA</span>
-          </div>
-          <div className="flex items-center gap-5">
-            {NAV_LINKS.map((item) => (
-              <a key={item.href} href={item.href} className="hover:text-ink transition-colors">
-                {item.label}
+                {link.label}
               </a>
             ))}
           </div>
-        </div>
-      </footer>
+          <p className="font-mono text-[11px]">© 2026 FORMA</p>
+        </footer>
+      </section>
     </div>
   );
 }

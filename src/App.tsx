@@ -1,6 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig } from 'framer-motion';
-import { ProjectQuarter, TaskPriority, ThemeMode, WorkspaceView } from './types/os';
+import {
+  AiProposedAction,
+  CapabilityId,
+  EnvironmentConfig,
+  OverviewSectionId,
+  ProjectQuarter,
+  TaskPriority,
+  ThemeMode,
+  WorkspaceView,
+} from './types/os';
+import {
+  applyEnvironmentPatch,
+  extractFirestoreModules,
+  FULL_OVERVIEW_SECTIONS,
+  isCapabilityEnabled,
+  readLocalEnvironmentConfig,
+  SIMPLE_OVERVIEW_SECTIONS,
+  viewToDestination,
+  writeLocalEnvironmentConfig,
+} from './core/environment';
 import { generateSafeId } from './core/osValidation';
 import { toLocalIsoDate } from './core/osEngine';
 import {
@@ -23,15 +42,19 @@ import { AuthModal } from './components/AuthModal';
 import { ToastHost, ToastItem } from './components/ToastHost';
 import { PageTransition } from './components/MotionPrimitives';
 import { OsShell } from './components/os/OsShell';
+import { DestinationSubnav, SubnavItem } from './components/os/DestinationSubnav';
 import { OverviewView } from './components/os/OverviewView';
 import { InboxView } from './components/os/InboxView';
 import { WorkView } from './components/os/WorkView';
 import { HabitsHealthView } from './components/os/HabitsHealthView';
 import { VaultCrmView } from './components/os/VaultCrmView';
+import { CreateView } from './components/os/CreateView';
 import { AcademicsView, AgencyView, FinanceView } from './components/os/OptionalModulesViews';
 import { ReviewView } from './components/os/ReviewView';
 import { OsSettingsView } from './components/os/OsSettingsView';
 import { CommandPaletteDialog, UnifiedCaptureDialog } from './components/os/CaptureCommandModals';
+import { FormaAiDrawer } from './components/os/FormaAiDrawer';
+import { EnvironmentArchitectDialog } from './components/os/EnvironmentArchitectDialog';
 import { OnboardingTour } from './components/os/OnboardingTour';
 import { GuideDialog } from './components/os/GuideDialog';
 import { SignOutGuardDialog, SyncStatusDialog } from './components/os/OsPrimitives';
@@ -51,6 +74,9 @@ function FormaOrynApp() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [captureInitialKind, setCaptureInitialKind] = useState<'task' | 'inbox'>('task');
+  const [aiOpen, setAiOpen] = useState(false);
+  const [architectOpen, setArchitectOpen] = useState(false);
+  const [architectMode, setArchitectMode] = useState<'discover' | 'customise'>('discover');
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideTab, setGuideTab] = useState<'flow' | 'spotlights' | 'shortcuts'>('flow');
   const [syncModalOpen, setSyncModalOpen] = useState(false);
@@ -104,7 +130,15 @@ function FormaOrynApp() {
     onboardingRef.current = onboarding;
   }, [onboarding]);
 
-  const simpleMode = onboarding.focusMode === 'simple';
+  const [environmentConfig, setEnvironmentConfig] = useState<EnvironmentConfig>(() =>
+    readLocalEnvironmentConfig('preview', os.profile)
+  );
+  const environmentConfigRef = useRef(environmentConfig);
+  useEffect(() => {
+    environmentConfigRef.current = environmentConfig;
+  }, [environmentConfig]);
+
+  const simpleMode = environmentConfig.pace === 'simple';
 
   const tourSteps = useMemo(
     () =>
@@ -147,7 +181,7 @@ function FormaOrynApp() {
     [effectiveUid, os]
   );
 
-  // Sync per-user onboarding state & reset local UI state cleanly on account switch / sign-out
+  // Sync per-user onboarding + environment config & reset local UI state cleanly on account switch / sign-out
   useEffect(() => {
     if (!os.authReady || os.loadingCloud) return;
     const ownerKey = `${os.mode}:${effectiveUid}`;
@@ -156,11 +190,16 @@ function FormaOrynApp() {
       const resolved = resolveEffectiveOnboardingState(effectiveUid, os.profile);
       onboardingRef.current = resolved;
       setOnboarding(resolved);
+      const resolvedEnv = readLocalEnvironmentConfig(effectiveUid, os.profile);
+      environmentConfigRef.current = resolvedEnv;
+      setEnvironmentConfig(resolvedEnv);
       setActiveView('command');
       setTourOpen(false);
       setGuideOpen(false);
       setSearchOpen(false);
       setCaptureOpen(false);
+      setAiOpen(false);
+      setArchitectOpen(false);
       setCaptureInitialKind('task');
       setTourArtifacts({});
       setFocusTaskId(null);
@@ -168,7 +207,7 @@ function FormaOrynApp() {
       setTourStep(
         findStepIndexById(
           buildTourSteps({
-            simpleMode: resolved.focusMode === 'simple',
+            simpleMode: resolvedEnv.pace === 'simple',
             enabledModules: os.profile.enabledModules,
             track: resolved.track,
           }),
@@ -190,27 +229,88 @@ function FormaOrynApp() {
     }
   }, [isDark, os, tourOpen, dispatchConfirmedAction]);
 
+  const persistEnvironmentPatch = useCallback(
+    (patch: {
+      enableCapabilities?: CapabilityId[];
+      disableCapabilities?: CapabilityId[];
+      overviewSections?: OverviewSectionId[];
+      pace?: 'simple' | 'full';
+      summary?: string;
+      markArchitectCompleted?: boolean;
+    }) => {
+      const next = applyEnvironmentPatch(environmentConfigRef.current, patch);
+      environmentConfigRef.current = next;
+      setEnvironmentConfig(next);
+      writeLocalEnvironmentConfig(effectiveUid, next);
+
+      if (os.mode !== 'landing') {
+        void os.updateProfilePatch(
+          {
+            enabledModules: extractFirestoreModules(next.enabledCapabilities),
+            focusMode: next.pace,
+          },
+          false
+        );
+      }
+
+      // Gracefully redirect if user hid the capability backing the current view (never deletes records).
+      setActiveView((curr) => {
+        if (curr === 'habits' && !isCapabilityEnabled(next, 'habits')) return 'reset';
+        if (curr === 'health' && !isCapabilityEnabled(next, 'health')) return 'reset';
+        if (curr === 'contacts' && !isCapabilityEnabled(next, 'contacts')) return 'vault';
+        if (curr === 'student' && !isCapabilityEnabled(next, 'academics')) return 'vault';
+        if (curr === 'agency' && !isCapabilityEnabled(next, 'agency')) return 'tasks';
+        if (curr === 'finance' && !isCapabilityEnabled(next, 'finance')) return 'tasks';
+        return curr;
+      });
+      return next;
+    },
+    [effectiveUid, os]
+  );
+
+  const handleToggleCapability = useCallback(
+    (cap: CapabilityId) => {
+      const enabled = isCapabilityEnabled(environmentConfigRef.current, cap);
+      persistEnvironmentPatch(
+        enabled ? { disableCapabilities: [cap] } : { enableCapabilities: [cap] }
+      );
+      pushToast(
+        enabled ? 'Capability hidden — saved records remain intact.' : 'Capability enabled in your workspace.',
+        'neutral'
+      );
+    },
+    [persistEnvironmentPatch, pushToast]
+  );
+
+  const handleToggleOverviewSection = useCallback(
+    (section: OverviewSectionId) => {
+      if (section === 'today') return;
+      const curr = environmentConfigRef.current.overviewSections;
+      const nextSections = curr.includes(section)
+        ? curr.filter((s) => s !== section)
+        : [...curr, section];
+      persistEnvironmentPatch({ overviewSections: nextSections });
+    },
+    [persistEnvironmentPatch]
+  );
+
+  const handleOpenArchitect = useCallback((mode: 'discover' | 'customise' = 'customise') => {
+    setArchitectMode(mode);
+    setArchitectOpen(true);
+  }, []);
+
   const handleSetSimpleMode = useCallback(
     (nextSimple: boolean) => {
       persistOnboarding((prev) => ({
         ...prev,
         focusMode: nextSimple ? 'simple' : 'full',
       }));
-      if (nextSimple) {
-        setActiveView((curr) =>
-          curr === 'inbox' ||
-          curr === 'vault' ||
-          curr === 'contacts' ||
-          curr === 'health' ||
-          curr === 'student' ||
-          curr === 'agency' ||
-          curr === 'finance'
-            ? 'command'
-            : curr
-        );
-      }
+      persistEnvironmentPatch({
+        pace: nextSimple ? 'simple' : 'full',
+        overviewSections: nextSimple ? [...SIMPLE_OVERVIEW_SECTIONS] : [...FULL_OVERVIEW_SECTIONS],
+      });
     },
-    [persistOnboarding]
+    [persistOnboarding, persistEnvironmentPatch]
   );
 
   const markTourStepDone = useCallback(
@@ -391,11 +491,9 @@ function FormaOrynApp() {
 
   const handleToggleModule = useCallback(
     (mod: 'academics' | 'agency' | 'finance') => {
-      const curr = os.profile.enabledModules;
-      const next = curr.includes(mod) ? curr.filter((m) => m !== mod) : [...curr, mod];
-      void os.updateProfilePatch({ enabledModules: next }, false);
+      handleToggleCapability(mod);
     },
-    [os]
+    [handleToggleCapability]
   );
 
   const handleQuickCreateInbox = useCallback(
@@ -551,9 +649,17 @@ function FormaOrynApp() {
         setSearchOpen((v) => !v);
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        if (os.mode === 'landing' || showLandingOverride) return;
+        e.preventDefault();
+        setAiOpen((v) => !v);
+        return;
+      }
       if (e.key === 'Escape') {
         setSearchOpen(false);
         setCaptureOpen(false);
+        setAiOpen(false);
+        setArchitectOpen(false);
         setAuthModalOpen(false);
         setGuideOpen(false);
         setSyncModalOpen(false);
@@ -562,7 +668,7 @@ function FormaOrynApp() {
       }
       if (os.mode === 'landing' || showLandingOverride) return;
       if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
-      if (searchOpen || captureOpen || authModalOpen || syncModalOpen || guideOpen || tourOpen) return;
+      if (searchOpen || captureOpen || aiOpen || architectOpen || authModalOpen || syncModalOpen || guideOpen || tourOpen) return;
 
       const key = e.key.toLowerCase();
       if (key === '?') {
@@ -578,28 +684,24 @@ function FormaOrynApp() {
       } else if (key === '1') {
         handleSelectView('command');
       } else if (key === '2') {
-        if (simpleMode) handleSelectView('tasks');
-        else handleSelectView('inbox');
+        handleSelectView('tasks');
       } else if (key === '3') {
-        if (simpleMode) handleSelectView('habits');
-        else handleSelectView('tasks');
-      } else if (key === '4') {
-        if (simpleMode) handleSelectView('reset');
-        else handleSelectView('habits');
-      } else if (key === '5' && !simpleMode) {
         handleSelectView('vault');
-      } else if (key === '6' && !simpleMode) {
-        handleSelectView('reset');
+      } else if (key === '4') {
+        handleSelectView('create');
+      } else if (key === '5') {
+        handleSelectView(isCapabilityEnabled(environmentConfigRef.current, 'habits') ? 'habits' : 'reset');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     os.mode,
-    simpleMode,
     showLandingOverride,
     searchOpen,
     captureOpen,
+    aiOpen,
+    architectOpen,
     authModalOpen,
     syncModalOpen,
     guideOpen,
@@ -626,7 +728,135 @@ function FormaOrynApp() {
     }
   }, [os, handleSelectView]);
 
+  const handleExecuteAiAction = useCallback(
+    async (action: AiProposedAction): Promise<boolean> => {
+      switch (action.type) {
+        case 'create_task':
+          return os.createTask({
+            title: action.title,
+            domain: 'life',
+            status: 'todo',
+            priority: action.priority || 'normal',
+            dueDate: action.dueDate || toLocalIsoDate(),
+            areaId: 'personal_dev',
+            isExam: false,
+            notes: action.notes || '',
+          });
+        case 'create_inbox': {
+          const res = await os.createVaultEntry({
+            kind: 'inbox',
+            title: action.title,
+            body: action.body || '',
+            topic: 'Inbox',
+            areaId: 'knowledge',
+            favorite: false,
+            status: 'to_review',
+            createdDate: toLocalIsoDate(),
+          });
+          return res.ok;
+        }
+        case 'create_note': {
+          const res = await os.createVaultEntry({
+            kind: 'note',
+            title: action.title,
+            body: action.body || `# ${action.title}\n\n`,
+            topic: action.topic || 'General',
+            areaId: 'knowledge',
+            favorite: false,
+            status: 'active',
+            createdDate: toLocalIsoDate(),
+          });
+          return res.ok;
+        }
+        case 'create_project':
+          return os.createProject({
+            kind: action.kind || 'project',
+            title: action.title,
+            purpose: action.purpose || '',
+            domain: 'life',
+            areaId: 'personal_dev',
+            quarter: 'Q1',
+            status: 'in_progress',
+            actionSteps: [],
+            dueDate: '',
+          });
+        case 'create_habit':
+          return os.createHabit({
+            title: action.title,
+            category: 'Daily',
+            polarity: 'good',
+            targetDaysPerMonth: 20,
+            completedDates: [],
+            missedDates: [],
+            trackingStartDate: toLocalIsoDate(),
+            cue: action.cue || '',
+          });
+        case 'update_environment':
+          persistEnvironmentPatch({
+            enableCapabilities: action.enableCapabilities,
+            disableCapabilities: action.disableCapabilities,
+            overviewSections: action.overviewSections,
+            pace: action.pace,
+            summary: action.summary,
+          });
+          pushToast('Environment updated.', 'positive');
+          return true;
+        case 'navigate':
+          handleSelectView(action.view);
+          setAiOpen(false);
+          return true;
+      }
+    },
+    [os, persistEnvironmentPatch, handleSelectView, pushToast]
+  );
+
   const inboxCount = os.vault.filter((v) => v.status === 'to_review' || v.kind === 'inbox').length;
+  const activeDestination = viewToDestination(activeView);
+
+  const aiContextSummary = useMemo(() => {
+    const openTasks = os.tasks.filter((t) => t.status !== 'done');
+    const activeProjs = os.projects.filter((p) => p.status !== 'completed');
+    const notesCount = os.vault.filter((v) => v.kind !== 'contact' && v.kind !== 'health').length;
+    const topTasks = openTasks.slice(0, 4).map((t) => t.title).join('; ');
+    const topProjs = activeProjs.slice(0, 3).map((p) => p.title).join('; ');
+    return [
+      `Open tasks: ${openTasks.length}${topTasks ? ` (${topTasks})` : ''}`,
+      `Active projects: ${activeProjs.length}${topProjs ? ` (${topProjs})` : ''}`,
+      `Knowledge entries: ${notesCount}, Inbox items: ${inboxCount}`,
+      `Habits tracked: ${os.habits.length}`,
+      `Enabled capabilities: ${environmentConfig.enabledCapabilities.join(', ') || 'none'}`,
+    ].join(' | ');
+  }, [os.tasks, os.projects, os.vault, os.habits, inboxCount, environmentConfig.enabledCapabilities]);
+
+  const organiseSubnav = useMemo<SubnavItem[]>(() => {
+    const items: SubnavItem[] = [
+      { id: 'tasks', label: 'Tasks' },
+      { id: 'projects', label: 'Projects' },
+      { id: 'calendar', label: 'Calendar' },
+    ];
+    if (isCapabilityEnabled(environmentConfig, 'agency')) items.push({ id: 'agency', label: 'Clients' });
+    if (isCapabilityEnabled(environmentConfig, 'finance')) items.push({ id: 'finance', label: 'Finance' });
+    return items;
+  }, [environmentConfig]);
+
+  const knowledgeSubnav = useMemo<SubnavItem[]>(() => {
+    const items: SubnavItem[] = [
+      { id: 'vault', label: 'Vault' },
+      { id: 'inbox', label: 'Inbox', badge: inboxCount > 0 ? inboxCount : undefined },
+    ];
+    if (isCapabilityEnabled(environmentConfig, 'contacts')) items.push({ id: 'contacts', label: 'People' });
+    if (isCapabilityEnabled(environmentConfig, 'academics')) items.push({ id: 'student', label: 'Academics' });
+    return items;
+  }, [environmentConfig, inboxCount]);
+
+  const growthSubnav = useMemo<SubnavItem[]>(() => {
+    const items: SubnavItem[] = [];
+    if (isCapabilityEnabled(environmentConfig, 'habits')) items.push({ id: 'habits', label: 'Habits' });
+    if (isCapabilityEnabled(environmentConfig, 'health')) items.push({ id: 'health', label: 'Health' });
+    items.push({ id: 'reset', label: 'Weekly Review' });
+    return items;
+  }, [environmentConfig]);
+
   const hasPausedProgress = !onboarding.completed && onboarding.paused;
   const pausedStepLabel =
     tourSteps.find((s) => s.id === onboarding.currentStepId)?.sectionLabel || 'Walkthrough';
@@ -665,7 +895,7 @@ function FormaOrynApp() {
         <OsShell
           activeView={activeView}
           onSelectView={handleSelectView}
-          enabledModules={os.profile.enabledModules}
+          environmentConfig={environmentConfig}
           readingWidth={os.profile.readingWidth}
           isDark={isDark}
           onToggleTheme={handleToggleTheme}
@@ -674,17 +904,43 @@ function FormaOrynApp() {
             setCaptureInitialKind('task');
             setCaptureOpen(true);
           }}
+          onOpenAi={() => setAiOpen(true)}
+          onOpenArchitect={() => handleOpenArchitect('customise')}
           onOpenGuide={() => handleOpenGuide('flow')}
           showResumeTour={hasPausedProgress && !tourOpen}
           onResumeTour={handleResumeTour}
           onOpenSync={() => setSyncModalOpen(true)}
           onGoLanding={() => setShowLandingOverride(true)}
-          simpleMode={simpleMode}
           saveState={os.saveState}
           mode={os.mode === 'cloud' ? 'cloud' : 'preview'}
           failedCount={os.failedOps.length}
           inboxCount={inboxCount}
         >
+          {activeDestination === 'organise' && (
+            <DestinationSubnav
+              items={organiseSubnav}
+              activeView={activeView}
+              onSelect={handleSelectView}
+              layoutId="forma-subnav-organise"
+            />
+          )}
+          {activeDestination === 'knowledge' && (
+            <DestinationSubnav
+              items={knowledgeSubnav}
+              activeView={activeView}
+              onSelect={handleSelectView}
+              layoutId="forma-subnav-knowledge"
+            />
+          )}
+          {activeDestination === 'growth' && (
+            <DestinationSubnav
+              items={growthSubnav}
+              activeView={activeView}
+              onSelect={handleSelectView}
+              layoutId="forma-subnav-growth"
+            />
+          )}
+
           <AnimatePresence mode="wait" initial={false}>
             <PageTransition
               key={
@@ -704,6 +960,7 @@ function FormaOrynApp() {
                   currencyCode={os.profile.currencyCode}
                   gpaScale={os.profile.gpaScale}
                   enabledModules={os.profile.enabledModules}
+                  environmentConfig={environmentConfig}
                   scratchpad={os.profile.scratchpad}
                   onChangeScratchpad={(val) => void os.updateProfilePatch({ scratchpad: val }, true)}
                   tasks={os.tasks}
@@ -720,6 +977,8 @@ function FormaOrynApp() {
                   onToggleSimpleMode={() => handleSetSimpleMode(!simpleMode)}
                   onOpenTour={hasPausedProgress ? handleResumeTour : () => handleStartTour('essentials', 0)}
                   onOpenGuide={() => handleOpenGuide('flow')}
+                  onOpenArchitect={() => handleOpenArchitect('customise')}
+                  onOpenAi={() => setAiOpen(true)}
                   onOpenCapture={() => {
                     setCaptureInitialKind('task');
                     setCaptureOpen(true);
@@ -762,6 +1021,7 @@ function FormaOrynApp() {
                 <WorkView
                   activeTab={activeView}
                   onChangeTab={handleSelectView}
+                  hideTabs
                   projects={os.projects}
                   tasks={os.tasks}
                   events={os.events}
@@ -791,6 +1051,7 @@ function FormaOrynApp() {
                 <HabitsHealthView
                   activeTab={activeView}
                   onChangeTab={handleSelectView}
+                  hideTabs
                   habits={os.habits}
                   tasks={os.tasks}
                   vault={os.vault}
@@ -808,6 +1069,7 @@ function FormaOrynApp() {
                 <VaultCrmView
                   activeTab={activeView}
                   onChangeTab={handleSelectView}
+                  hideTabs
                   vault={os.vault}
                   editorFont={os.profile.editorFont}
                   pageState={os.pagination.vault}
@@ -815,6 +1077,20 @@ function FormaOrynApp() {
                   onCreateVault={os.createVaultEntry}
                   onUpdateVault={os.updateVaultEntry}
                   onDeleteVault={os.deleteVaultEntry}
+                />
+              )}
+
+              {activeView === 'create' && (
+                <CreateView
+                  vault={os.vault}
+                  projects={os.projects}
+                  tasks={os.tasks}
+                  onCreateVault={os.createVaultEntry}
+                  onUpdateVault={os.updateVaultEntry}
+                  onCreateProject={os.createProject}
+                  onCreateTask={os.createTask}
+                  onNavigate={handleSelectView}
+                  onOpenAi={() => setAiOpen(true)}
                 />
               )}
 
@@ -902,6 +1178,10 @@ function FormaOrynApp() {
                   onOpenTour={() => handleStartTour('essentials', 0)}
                   onOpenFullTour={() => handleStartTour('full', 0)}
                   onOpenGuide={() => handleOpenGuide('flow')}
+                  environmentConfig={environmentConfig}
+                  onToggleCapability={handleToggleCapability}
+                  onToggleOverviewSection={handleToggleOverviewSection}
+                  onOpenArchitect={() => handleOpenArchitect('customise')}
                 />
               )}
             </PageTransition>
@@ -912,6 +1192,7 @@ function FormaOrynApp() {
             open={captureOpen}
             initialKind={captureInitialKind}
             currencyCode={os.profile.currencyCode}
+            environmentConfig={environmentConfig}
             onClose={() => setCaptureOpen(false)}
             onCreateTask={os.createTask}
             onCreateVault={os.createVaultEntry}
@@ -927,13 +1208,43 @@ function FormaOrynApp() {
             onClose={() => setSearchOpen(false)}
             onNavigate={handleSelectView}
             enabledModules={os.profile.enabledModules}
+            environmentConfig={environmentConfig}
             simpleMode={simpleMode}
+            onOpenAi={() => setAiOpen(true)}
+            onOpenArchitect={() => handleOpenArchitect('customise')}
             tasks={os.tasks}
             projects={os.projects}
             courses={os.courses}
             clients={os.clients}
             vault={os.vault}
             events={os.events}
+          />
+
+          <FormaAiDrawer
+            open={aiOpen}
+            onClose={() => setAiOpen(false)}
+            destination={activeDestination}
+            activeView={activeView}
+            config={environmentConfig}
+            contextSummary={aiContextSummary}
+            onOpenArchitect={() => {
+              setAiOpen(false);
+              handleOpenArchitect('customise');
+            }}
+            onExecuteAction={handleExecuteAiAction}
+          />
+
+          <EnvironmentArchitectDialog
+            key={architectOpen ? `arch-${architectMode}` : 'arch-closed'}
+            open={architectOpen}
+            onClose={() => setArchitectOpen(false)}
+            config={environmentConfig}
+            initialMode={architectMode}
+            onApplyEnvironment={(patch) => {
+              persistEnvironmentPatch(patch);
+              pushToast('Your personal environment has been updated.', 'positive');
+            }}
+            onCaptureSuggested={(title) => handleQuickCreateInbox(title)}
           />
 
           <SyncStatusDialog

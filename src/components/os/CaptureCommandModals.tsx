@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, Search } from 'lucide-react';
+import { ArrowRight, Search, Sparkles } from 'lucide-react';
 import {
   AgencyClient,
+  CapabilityId,
   CurrencyCode,
   DomainType,
+  EnvironmentConfig,
   FinanceEntry,
   HabitItem,
   OptionalModuleId,
@@ -15,6 +17,7 @@ import {
   VaultEntry,
   WorkspaceView,
 } from '../../types/os';
+import { isCapabilityEnabled } from '../../core/environment';
 import { toLocalIsoDate } from '../../core/osEngine';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -34,6 +37,7 @@ export function UnifiedCaptureDialog({
   open,
   initialKind = 'task',
   currencyCode,
+  environmentConfig,
   onClose,
   onCreateTask,
   onCreateVault,
@@ -45,6 +49,7 @@ export function UnifiedCaptureDialog({
   open: boolean;
   initialKind?: CaptureType;
   currencyCode: CurrencyCode;
+  environmentConfig?: EnvironmentConfig;
   onClose: () => void;
   onCreateTask: (input: Omit<TaskItem, 'id' | 'ownerId'>) => Promise<boolean>;
   onCreateVault: (input: Omit<VaultEntry, 'id' | 'ownerId'>) => Promise<{ ok: boolean; entry: VaultEntry }>;
@@ -54,7 +59,17 @@ export function UnifiedCaptureDialog({
   onCreateFinance: (input: Omit<FinanceEntry, 'id' | 'ownerId'>) => Promise<boolean>;
 }) {
   const todayIso = toLocalIsoDate();
-  const [kind, setKind] = useState<CaptureType>(initialKind);
+  const habitsEnabled = !environmentConfig || isCapabilityEnabled(environmentConfig, 'habits');
+  const financeEnabled = !environmentConfig || isCapabilityEnabled(environmentConfig, 'finance');
+  const availableKinds = useMemo<CaptureType[]>(() => {
+    const base: CaptureType[] = ['task', 'inbox', 'note', 'project', 'event'];
+    if (habitsEnabled) base.splice(3, 0, 'habit');
+    if (financeEnabled) base.push('expense');
+    return base;
+  }, [habitsEnabled, financeEnabled]);
+  const [kind, setKind] = useState<CaptureType>(
+    availableKinds.includes(initialKind) ? initialKind : 'task'
+  );
   const [title, setTitle] = useState('');
   const [meta, setMeta] = useState('');
   const [date, setDate] = useState(todayIso);
@@ -169,13 +184,13 @@ export function UnifiedCaptureDialog({
         </DialogHeader>
 
         <div className="flex flex-wrap gap-1.5 mt-3">
-          {(['task', 'inbox', 'note', 'habit', 'project', 'event', 'expense'] as CaptureType[]).map((t) => (
+          {availableKinds.map((t) => (
             <button
               key={t}
               type="button"
               onClick={() => setKind(t)}
               className={cn(
-                'px-3 py-1 rounded-full text-xs capitalize border cursor-pointer',
+                'px-3 py-1.5 min-h-[34px] rounded-full text-xs capitalize border cursor-pointer',
                 kind === t ? 'bg-accent text-accent-ink border-accent' : 'bg-canvas text-ink-secondary border-rule'
               )}
             >
@@ -263,23 +278,25 @@ export function UnifiedCaptureDialog({
 const PALETTE_VIEWS: {
   id: WorkspaceView;
   label: string;
+  destination: string;
   moduleId?: OptionalModuleId;
-  advancedOnly?: boolean;
+  capability?: CapabilityId;
 }[] = [
-  { id: 'command', label: 'Overview' },
-  { id: 'inbox', label: 'Inbox', advancedOnly: true },
-  { id: 'projects', label: 'Projects & Goals' },
-  { id: 'tasks', label: 'Tasks' },
-  { id: 'calendar', label: 'Calendar' },
-  { id: 'habits', label: 'Habits Matrix' },
-  { id: 'health', label: 'Health & Fitness', advancedOnly: true },
-  { id: 'vault', label: 'Knowledge Vault', advancedOnly: true },
-  { id: 'contacts', label: 'Personal CRM', advancedOnly: true },
-  { id: 'student', label: 'Academics & GPA', moduleId: 'academics', advancedOnly: true },
-  { id: 'agency', label: 'Agency Pipeline', moduleId: 'agency', advancedOnly: true },
-  { id: 'finance', label: 'Finance Ledger', moduleId: 'finance', advancedOnly: true },
-  { id: 'reset', label: 'Weekly Review' },
-  { id: 'settings', label: 'Settings' },
+  { id: 'command', label: 'Overview', destination: 'Overview' },
+  { id: 'tasks', label: 'Tasks', destination: 'Organise' },
+  { id: 'projects', label: 'Projects & Goals', destination: 'Organise' },
+  { id: 'calendar', label: 'Calendar', destination: 'Organise' },
+  { id: 'agency', label: 'Agency Pipeline', destination: 'Organise', moduleId: 'agency', capability: 'agency' },
+  { id: 'finance', label: 'Finance Ledger', destination: 'Organise', moduleId: 'finance', capability: 'finance' },
+  { id: 'vault', label: 'Knowledge Vault', destination: 'Knowledge' },
+  { id: 'inbox', label: 'Inbox', destination: 'Knowledge' },
+  { id: 'contacts', label: 'People & Relationships', destination: 'Knowledge', capability: 'contacts' },
+  { id: 'student', label: 'Academics & GPA', destination: 'Knowledge', moduleId: 'academics', capability: 'academics' },
+  { id: 'create', label: 'Create Studio', destination: 'Create' },
+  { id: 'habits', label: 'Habits & Routines', destination: 'Growth', capability: 'habits' },
+  { id: 'health', label: 'Health & Training', destination: 'Growth', capability: 'health' },
+  { id: 'reset', label: 'Weekly Review', destination: 'Growth' },
+  { id: 'settings', label: 'Settings', destination: 'System' },
 ];
 
 export function CommandPaletteDialog({
@@ -287,7 +304,10 @@ export function CommandPaletteDialog({
   onClose,
   onNavigate,
   enabledModules,
+  environmentConfig,
   simpleMode = false,
+  onOpenAi,
+  onOpenArchitect,
   tasks,
   projects,
   courses,
@@ -299,7 +319,10 @@ export function CommandPaletteDialog({
   onClose: () => void;
   onNavigate: (view: WorkspaceView) => void;
   enabledModules?: OptionalModuleId[];
+  environmentConfig?: EnvironmentConfig;
   simpleMode?: boolean;
+  onOpenAi?: () => void;
+  onOpenArchitect?: () => void;
   tasks: TaskItem[];
   projects: ProjectOrGoal[];
   courses: StudentCourse[];
@@ -311,41 +334,88 @@ export function CommandPaletteDialog({
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const out: { id: string; title: string; subtitle: string; view: WorkspaceView }[] = [];
+    const out: {
+      id: string;
+      title: string;
+      subtitle: string;
+      view?: WorkspaceView;
+      action?: () => void;
+      ai?: boolean;
+    }[] = [];
+
+    if (onOpenAi && (!q || 'forma ai assistant ask help'.includes(q) || q.includes('ai'))) {
+      out.push({
+        id: 'action-ai',
+        title: 'Ask FORMA AI',
+        subtitle: 'Context-aware assistant',
+        action: onOpenAi,
+        ai: true,
+      });
+    }
+    if (onOpenArchitect && (!q || 'environment architect customise personalize personalise setup'.includes(q) || q.includes('arch'))) {
+      out.push({
+        id: 'action-architect',
+        title: 'AI Environment Architect',
+        subtitle: 'Adapt modules & layout',
+        action: onOpenArchitect,
+        ai: true,
+      });
+    }
+
+    const canUseCap = (cap?: CapabilityId, mod?: OptionalModuleId) => {
+      if (environmentConfig && cap) return isCapabilityEnabled(environmentConfig, cap);
+      if (mod && enabledModules) return enabledModules.includes(mod);
+      return true;
+    };
+
     for (const v of PALETTE_VIEWS) {
-      if (v.moduleId && enabledModules && !enabledModules.includes(v.moduleId)) continue;
-      if (simpleMode && v.advancedOnly && !q) continue;
-      if (!q || v.label.toLowerCase().includes(q)) {
-        out.push({ id: `view-${v.id}`, title: v.label, subtitle: 'View', view: v.id });
+      if (!canUseCap(v.capability, v.moduleId)) continue;
+      if (simpleMode && !q && (v.id === 'inbox' || v.id === 'health' || v.id === 'contacts')) continue;
+      if (!q || v.label.toLowerCase().includes(q) || v.destination.toLowerCase().includes(q)) {
+        out.push({ id: `view-${v.id}`, title: v.label, subtitle: v.destination, view: v.id });
       }
     }
     if (q) {
       tasks.filter((t) => t.title.toLowerCase().includes(q)).slice(0, 4).forEach((t) =>
-        out.push({ id: `t-${t.id}`, title: t.title, subtitle: 'Task', view: 'tasks' })
+        out.push({ id: `t-${t.id}`, title: t.title, subtitle: 'Task · Organise', view: 'tasks' })
       );
       projects.filter((p) => p.title.toLowerCase().includes(q)).slice(0, 3).forEach((p) =>
-        out.push({ id: `p-${p.id}`, title: p.title, subtitle: 'Project', view: 'projects' })
+        out.push({ id: `p-${p.id}`, title: p.title, subtitle: 'Project · Organise', view: 'projects' })
       );
-      courses.filter((c) => `${c.code} ${c.name}`.toLowerCase().includes(q)).slice(0, 3).forEach((c) =>
-        out.push({ id: `c-${c.id}`, title: `${c.code} — ${c.name}`, subtitle: 'Course', view: 'student' })
-      );
-      clients.filter((cl) => `${cl.company} ${cl.name}`.toLowerCase().includes(q)).slice(0, 3).forEach((cl) =>
-        out.push({ id: `cl-${cl.id}`, title: cl.company, subtitle: 'Client', view: 'agency' })
-      );
-      vault.filter((v) => v.title.toLowerCase().includes(q)).slice(0, 4).forEach((v) =>
-        out.push({
-          id: `v-${v.id}`,
-          title: v.title,
-          subtitle: v.kind === 'contact' ? 'Contact' : 'Vault',
-          view: v.kind === 'contact' ? 'contacts' : 'vault',
-        })
-      );
+      if (canUseCap('academics', 'academics')) {
+        courses.filter((c) => `${c.code} ${c.name}`.toLowerCase().includes(q)).slice(0, 3).forEach((c) =>
+          out.push({ id: `c-${c.id}`, title: `${c.code} — ${c.name}`, subtitle: 'Course · Knowledge', view: 'student' })
+        );
+      }
+      if (canUseCap('agency', 'agency')) {
+        clients.filter((cl) => `${cl.company} ${cl.name}`.toLowerCase().includes(q)).slice(0, 3).forEach((cl) =>
+          out.push({ id: `cl-${cl.id}`, title: cl.company, subtitle: 'Client · Organise', view: 'agency' })
+        );
+      }
+      vault
+        .filter((v) => (v.kind === 'contact' ? canUseCap('contacts') : true))
+        .filter((v) => (v.kind === 'health' ? canUseCap('health') : true))
+        .filter((v) => v.title.toLowerCase().includes(q))
+        .slice(0, 4)
+        .forEach((v) =>
+          out.push({
+            id: `v-${v.id}`,
+            title: v.title,
+            subtitle:
+              v.kind === 'contact'
+                ? 'Person · Knowledge'
+                : v.kind === 'health'
+                ? 'Health · Growth'
+                : 'Note · Knowledge',
+            view: v.kind === 'contact' ? 'contacts' : v.kind === 'health' ? 'health' : 'vault',
+          })
+        );
       events.filter((e) => e.title.toLowerCase().includes(q)).slice(0, 3).forEach((e) =>
         out.push({ id: `e-${e.id}`, title: e.title, subtitle: `Event · ${e.date}`, view: 'calendar' })
       );
     }
     return out.slice(0, 14);
-  }, [query, enabledModules, simpleMode, tasks, projects, courses, clients, vault, events]);
+  }, [query, enabledModules, environmentConfig, simpleMode, onOpenAi, onOpenArchitect, tasks, projects, courses, clients, vault, events]);
 
   return (
     <Dialog
@@ -360,14 +430,14 @@ export function CommandPaletteDialog({
       <DialogContent className="p-4 sm:p-5">
         <DialogHeader className="sr-only">
           <DialogTitle>Command Search</DialogTitle>
-          <DialogDescription>Jump to any view or search loaded records.</DialogDescription>
+          <DialogDescription>Jump to any destination, run FORMA AI, or search saved records.</DialogDescription>
         </DialogHeader>
         <div className="flex items-center gap-2 border-b border-rule pb-3 pr-8">
           <Search className="w-4 h-4 text-ink-muted shrink-0" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to view or search tasks, notes, clients, courses…"
+            placeholder="Jump to view, ask FORMA AI, or search records…"
             className="flex-1 bg-transparent text-sm text-ink placeholder:text-ink-muted focus:outline-none focus-visible:outline-none"
             autoFocus
           />
@@ -381,15 +451,19 @@ export function CommandPaletteDialog({
                 key={r.id}
                 type="button"
                 onClick={() => {
-                  onNavigate(r.view);
+                  if (r.action) r.action();
+                  else if (r.view) onNavigate(r.view);
                   setQuery('');
                   onClose();
                 }}
-                className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl text-left hover:bg-canvas transition-colors cursor-pointer"
+                className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 min-h-[44px] rounded-2xl text-left hover:bg-canvas transition-colors cursor-pointer"
               >
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-ink truncate">{r.title}</p>
-                  <p className="font-mono text-[10px] uppercase text-ink-muted">{r.subtitle}</p>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {r.ai && <Sparkles className="w-3.5 h-3.5 text-ink shrink-0" />}
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-ink truncate">{r.title}</p>
+                    <p className="font-mono text-[10px] uppercase text-ink-muted">{r.subtitle}</p>
+                  </div>
                 </div>
                 <ArrowRight className="w-3.5 h-3.5 text-ink-muted shrink-0" />
               </button>

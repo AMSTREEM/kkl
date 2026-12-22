@@ -1,0 +1,377 @@
+import {
+  CapabilityId,
+  EnvironmentConfig,
+  OptionalModuleId,
+  OverviewSectionId,
+  PrimaryDestination,
+  UserProfileData,
+  WorkspaceView,
+} from '../types/os';
+
+export const ENV_CONFIG_STORAGE_PREFIX = 'forma_env_config_v1:';
+
+export interface PrimaryDestinationMeta {
+  id: PrimaryDestination;
+  label: string;
+  shortLabel: string;
+  defaultView: WorkspaceView;
+  summary: string;
+}
+
+export const PRIMARY_DESTINATIONS: PrimaryDestinationMeta[] = [
+  {
+    id: 'overview',
+    label: 'Overview',
+    shortLabel: 'Overview',
+    defaultView: 'command',
+    summary: 'Your daily command centre: where you are, what matters, and what comes next.',
+  },
+  {
+    id: 'organise',
+    label: 'Organise',
+    shortLabel: 'Organise',
+    defaultView: 'tasks',
+    summary: 'Tasks, projects, goals, calendar, and optional client or finance operations.',
+  },
+  {
+    id: 'knowledge',
+    label: 'Knowledge',
+    shortLabel: 'Knowledge',
+    defaultView: 'vault',
+    summary: 'Connected notes, inbox triage, references, and optional academic or contact tracking.',
+  },
+  {
+    id: 'create',
+    label: 'Create',
+    shortLabel: 'Create',
+    defaultView: 'create',
+    summary: 'A focused studio for drafts, creative projects, and turning research into finished work.',
+  },
+  {
+    id: 'growth',
+    label: 'Growth',
+    shortLabel: 'Growth',
+    defaultView: 'habits',
+    summary: 'Habits, routines, health tracking, and calm weekly reflection.',
+  },
+];
+
+export interface CapabilityMeta {
+  id: CapabilityId;
+  label: string;
+  destination: PrimaryDestination;
+  description: string;
+  firestoreModule?: OptionalModuleId;
+  view: WorkspaceView;
+}
+
+export const CAPABILITY_CATALOG: CapabilityMeta[] = [
+  {
+    id: 'habits',
+    label: 'Habits & Routines',
+    destination: 'growth',
+    description: 'Track daily consistency, gentle rhythms, and cues without streak guilt.',
+    view: 'habits',
+  },
+  {
+    id: 'health',
+    label: 'Health & Training',
+    destination: 'growth',
+    description: 'Log workouts, sleep, energy, and personal wellbeing entries inside Growth.',
+    view: 'health',
+  },
+  {
+    id: 'contacts',
+    label: 'People & Relationships',
+    destination: 'knowledge',
+    description: 'Keep notes, context, and follow-up dates for important people inside Knowledge.',
+    view: 'contacts',
+  },
+  {
+    id: 'academics',
+    label: 'Academics & Courses',
+    destination: 'knowledge',
+    description: 'Courses, credits, GPA calculation, and exam deadlines inside Knowledge.',
+    firestoreModule: 'academics',
+    view: 'student',
+  },
+  {
+    id: 'agency',
+    label: 'Client & Agency Pipeline',
+    destination: 'organise',
+    description: 'Leads, discovery, active retainers, and recurring value inside Organise.',
+    firestoreModule: 'agency',
+    view: 'agency',
+  },
+  {
+    id: 'finance',
+    label: 'Personal Finance',
+    destination: 'organise',
+    description: 'Accounts, transactions, cashflow, and subscriptions inside Organise.',
+    firestoreModule: 'finance',
+    view: 'finance',
+  },
+];
+
+export const ALL_CAPABILITY_IDS: CapabilityId[] = CAPABILITY_CATALOG.map((c) => c.id);
+
+export interface OverviewSectionMeta {
+  id: OverviewSectionId;
+  label: string;
+  description: string;
+  requiresCapability?: CapabilityId;
+}
+
+export const OVERVIEW_SECTION_CATALOG: OverviewSectionMeta[] = [
+  { id: 'today', label: 'Daily Summary', description: 'Today ring, greeting, and key status cues.' },
+  { id: 'focus', label: 'Focus Studio', description: 'Distraction-free session timer linked to your active task.' },
+  { id: 'priorities', label: 'Next Actions', description: 'Your highest-priority open tasks with quick add.' },
+  { id: 'upcoming', label: 'Upcoming Schedule', description: 'Next events, deadlines, and exams.' },
+  {
+    id: 'habits',
+    label: 'Daily Habits',
+    description: 'One-tap check-in for today’s active habits.',
+    requiresCapability: 'habits',
+  },
+  { id: 'projects', label: 'Active Projects', description: 'Progress rings for projects currently in motion.' },
+  { id: 'lifeBalance', label: 'Domain Balance', description: 'Visual balance across your active areas.' },
+  { id: 'scratchpad', label: 'Scratchpad', description: 'Autosaved freeform notes for rapid thoughts.' },
+];
+
+export const ALL_OVERVIEW_SECTION_IDS: OverviewSectionId[] = OVERVIEW_SECTION_CATALOG.map((s) => s.id);
+
+export const SIMPLE_OVERVIEW_SECTIONS: OverviewSectionId[] = [
+  'today',
+  'focus',
+  'priorities',
+  'upcoming',
+  'habits',
+];
+
+export const FULL_OVERVIEW_SECTIONS: OverviewSectionId[] = [
+  'today',
+  'focus',
+  'priorities',
+  'upcoming',
+  'habits',
+  'projects',
+  'lifeBalance',
+  'scratchpad',
+];
+
+export function getEnvironmentStorageKey(uid: string): string {
+  const safe = uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || 'preview';
+  return `${ENV_CONFIG_STORAGE_PREFIX}${safe}`;
+}
+
+export function viewToDestination(view: WorkspaceView): PrimaryDestination {
+  switch (view) {
+    case 'command':
+      return 'overview';
+    case 'tasks':
+    case 'projects':
+    case 'calendar':
+    case 'agency':
+    case 'finance':
+      return 'organise';
+    case 'vault':
+    case 'inbox':
+    case 'contacts':
+    case 'student':
+      return 'knowledge';
+    case 'create':
+      return 'create';
+    case 'habits':
+    case 'health':
+    case 'reset':
+      return 'growth';
+    case 'settings':
+    default:
+      return 'overview';
+  }
+}
+
+export function sanitizeCapabilityList(raw: unknown): CapabilityId[] {
+  if (!Array.isArray(raw)) return [];
+  const allowed = new Set<string>(ALL_CAPABILITY_IDS);
+  const out: CapabilityId[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    if (!allowed.has(item) || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item as CapabilityId);
+  }
+  return out;
+}
+
+export function sanitizeOverviewSections(raw: unknown): OverviewSectionId[] {
+  if (!Array.isArray(raw)) return [...SIMPLE_OVERVIEW_SECTIONS];
+  const allowed = new Set<string>(ALL_OVERVIEW_SECTION_IDS);
+  const out: OverviewSectionId[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    if (!allowed.has(item) || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item as OverviewSectionId);
+  }
+  // Always ensure Overview retains a readable primary anchor.
+  if (!out.includes('today')) out.unshift('today');
+  return out.length > 0 ? out : [...SIMPLE_OVERVIEW_SECTIONS];
+}
+
+export function extractFirestoreModules(capabilities: CapabilityId[]): OptionalModuleId[] {
+  const out: OptionalModuleId[] = [];
+  if (capabilities.includes('academics')) out.push('academics');
+  if (capabilities.includes('agency')) out.push('agency');
+  if (capabilities.includes('finance')) out.push('finance');
+  return out;
+}
+
+export function defaultEnvironmentConfig(
+  profile?: Partial<Pick<UserProfileData, 'focusMode' | 'enabledModules' | 'onboardingCompleted'>>
+): EnvironmentConfig {
+  const pace = profile?.focusMode === 'full' ? 'full' : 'simple';
+  const baseModules = profile?.enabledModules ?? [];
+  const caps: CapabilityId[] = ['habits'];
+  if (pace === 'full') {
+    caps.push('health', 'contacts');
+  }
+  if (baseModules.includes('academics')) caps.push('academics');
+  if (baseModules.includes('agency')) caps.push('agency');
+  if (baseModules.includes('finance')) caps.push('finance');
+
+  return {
+    version: 1,
+    enabledCapabilities: Array.from(new Set(caps)),
+    overviewSections:
+      pace === 'full' ? [...FULL_OVERVIEW_SECTIONS] : [...SIMPLE_OVERVIEW_SECTIONS],
+    defaultDestination: 'overview',
+    pace,
+    architectCompleted: Boolean(profile?.onboardingCompleted),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Safely migrates an existing user profile + optional local config without losing
+ * any enabled Firestore module flags or crashing on older/partial shapes.
+ */
+export function migrateEnvironmentConfig(
+  profile: Partial<Pick<UserProfileData, 'focusMode' | 'enabledModules' | 'onboardingCompleted'>>,
+  rawLocal?: unknown
+): EnvironmentConfig {
+  const fallback = defaultEnvironmentConfig(profile);
+  if (!rawLocal || typeof rawLocal !== 'object') {
+    return fallback;
+  }
+  const obj = rawLocal as Partial<EnvironmentConfig>;
+  const localCaps = sanitizeCapabilityList(obj.enabledCapabilities);
+
+  // Merge authoritative Firestore optional module flags so cross-device updates stay visible.
+  const mergedCaps = new Set<CapabilityId>(localCaps);
+  for (const mod of ['academics', 'agency', 'finance'] as OptionalModuleId[]) {
+    if (profile.enabledModules?.includes(mod)) mergedCaps.add(mod);
+    else mergedCaps.delete(mod);
+  }
+
+  const pace = profile.focusMode === 'full' ? 'full' : profile.focusMode === 'simple' ? 'simple' : obj.pace === 'full' ? 'full' : 'simple';
+  const allowedDestinations = new Set<PrimaryDestination>(PRIMARY_DESTINATIONS.map((d) => d.id));
+  const defaultDestination: PrimaryDestination =
+    obj.defaultDestination && allowedDestinations.has(obj.defaultDestination)
+      ? obj.defaultDestination
+      : 'overview';
+
+  return {
+    version: 1,
+    enabledCapabilities: Array.from(mergedCaps),
+    overviewSections: Array.isArray(obj.overviewSections)
+      ? sanitizeOverviewSections(obj.overviewSections)
+      : fallback.overviewSections,
+    defaultDestination,
+    pace,
+    architectCompleted: Boolean(obj.architectCompleted || profile.onboardingCompleted),
+    architectSummary:
+      typeof obj.architectSummary === 'string' ? obj.architectSummary.slice(0, 600) : undefined,
+    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : fallback.updatedAt,
+  };
+}
+
+export function readLocalEnvironmentConfig(
+  uid: string,
+  profile: Partial<Pick<UserProfileData, 'focusMode' | 'enabledModules' | 'onboardingCompleted'>>
+): EnvironmentConfig {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return defaultEnvironmentConfig(profile);
+  }
+  try {
+    const raw = window.localStorage.getItem(getEnvironmentStorageKey(uid));
+    if (!raw) return defaultEnvironmentConfig(profile);
+    return migrateEnvironmentConfig(profile, JSON.parse(raw));
+  } catch {
+    return defaultEnvironmentConfig(profile);
+  }
+}
+
+export function writeLocalEnvironmentConfig(uid: string, config: EnvironmentConfig): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(getEnvironmentStorageKey(uid), JSON.stringify(config));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function applyEnvironmentPatch(
+  current: EnvironmentConfig,
+  patch: {
+    enableCapabilities?: CapabilityId[];
+    disableCapabilities?: CapabilityId[];
+    overviewSections?: OverviewSectionId[];
+    pace?: 'simple' | 'full';
+    summary?: string;
+    markArchitectCompleted?: boolean;
+  }
+): EnvironmentConfig {
+  const nextCaps = new Set<CapabilityId>(current.enabledCapabilities);
+  if (patch.enableCapabilities) {
+    for (const c of sanitizeCapabilityList(patch.enableCapabilities)) nextCaps.add(c);
+  }
+  if (patch.disableCapabilities) {
+    for (const c of sanitizeCapabilityList(patch.disableCapabilities)) nextCaps.delete(c);
+  }
+
+  let nextSections = patch.overviewSections
+    ? sanitizeOverviewSections(patch.overviewSections)
+    : [...current.overviewSections];
+
+  // Auto-hide overview habits widget when habits capability is explicitly disabled.
+  if (!nextCaps.has('habits')) {
+    nextSections = nextSections.filter((s) => s !== 'habits');
+  } else if (patch.enableCapabilities?.includes('habits') && !nextSections.includes('habits')) {
+    nextSections.push('habits');
+  }
+
+  return {
+    ...current,
+    enabledCapabilities: Array.from(nextCaps),
+    overviewSections: nextSections,
+    pace: patch.pace ?? current.pace,
+    architectCompleted: patch.markArchitectCompleted ?? current.architectCompleted,
+    architectSummary: patch.summary ? patch.summary.slice(0, 600) : current.architectSummary,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function isCapabilityEnabled(config: EnvironmentConfig, cap: CapabilityId): boolean {
+  return config.enabledCapabilities.includes(cap);
+}
+
+export function isOverviewSectionVisible(
+  config: EnvironmentConfig,
+  section: OverviewSectionId
+): boolean {
+  if (section === 'habits' && !isCapabilityEnabled(config, 'habits')) return false;
+  return config.overviewSections.includes(section);
+}

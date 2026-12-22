@@ -72,6 +72,7 @@ type TaskQuickFilter = 'all' | 'today' | 'overdue' | 'exams';
 interface WorkViewProps {
   activeTab: WorkTab;
   onChangeTab: (tab: WorkTab) => void;
+  hideTabs?: boolean;
   projects: ProjectOrGoal[];
   tasks: TaskItem[];
   events: OsCalendarEvent[];
@@ -128,6 +129,7 @@ function getWeekDays(anchorIso: string): string[] {
 export function WorkView({
   activeTab,
   onChangeTab,
+  hideTabs = false,
   projects,
   tasks,
   events,
@@ -427,22 +429,24 @@ export function WorkView({
   return (
     <div>
       <SectionHeading
-        eyebrow="Execution Engine"
-        title="Work"
+        eyebrow="Organise"
+        title={activeTab === 'projects' ? 'Projects & Goals' : activeTab === 'calendar' ? 'Calendar' : 'Tasks'}
         description="Projects with inline milestones, list & Kanban task execution, and your unified calendar."
         actions={
-          <div data-tour="work-tabs">
-            <SlidingPillTabs
-              layoutId="forma-work-tab-pill"
-              value={activeTab}
-              onChange={onChangeTab}
-              options={[
-                { id: 'projects', label: 'Projects', icon: FolderKanban },
-                { id: 'tasks', label: 'Tasks', icon: ListTodo, badge: overdueCount > 0 ? overdueCount : undefined },
-                { id: 'calendar', label: 'Calendar', icon: CalendarIcon },
-              ]}
-            />
-          </div>
+          hideTabs ? undefined : (
+            <div data-tour="work-tabs">
+              <SlidingPillTabs
+                layoutId="forma-work-tab-pill"
+                value={activeTab}
+                onChange={onChangeTab}
+                options={[
+                  { id: 'projects', label: 'Projects', icon: FolderKanban },
+                  { id: 'tasks', label: 'Tasks', icon: ListTodo, badge: overdueCount > 0 ? overdueCount : undefined },
+                  { id: 'calendar', label: 'Calendar', icon: CalendarIcon },
+                ]}
+              />
+            </div>
+          )
         }
       />
 

@@ -31,6 +31,7 @@ type MatrixRange = '14' | '28';
 interface HabitsHealthViewProps {
   activeTab: HabitsTab;
   onChangeTab: (tab: HabitsTab) => void;
+  hideTabs?: boolean;
   habits: HabitItem[];
   tasks: TaskItem[];
   vault: VaultEntry[];
@@ -71,6 +72,7 @@ function getStreakMilestone(streak: number): string | null {
 export function HabitsHealthView({
   activeTab,
   onChangeTab,
+  hideTabs = false,
   habits,
   tasks,
   vault,
@@ -172,23 +174,25 @@ export function HabitsHealthView({
   return (
     <div>
       <SectionHeading
-        eyebrow="Consistency & Vitality"
-        title={activeTab === 'habits' ? 'Habits' : 'Health & Fitness'}
+        eyebrow="Growth"
+        title={activeTab === 'habits' ? 'Habits & Routines' : 'Health & Training'}
         description={
           activeTab === 'habits'
             ? 'Cycle cells Completed → Missed → Unlogged. Unknown days remain neutral and never distort your score.'
             : 'Track training blocks, recovery notes, nutrition cues, and linked fitness actions.'
         }
         actions={
-          <SlidingPillTabs
-            layoutId="forma-habits-tab-pill"
-            value={activeTab}
-            onChange={onChangeTab}
-            options={[
-              { id: 'habits', label: 'Habit Matrix', icon: Activity },
-              { id: 'health', label: 'Health & Fitness', icon: HeartPulse },
-            ]}
-          />
+          hideTabs ? undefined : (
+            <SlidingPillTabs
+              layoutId="forma-habits-tab-pill"
+              value={activeTab}
+              onChange={onChangeTab}
+              options={[
+                { id: 'habits', label: 'Habit Matrix', icon: Activity },
+                { id: 'health', label: 'Health & Fitness', icon: HeartPulse },
+              ]}
+            />
+          )
         }
       />
 
