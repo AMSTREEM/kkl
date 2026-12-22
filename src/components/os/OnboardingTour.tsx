@@ -19,7 +19,14 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { OptionalModuleId, ProjectQuarter, TaskItem, TaskPriority, WorkspaceView } from '../../types/os';
+import {
+  EnvironmentConfig,
+  OptionalModuleId,
+  ProjectQuarter,
+  TaskItem,
+  TaskPriority,
+  WorkspaceView,
+} from '../../types/os';
 import {
   buildTourSteps,
   FORMA_PILLARS,
@@ -54,6 +61,7 @@ interface OnboardingTourProps {
   onSetSimpleMode: (simple: boolean) => void;
   enabledModules: OptionalModuleId[];
   onToggleModule: (mod: OptionalModuleId) => void;
+  environmentConfig?: EnvironmentConfig;
   completedStepIds: string[];
   reflection?: OnboardingReflection;
   onUpdateReflection: (patch: OnboardingReflection) => void;
@@ -94,6 +102,7 @@ export function OnboardingTour({
   onSetSimpleMode,
   enabledModules,
   onToggleModule,
+  environmentConfig,
   completedStepIds,
   reflection,
   onUpdateReflection,
@@ -114,8 +123,8 @@ export function OnboardingTour({
   onLoadStarterData,
 }: OnboardingTourProps) {
   const steps = useMemo(
-    () => buildTourSteps({ simpleMode, enabledModules, track }),
-    [simpleMode, enabledModules, track]
+    () => buildTourSteps({ simpleMode, enabledModules, track, environmentConfig }),
+    [simpleMode, enabledModules, track, environmentConfig]
   );
 
   const clampedIndex = Math.max(0, Math.min(steps.length - 1, stepIndex));
@@ -194,7 +203,7 @@ export function OnboardingTour({
 
   // Keep active step pill scrolled into view
   useEffect(() => {
-    if (!open) return;
+    if (!open || !step.id) return;
     const container = navPillRef.current;
     const activeBtn = container?.querySelector<HTMLElement>('[data-active-step="true"]');
     activeBtn?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
@@ -212,7 +221,7 @@ export function OnboardingTour({
   }, [open]);
 
   useLayoutEffect(() => {
-    if (!open || !cardRef.current) return;
+    if (!open || !cardRef.current || !step.id) return;
     const el = cardRef.current;
     const measure = () => setCardH(el.getBoundingClientRect().height || 360);
     measure();

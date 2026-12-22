@@ -4,9 +4,132 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
+import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
 
 const PORT = Number(process.env.PORT) || 3000;
 const MODEL = 'gemini-helium';
+
+function loadFirebaseProjectId(): string {
+  const fromEnv = process.env.FIREBASE_PROJECT_ID?.trim() || process.env.GOOGLE_CLOUD_PROJECT?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const raw = fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8');
+    const parsed = JSON.parse(raw) as { projectId?: unknown };
+    return typeof parsed.projectId === 'string' ? parsed.projectId.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+const FIREBASE_PROJECT_ID = loadFirebaseProjectId();
+const adminApp = FIREBASE_PROJECT_ID
+  ? getApps().length
+    ? getApp()
+    : initializeApp({ projectId: FIREBASE_PROJECT_ID })
+  : null;
+
+const AI_RATE_WINDOW_MS = 10 * 60 * 1000;
+const AI_RATE_LIMIT_PER_UID = 30;
+const AI_RATE_LIMIT_PER_IP = 60;
+const rateBuckets = new Map<string, number[]>();
+
+function checkRateLimit(key: string, maxRequests: number): boolean {
+  const now = Date.now();
+  const cutoff = now - AI_RATE_WINDOW_MS;
+  const existing = rateBuckets.get(key) ?? [];
+  const active = existing.filter((ts) => ts > cutoff);
+  if (active.length >= maxRequests) {
+    rateBuckets.set(key, active);
+    return false;
+  }
+  active.push(now);
+  rateBuckets.set(key, active);
+  // Bound map size in long-lived containers.
+  if (rateBuckets.size > 5000) {
+    for (const [bucketKey, timestamps] of rateBuckets.entries()) {
+      const stillActive = timestamps.filter((ts) => ts > cutoff);
+      if (stillActive.length === 0) rateBuckets.delete(bucketKey);
+      else rateBuckets.set(bucketKey, stillActive);
+    }
+  }
+  return true;
+}
+
+interface AuthenticatedRequest extends express.Request {
+  verifiedUid?: string;
+}
+
+function logAiAudit(route: string, uid: string | undefined, status: number, startedAt: number, actionCount?: number): void {
+  const entry: Record<string, unknown> = {
+    event: 'forma_ai_request',
+    route,
+    uidPrefix: uid ? uid.slice(0, 6) : 'anon',
+    status,
+    durationMs: Date.now() - startedAt,
+  };
+  if (typeof actionCount === 'number') entry.actionCount = actionCount;
+  console.info(JSON.stringify(entry));
+}
+
+async function requireFirebaseAuth(
+  req: AuthenticatedRequest,
+  res: express.Response,
+  next: express.NextFunction
+): Promise<void> {
+  const startedAt = Date.now();
+  const header = req.headers.authorization;
+  if (!header || typeof header !== 'string' || !header.startsWith('Bearer ')) {
+    logAiAudit(req.path, undefined, 401, startedAt);
+    res.status(401).json({
+      error: 'Sign in with Google to use live FORMA AI.',
+      code: 'auth_required',
+    });
+    return;
+  }
+  const token = header.slice('Bearer '.length).trim();
+  if (!token || token.length > 8192 || !adminApp) {
+    logAiAudit(req.path, undefined, adminApp ? 401 : 503, startedAt);
+    res.status(adminApp ? 401 : 503).json({
+      error: adminApp
+        ? 'Your sign-in session needs to be refreshed. Please sign in again.'
+        : 'AI sign-in verification is temporarily unavailable.',
+      code: adminApp ? 'auth_required' : 'unavailable',
+    });
+    return;
+  }
+  try {
+    const decoded = await getAuth(adminApp).verifyIdToken(token);
+    if (!decoded?.uid) {
+      logAiAudit(req.path, undefined, 401, startedAt);
+      res.status(401).json({
+        error: 'Sign in with Google to use live FORMA AI.',
+        code: 'auth_required',
+      });
+      return;
+    }
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    if (
+      !checkRateLimit(`uid:${decoded.uid}`, AI_RATE_LIMIT_PER_UID) ||
+      !checkRateLimit(`ip:${clientIp}`, AI_RATE_LIMIT_PER_IP)
+    ) {
+      logAiAudit(req.path, decoded.uid, 429, startedAt);
+      res.status(429).json({
+        error: 'You have sent several requests quickly. Please pause a moment and try again.',
+        code: 'rate_limited',
+      });
+      return;
+    }
+    req.verifiedUid = decoded.uid;
+    next();
+  } catch {
+    logAiAudit(req.path, undefined, 401, startedAt);
+    res.status(401).json({
+      error: 'Your sign-in session has expired. Please sign in again to continue.',
+      code: 'auth_required',
+    });
+  }
+}
 
 const ALLOWED_DESTINATIONS = [
   'overview',
@@ -91,7 +214,7 @@ const CONSEQUENTIAL_ACTIONS = new Set<string>([
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
-    const err = new Error('AI service is not configured. Check GEMINI_API_KEY in Settings > Secrets.');
+    const err = new Error('FORMA AI is temporarily unavailable right now.');
     (err as Error & { status?: number }).status = 503;
     throw err;
   }
@@ -120,23 +243,35 @@ function filterAllowed<T extends string>(raw: unknown, allowed: readonly T[]): T
   return out;
 }
 
-function extractGeminiError(err: unknown): { status: number; message: string } {
+function extractGeminiError(err: unknown): { status: number; code: string; message: string } {
   const anyErr = err as { status?: number; message?: string } | null;
-  const rawMsg = anyErr?.message || 'Unable to reach FORMA AI right now.';
-  if (anyErr?.status === 503) return { status: 503, message: rawMsg };
+  const rawMsg = typeof anyErr?.message === 'string' ? anyErr.message : '';
+  if (anyErr?.status === 503) {
+    return {
+      status: 503,
+      code: 'unavailable',
+      message: 'FORMA AI is temporarily unavailable. You can keep using your workspace normally.',
+    };
+  }
   if (rawMsg.includes('PERMISSION_DENIED') || rawMsg.includes('403') || rawMsg.includes('API_KEY_INVALID')) {
     return {
-      status: 403,
-      message: 'Please check your Gemini API key in Settings > Secrets and try again.',
+      status: 503,
+      code: 'unavailable',
+      message: 'FORMA AI is temporarily unavailable right now. Please try again later.',
     };
   }
   if (rawMsg.includes('RESOURCE_EXHAUSTED') || rawMsg.includes('429')) {
     return {
       status: 429,
-      message: 'AI rate or quota limit reached. Please wait a moment or check billing in Settings > Secrets.',
+      code: 'rate_limited',
+      message: 'AI capacity is momentarily busy. Please pause a moment and try again.',
     };
   }
-  return { status: 502, message: 'FORMA AI could not complete that request. Please try again.' };
+  return {
+    status: 502,
+    code: 'unavailable',
+    message: 'FORMA AI could not complete that request right now. Please try again.',
+  };
 }
 
 function safeJsonParse<T>(raw: string | undefined): T | null {
@@ -210,14 +345,21 @@ async function createServer() {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '128kb' }));
 
+  app.set('trust proxy', 1);
+
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, aiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()) });
+    res.json({
+      ok: true,
+      aiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim() && adminApp),
+      requiresAuth: true,
+    });
   });
 
   // ---------------------------------------------------------
   // POST /api/ai/architect/discover — Conversational Discovery
   // ---------------------------------------------------------
-  app.post('/api/ai/architect/discover', async (req, res) => {
+  app.post('/api/ai/architect/discover', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    const startedAt = Date.now();
     try {
       const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
       const messages = formatTranscript(body.messages);
@@ -225,7 +367,11 @@ async function createServer() {
       const currentSections = filterAllowed(body.currentOverviewSections, ALLOWED_OVERVIEW_SECTIONS);
 
       if (messages.length === 0) {
-        res.status(400).json({ error: 'Share a quick message so FORMA can start understanding your routine.' });
+        logAiAudit('/api/ai/architect/discover', req.verifiedUid, 400, startedAt);
+        res.status(400).json({
+          error: 'Share a quick message so FORMA can start understanding your routine.',
+          code: 'validation',
+        });
         return;
       }
 
@@ -309,6 +455,7 @@ async function createServer() {
           ? (parsed.extractedProfile as Record<string, unknown>)
           : {};
 
+      logAiAudit('/api/ai/architect/discover', req.verifiedUid, 200, startedAt);
       res.json({
         reply: clampString(parsed.reply, 600),
         stageHint: parsed.stageHint === 'ready' || userTurnCount >= 4 ? 'ready' : 'continue',
@@ -325,14 +472,16 @@ async function createServer() {
       });
     } catch (err) {
       const info = extractGeminiError(err);
-      res.status(info.status).json({ error: info.message });
+      logAiAudit('/api/ai/architect/discover', req.verifiedUid, info.status, startedAt);
+      res.status(info.status).json({ error: info.message, code: info.code });
     }
   });
 
   // ---------------------------------------------------------
   // POST /api/ai/architect — Personal Environment Proposal
   // ---------------------------------------------------------
-  app.post('/api/ai/architect', async (req, res) => {
+  app.post('/api/ai/architect', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    const startedAt = Date.now();
     try {
       const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
       const mode = body.mode === 'customise' ? 'customise' : 'discover';
@@ -371,7 +520,11 @@ async function createServer() {
               .join('\n');
 
       if (!safeContext.trim()) {
-        res.status(400).json({ error: 'Please share a brief description so FORMA can tailor your environment.' });
+        logAiAudit('/api/ai/architect', req.verifiedUid, 400, startedAt);
+        res.status(400).json({
+          error: 'Please share a brief description so FORMA can tailor your environment.',
+          code: 'validation',
+        });
         return;
       }
 
@@ -514,6 +667,7 @@ async function createServer() {
         .filter(Boolean)
         .slice(0, 4);
 
+      logAiAudit('/api/ai/architect', req.verifiedUid, 200, startedAt);
       res.json({
         summary: clampString(parsed.summary, 600),
         understandingSummary: clampString(parsed.understandingSummary, 500) || understandingText || undefined,
@@ -528,19 +682,22 @@ async function createServer() {
       });
     } catch (err) {
       const info = extractGeminiError(err);
-      res.status(info.status).json({ error: info.message });
+      logAiAudit('/api/ai/architect', req.verifiedUid, info.status, startedAt);
+      res.status(info.status).json({ error: info.message, code: info.code });
     }
   });
 
   // ---------------------------------------------------------
   // POST /api/ai/assist — Full-System Operational FORMA AI
   // ---------------------------------------------------------
-  app.post('/api/ai/assist', async (req, res) => {
+  app.post('/api/ai/assist', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    const startedAt = Date.now();
     try {
       const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
       const message = clampString(body.message, 2000);
       if (!message) {
-        res.status(400).json({ error: 'Enter a question or instruction for FORMA AI.' });
+        logAiAudit('/api/ai/assist', req.verifiedUid, 400, startedAt);
+        res.status(400).json({ error: 'Enter a question or instruction for FORMA AI.', code: 'validation' });
         return;
       }
       const destination = clampString(body.destination, 32) || 'overview';
@@ -903,6 +1060,7 @@ async function createServer() {
       const baseReply = clampString(parsed.reply, 2400);
       const reply = uniqueNotes.length > 0 ? `${baseReply}\n\nNote: ${uniqueNotes.join(' ')}` : baseReply;
 
+      logAiAudit('/api/ai/assist', req.verifiedUid, 200, startedAt, actions.length);
       res.json({
         reply,
         planSummary: clampString(parsed.planSummary, 240) || undefined,
@@ -910,7 +1068,8 @@ async function createServer() {
       });
     } catch (err) {
       const info = extractGeminiError(err);
-      res.status(info.status).json({ error: info.message });
+      logAiAudit('/api/ai/assist', req.verifiedUid, info.status, startedAt);
+      res.status(info.status).json({ error: info.message, code: info.code });
     }
   });
 

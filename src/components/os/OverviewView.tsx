@@ -62,6 +62,7 @@ import {
   TACTILE_SPRING,
 } from '../MotionPrimitives';
 import { getFocusSessionsStorageKey } from '../../core/onboarding';
+import { PendingSyncBanner, TourInviteBanner } from './LoadingAndEmptyStates';
 import { MiniRing } from './OsPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -103,6 +104,14 @@ interface OverviewViewProps {
   onFocusStarted?: (taskId?: string | null) => void;
   focusStartSignal?: number;
   preferredFocusTaskId?: string | null;
+  showTourInvite?: boolean;
+  onStartTailoredTour?: () => void;
+  onDismissTourInvite?: () => void;
+  syncPending?: boolean;
+  retryingSync?: boolean;
+  onRetrySync?: () => Promise<void>;
+  onRescheduleTask?: (task: TaskItem, nextDueDate: string) => Promise<boolean>;
+  onLowerTaskPriority?: (task: TaskItem) => Promise<boolean>;
 }
 
 type FocusMode = 'focus' | 'short' | 'long';
@@ -203,6 +212,14 @@ export function OverviewView({
   onFocusStarted,
   focusStartSignal = 0,
   preferredFocusTaskId = null,
+  showTourInvite = false,
+  onStartTailoredTour,
+  onDismissTourInvite,
+  syncPending = false,
+  retryingSync = false,
+  onRetrySync,
+  onRescheduleTask,
+  onLowerTaskPriority,
 }: OverviewViewProps) {
   const todayIso = toLocalIsoDate();
   const monthPrefix = todayIso.slice(0, 7);
@@ -298,10 +315,16 @@ export function OverviewView({
   const finSummary = useMemo(() => calculateFinanceSummary(finance, monthPrefix), [finance, monthPrefix]);
 
   const openTasks = useMemo(() => tasks.filter((t) => t.status !== 'done'), [tasks]);
-  const overdueCount = useMemo(
-    () => openTasks.filter((t) => Boolean(t.dueDate) && t.dueDate < todayIso).length,
+  const overdueTasks = useMemo(
+    () => openTasks.filter((t) => Boolean(t.dueDate) && t.dueDate < todayIso),
     [openTasks, todayIso]
   );
+  const overdueCount = overdueTasks.length;
+  const tomorrowIso = useMemo(() => {
+    const d = new Date(`${todayIso}T12:00:00`);
+    d.setDate(d.getDate() + 1);
+    return toLocalIsoDate(d);
+  }, [todayIso]);
 
   const nextActions = useMemo(
     () =>
@@ -448,6 +471,23 @@ export function OverviewView({
 
   return (
     <StaggerGrid className="space-y-5" stagger={0.05}>
+      {/* Honest pending cloud sync banner */}
+      {syncPending && onRetrySync && (
+        <StaggerItem>
+          <PendingSyncBanner syncing={retryingSync} onRetry={() => void onRetrySync()} />
+        </StaggerItem>
+      )}
+
+      {/* Optional one-tap tailored walkthrough invitation after personal setup */}
+      {showTourInvite && onStartTailoredTour && onDismissTourInvite && (
+        <StaggerItem>
+          <TourInviteBanner
+            onStartTour={onStartTailoredTour}
+            onDismiss={onDismissTourInvite}
+          />
+        </StaggerItem>
+      )}
+
       {/* Dismissible 3-step Getting Started checklist for new accounts */}
       {showChecklist && (
         <StaggerItem>
@@ -515,6 +555,70 @@ export function OverviewView({
                   </span>
                   <span className="truncate">{s.label}</span>
                 </button>
+              ))}
+            </div>
+          </SpotlightCard>
+        </StaggerItem>
+      )}
+
+      {/* Calm past-due check-in with constructive next actions (zero guilt) */}
+      {overdueTasks.length > 0 && (onRescheduleTask || onLowerTaskPriority) && (
+        <StaggerItem>
+          <SpotlightCard className="p-4 sm:p-5 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
+                  Gentle check-in · {overdueTasks.length} slipped past due
+                </p>
+                <p className="text-xs text-ink-secondary mt-0.5">
+                  {(environmentConfig?.feedbackTone || 'gentle') === 'direct'
+                    ? 'Decide what happens next for overdue items.'
+                    : (environmentConfig?.feedbackTone || 'gentle') === 'quiet'
+                    ? 'Past-due items ready to sort.'
+                    : 'Plans shift — reschedule or lighten anything that no longer fits today.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('tasks')}
+                className="text-xs font-medium text-ink hover:underline underline-offset-4 cursor-pointer min-h-[36px] inline-flex items-center"
+              >
+                Review all
+              </button>
+            </div>
+            <div className="divide-y divide-rule/70">
+              {overdueTasks.slice(0, 3).map((t) => (
+                <div
+                  key={t.id}
+                  className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-ink truncate">{t.title}</p>
+                    <p className="font-mono text-[10px] text-ink-muted mt-0.5">
+                      Due {t.dueDate}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {onRescheduleTask && (
+                      <button
+                        type="button"
+                        onClick={() => void onRescheduleTask(t, tomorrowIso)}
+                        className="min-h-[36px] px-3 rounded-full border border-rule bg-canvas text-[11px] font-medium text-ink hover:border-rule-strong transition-colors cursor-pointer"
+                      >
+                        Tomorrow
+                      </button>
+                    )}
+                    {onLowerTaskPriority && t.priority !== 'normal' && t.priority !== 'quick' && (
+                      <button
+                        type="button"
+                        onClick={() => void onLowerTaskPriority(t)}
+                        className="min-h-[36px] px-3 rounded-full border border-rule text-[11px] text-ink-secondary hover:text-ink hover:border-rule-strong transition-colors cursor-pointer"
+                      >
+                        Lower priority
+                      </button>
+                    )}
+                  </div>
+                </div>
               ))}
             </div>
           </SpotlightCard>

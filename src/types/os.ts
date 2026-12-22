@@ -48,17 +48,21 @@ export type WorkspaceView =
   | 'reset'
   | 'settings';
 
+export type FeedbackTone = 'gentle' | 'direct' | 'quiet';
+
 export interface EnvironmentConfig {
   version: 1;
   enabledCapabilities: CapabilityId[];
   overviewSections: OverviewSectionId[];
   defaultDestination: PrimaryDestination;
   pace: 'simple' | 'full';
+  feedbackTone?: FeedbackTone;
   architectCompleted: boolean;
   architectSkipped?: boolean;
   architectSummary?: string;
   understandingSummary?: string;
   suggestedWorkflows?: string[];
+  syncPending?: boolean;
   updatedAt: string;
 }
 

@@ -124,8 +124,8 @@ export function OsShell({
       <ScrollProgressRail />
 
       {/* Clean Top Header (Desktop + Compact Mobile) */}
-      <header className="sticky top-0 z-30 px-3 sm:px-5 pt-2.5 sm:pt-3 pointer-events-none">
-        <div className={cn('mx-auto flex items-center justify-between gap-2', WIDTH_CLASS[readingWidth])}>
+      <header className="sticky top-0 z-30 px-2.5 sm:px-5 pt-2 sm:pt-3 pointer-events-none">
+        <div className={cn('mx-auto flex items-center justify-between gap-1.5 sm:gap-2', WIDTH_CLASS[readingWidth])}>
           {/* Left: Brand Pill + Sync Indicator */}
           <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
@@ -311,7 +311,7 @@ export function OsShell({
         aria-label="Mobile primary navigation"
         className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface/95 backdrop-blur-lg border-t border-rule pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="grid grid-cols-5 h-16 max-w-lg mx-auto px-1">
+        <div className="grid grid-cols-5 h-14 max-w-lg mx-auto px-0.5">
           {PRIMARY_DESTINATIONS.map((dest) => {
             const Icon = DEST_ICON[dest.id];
             const active = activeView !== 'settings' && activeDest === dest.id;
@@ -380,7 +380,7 @@ export function OsShell({
                   type="button"
                   onClick={() => setMobileSheetOpen(false)}
                   aria-label="Close menu"
-                  className="h-9 w-9 rounded-full bg-canvas text-ink inline-flex items-center justify-center cursor-pointer"
+                  className="h-11 w-11 rounded-full bg-canvas text-ink inline-flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -457,7 +457,7 @@ export function OsShell({
                     setMobileSheetOpen(false);
                     onOpenGuide();
                   }}
-                  className="py-2.5 px-3 rounded-full border border-rule text-xs font-medium text-ink-secondary cursor-pointer"
+                  className="min-h-[44px] py-2.5 px-3 rounded-full border border-rule text-xs font-medium text-ink-secondary cursor-pointer"
                 >
                   Guide &amp; Shortcuts
                 </button>
@@ -468,7 +468,7 @@ export function OsShell({
                       setMobileSheetOpen(false);
                       onResumeTour();
                     }}
-                    className="py-2.5 px-3 rounded-full bg-canvas border border-rule-strong text-xs font-medium text-ink cursor-pointer"
+                    className="min-h-[44px] py-2.5 px-3 rounded-full bg-canvas border border-rule-strong text-xs font-medium text-ink cursor-pointer"
                   >
                     Resume walkthrough
                   </button>
@@ -479,7 +479,7 @@ export function OsShell({
                       setMobileSheetOpen(false);
                       onOpenAi();
                     }}
-                    className="py-2.5 px-3 rounded-full bg-canvas border border-rule text-xs font-medium text-ink cursor-pointer inline-flex items-center justify-center gap-1.5"
+                    className="min-h-[44px] py-2.5 px-3 rounded-full bg-canvas border border-rule text-xs font-medium text-ink cursor-pointer inline-flex items-center justify-center gap-1.5"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     Ask FORMA AI

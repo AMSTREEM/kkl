@@ -5,10 +5,13 @@ import {
   AiProposedAction,
   CapabilityId,
   EnvironmentConfig,
+  FeedbackTone,
   OverviewSectionId,
   PrimaryDestination,
   ProjectQuarter,
+  TaskItem,
   TaskPriority,
+  TaskStatus,
   ThemeMode,
   WorkspaceView,
 } from './types/os';
@@ -39,8 +42,10 @@ import {
   resolveEffectiveOnboardingState,
   writeLocalOnboardingState,
 } from './core/onboarding';
+import { isHabitMilestoneCount, pickFeedbackMessage } from './core/feedback';
+import { computeHabitStreak } from './core/osEngine';
 import { useOrynWorkspace } from './hooks/useOrynWorkspace';
-import { ErrorBoundary } from './components/ErrorBoundary';
+import { DestinationErrorBoundary, ErrorBoundary } from './components/ErrorBoundary';
 import { PublicLanding } from './components/PublicLanding';
 import { AuthModal } from './components/AuthModal';
 import { ToastHost, ToastItem } from './components/ToastHost';
@@ -95,6 +100,9 @@ function FormaOrynApp() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [showLandingOverride, setShowLandingOverride] = useState(false);
   const [aiAuditLog, setAiAuditLog] = useState<AiAuditEntry[]>([]);
+  const [showTourInvite, setShowTourInvite] = useState(false);
+  const [retryingEnvSync, setRetryingEnvSync] = useState(false);
+  const lastFeedbackIndexRef = useRef<Record<string, number>>({});
   const aiUndoMapRef = useRef<Record<string, () => Promise<boolean>>>({});
   const autoOpenedSetupForOwnerRef = useRef<string | null>(null);
   const prevOwnerRef = useRef<string | null>(null);
@@ -253,7 +261,20 @@ function FormaOrynApp() {
       writeLocalEnvironmentConfig(effectiveUid, next);
 
       let saved = true;
-      if (os.mode !== 'landing') {
+      if (os.mode === 'cloud') {
+        saved = await os.updateProfilePatch(
+          {
+            enabledModules: extractFirestoreModules(next.enabledCapabilities),
+            focusMode: next.pace,
+            environmentConfigJson: serializeEnvironmentConfigForCloud(next),
+          },
+          false
+        );
+        const reconciled = applyEnvironmentPatch(next, { syncPending: !saved });
+        environmentConfigRef.current = reconciled;
+        setEnvironmentConfig(reconciled);
+        writeLocalEnvironmentConfig(effectiveUid, reconciled);
+      } else if (os.mode !== 'landing') {
         saved = await os.updateProfilePatch(
           {
             enabledModules: extractFirestoreModules(next.enabledCapabilities),
@@ -277,6 +298,89 @@ function FormaOrynApp() {
       return saved;
     },
     [effectiveUid, os]
+  );
+
+  const handleRetryEnvironmentSync = useCallback(async () => {
+    if (retryingEnvSync) return;
+    setRetryingEnvSync(true);
+    try {
+      const ok = await persistEnvironmentPatch({});
+      if (ok) {
+        pushToast('Environment synced to your account.', 'positive');
+      } else {
+        pushToast('Cloud sync is still pending. Your setup remains saved on this device.', 'neutral');
+      }
+    } finally {
+      setRetryingEnvSync(false);
+    }
+  }, [persistEnvironmentPatch, pushToast, retryingEnvSync]);
+
+  const handleSetFeedbackTone = useCallback(
+    (tone: FeedbackTone) => {
+      void persistEnvironmentPatch({ feedbackTone: tone });
+      pushToast(
+        tone === 'quiet'
+          ? 'Feedback set to quiet.'
+          : tone === 'direct'
+          ? 'Direct accountability enabled.'
+          : 'Gentle encouragement enabled.',
+        'neutral'
+      );
+    },
+    [persistEnvironmentPatch, pushToast]
+  );
+
+  const emitFeedbackToast = useCallback(
+    (event: 'taskCompleted' | 'habitLogged' | 'habitMilestone') => {
+      const tone = environmentConfigRef.current.feedbackTone || 'gentle';
+      const picked = pickFeedbackMessage(tone, event, lastFeedbackIndexRef.current[event]);
+      lastFeedbackIndexRef.current[event] = picked.index;
+      pushToast(picked.message, event === 'habitMilestone' ? 'positive' : 'neutral');
+    },
+    [pushToast]
+  );
+
+  const handleSetTaskStatusWithFeedback = useCallback(
+    async (id: string, status: TaskStatus) => {
+      const ok = await os.setTaskStatus(id, status);
+      if (ok && status === 'done') {
+        emitFeedbackToast('taskCompleted');
+      }
+    },
+    [os, emitFeedbackToast]
+  );
+
+  const handleToggleHabitWithFeedback = useCallback(
+    async (habitId: string, iso: string) => {
+      const habit = os.habits.find((h) => h.id === habitId);
+      const prevDates = habit?.completedDates ?? [];
+      const wasDone = prevDates.includes(iso);
+      const ok = await os.cycleHabitDate(habitId, iso, 'toggle');
+      if (ok && !wasDone) {
+        const nextDates = [...prevDates, iso];
+        const streak = computeHabitStreak(nextDates, iso);
+        emitFeedbackToast(isHabitMilestoneCount(streak) ? 'habitMilestone' : 'habitLogged');
+      }
+    },
+    [os, emitFeedbackToast]
+  );
+
+  const handleRescheduleTask = useCallback(
+    async (task: TaskItem, nextDueDate: string) => {
+      const ok = await os.updateTask({ ...task, dueDate: nextDueDate });
+      if (ok) pushToast(`Moved to ${nextDueDate}.`, 'neutral');
+      return ok;
+    },
+    [os, pushToast]
+  );
+
+  const handleLowerTaskPriority = useCallback(
+    async (task: TaskItem) => {
+      const ok = await os.updateTask({ ...task, priority: 'normal' });
+      if (ok) pushToast('Priority eased to normal.', 'neutral');
+      return ok;
+    },
+    [os, pushToast]
   );
 
   const handleToggleCapability = useCallback(
@@ -1225,6 +1329,11 @@ function FormaOrynApp() {
             />
           )}
 
+          <DestinationErrorBoundary
+            key={activeView}
+            destinationLabel={activeDestination}
+            onGoOverview={() => handleSelectView('command')}
+          >
           <AnimatePresence mode="wait" initial={false}>
             <PageTransition
               key={
@@ -1254,12 +1363,12 @@ function FormaOrynApp() {
                   clients={os.clients}
                   finance={os.finance}
                   events={os.events}
-                  onSetTaskStatus={(id, status) => void os.setTaskStatus(id, status)}
-                  onToggleHabitToday={(habitId, iso) => void os.cycleHabitDate(habitId, iso, 'toggle')}
+                  onSetTaskStatus={(id, status) => void handleSetTaskStatusWithFeedback(id, status)}
+                  onToggleHabitToday={(habitId, iso) => void handleToggleHabitWithFeedback(habitId, iso)}
                   onNavigate={handleSelectView}
                   simpleMode={simpleMode}
                   onToggleSimpleMode={() => handleSetSimpleMode(!simpleMode)}
-                  onOpenTour={hasPausedProgress ? handleResumeTour : () => handleStartTour('essentials', 0)}
+                  onOpenTour={hasPausedProgress ? handleResumeTour : () => handleStartTour('full', 0)}
                   onOpenGuide={() => handleOpenGuide('flow')}
                   onOpenArchitect={() => handleOpenArchitect('customise')}
                   onOpenAi={() => setAiOpen(true)}
@@ -1285,6 +1394,17 @@ function FormaOrynApp() {
                   }}
                   focusStartSignal={focusStartSignal}
                   preferredFocusTaskId={focusTaskId}
+                  showTourInvite={showTourInvite && !tourOpen}
+                  onStartTailoredTour={() => {
+                    setShowTourInvite(false);
+                    handleStartTour('full', 0);
+                  }}
+                  onDismissTourInvite={() => setShowTourInvite(false)}
+                  syncPending={Boolean(environmentConfig.syncPending)}
+                  retryingSync={retryingEnvSync}
+                  onRetrySync={handleRetryEnvironmentSync}
+                  onRescheduleTask={handleRescheduleTask}
+                  onLowerTaskPriority={handleLowerTaskPriority}
                 />
               )}
 
@@ -1465,11 +1585,15 @@ function FormaOrynApp() {
                   environmentConfig={environmentConfig}
                   onToggleCapability={handleToggleCapability}
                   onToggleOverviewSection={handleToggleOverviewSection}
+                  onSetFeedbackTone={handleSetFeedbackTone}
+                  onRetryEnvironmentSync={handleRetryEnvironmentSync}
+                  retryingEnvSync={retryingEnvSync}
                   onOpenArchitect={() => handleOpenArchitect('customise')}
                 />
               )}
             </PageTransition>
           </AnimatePresence>
+          </DestinationErrorBoundary>
 
           <UnifiedCaptureDialog
             key={captureOpen ? `cap-${captureInitialKind}` : 'cap-closed'}
@@ -1517,7 +1641,12 @@ function FormaOrynApp() {
               setAiOpen(false);
               handleOpenArchitect('customise');
             }}
-            onStartTour={() => handleStartTour('essentials', 0)}
+            onStartTour={() => handleStartTour('full', 0)}
+            isAuthenticated={os.mode === 'cloud'}
+            onOpenAuth={() => {
+              os.setAuthError(null);
+              setAuthModalOpen(true);
+            }}
             onExecuteAction={handleExecuteAiAction}
           />
 
@@ -1537,10 +1666,21 @@ function FormaOrynApp() {
             }}
             config={environmentConfig}
             initialMode={architectMode}
+            isAuthenticated={os.mode === 'cloud'}
+            onOpenAuth={() => {
+              os.setAuthError(null);
+              setAuthModalOpen(true);
+            }}
             onApplyEnvironment={async (patch) => {
               const ok = await persistEnvironmentPatch(patch);
+              if (patch.markArchitectCompleted) {
+                setShowTourInvite(true);
+              }
               if (ok) {
                 pushToast('Your personal environment is ready.', 'positive');
+              } else if (os.mode === 'cloud') {
+                pushToast('Saved on this device — cloud sync is pending retry.', 'neutral');
+                return true;
               }
               return ok;
             }}
@@ -1596,6 +1736,7 @@ function FormaOrynApp() {
             onSetSimpleMode={handleSetSimpleMode}
             enabledModules={os.profile.enabledModules}
             onToggleModule={handleToggleModule}
+            environmentConfig={environmentConfig}
             completedStepIds={onboarding.completedStepIds}
             reflection={onboarding.reflection}
             onUpdateReflection={handleUpdateReflection}

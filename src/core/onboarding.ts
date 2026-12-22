@@ -1,4 +1,5 @@
-import { OptionalModuleId, UserProfileData, WorkspaceView } from '../types/os';
+import { EnvironmentConfig, OptionalModuleId, UserProfileData, WorkspaceView } from '../types/os';
+import { isCapabilityEnabled, isOverviewSectionVisible } from './environment';
 
 export type OnboardingFocusMode = 'simple' | 'full';
 export type OnboardingTrack = 'essentials' | 'full';
@@ -818,11 +819,172 @@ export function buildFullTourSteps(params: {
   ];
 }
 
+/**
+ * Adaptive walkthrough generated strictly from the user's live EnvironmentConfig.
+ * Never includes hidden Overview sections or disabled optional capabilities.
+ */
+export function buildAdaptiveTourSteps(config: EnvironmentConfig): OnboardingStepMeta[] {
+  const steps: OnboardingStepMeta[] = [
+    {
+      id: 'welcome',
+      track: 'full',
+      sectionKey: 'welcome',
+      sectionLabel: 'Overview',
+      eyebrow: 'Your tailored environment',
+      title: 'Built around what matters to you.',
+      description:
+        config.architectSummary ||
+        'This short walkthrough visits only the areas active in your workspace. Skip or exit anytime.',
+      tip: 'You can adjust capabilities or replay this guide anytime from Settings.',
+      view: 'command',
+      centered: true,
+    },
+    {
+      id: 'overview-today',
+      track: 'full',
+      sectionKey: 'overview',
+      sectionLabel: 'Today',
+      eyebrow: 'Overview · Anchor',
+      title: 'Your daily starting point',
+      description:
+        'Overview keeps your day calm and oriented so you can see priorities and progress without digging through menus.',
+      tip: 'Daily Summary stays pinned as your anchor.',
+      view: 'command',
+      target: '[data-tour="hero-today"]',
+    },
+  ];
+
+  if (isOverviewSectionVisible(config, 'priorities')) {
+    steps.push({
+      id: 'overview-next',
+      track: 'full',
+      sectionKey: 'overview',
+      sectionLabel: 'Actions',
+      eyebrow: 'Overview · Next Actions',
+      title: 'Focus on what comes next',
+      description: 'Add a task right here or mark high-priority items done directly from Overview.',
+      tip: 'Every change saves cleanly to your workspace.',
+      view: 'command',
+      target: '[data-tour="next-actions"]',
+    });
+  }
+
+  if (isOverviewSectionVisible(config, 'focus')) {
+    steps.push({
+      id: 'overview-focus',
+      track: 'full',
+      sectionKey: 'overview',
+      sectionLabel: 'Focus',
+      eyebrow: 'Overview · Focus Studio',
+      title: 'Calm, timed focus blocks',
+      description: 'Pair a short focus session with your active task whenever starting feels heavy.',
+      tip: 'Pause or adjust duration anytime.',
+      view: 'command',
+      target: '[data-tour="focus-studio"]',
+    });
+  }
+
+  if (isCapabilityEnabled(config, 'habits') && isOverviewSectionVisible(config, 'habits')) {
+    steps.push({
+      id: 'overview-habits',
+      track: 'full',
+      sectionKey: 'habits',
+      sectionLabel: 'Habits',
+      eyebrow: 'Growth · Daily Habits',
+      title: 'Gentle daily consistency',
+      description: 'Log habits with a single tap. Missed days stay neutral and never punish you.',
+      tip: 'Turn Habits off anytime without losing history.',
+      view: 'command',
+      target: '[data-tour="overview-habits"]',
+    });
+  }
+
+  steps.push({
+    id: 'work-tasks',
+    track: 'full',
+    sectionKey: 'work',
+    sectionLabel: 'Organise',
+    eyebrow: 'Organise · Tasks & Calendar',
+    title: 'Keep commitments in one place',
+    description: 'Plan tasks, multi-step projects, and calendar time blocks together in Organise.',
+    tip: 'Switch between List and Board views freely.',
+    view: 'tasks',
+    target: '[data-tour="work-tasks"]',
+  });
+
+  if (isCapabilityEnabled(config, 'academics')) {
+    steps.push({
+      id: 'module-academics',
+      track: 'full',
+      sectionKey: 'modules',
+      sectionLabel: 'Academics',
+      eyebrow: 'Knowledge · Academics',
+      title: 'Courses, GPA & exams',
+      description: 'Keep credits, study loads, and upcoming exam dates beside your notes.',
+      tip: 'Enabled because it is active in your personal setup.',
+      view: 'student',
+      target: '[data-tour="module-academics"]',
+      moduleId: 'academics',
+    });
+  }
+
+  if (isCapabilityEnabled(config, 'agency')) {
+    steps.push({
+      id: 'module-agency',
+      track: 'full',
+      sectionKey: 'modules',
+      sectionLabel: 'Clients',
+      eyebrow: 'Organise · Client Pipeline',
+      title: 'Active clients & retainers',
+      description: 'Track leads, discovery, and recurring work inside Organise.',
+      tip: 'Hide anytime in Settings without removing records.',
+      view: 'agency',
+      target: '[data-tour="module-agency"]',
+      moduleId: 'agency',
+    });
+  }
+
+  if (isCapabilityEnabled(config, 'finance')) {
+    steps.push({
+      id: 'module-finance',
+      track: 'full',
+      sectionKey: 'modules',
+      sectionLabel: 'Finance',
+      eyebrow: 'Organise · Personal Finance',
+      title: 'Cashflow & subscriptions',
+      description: 'Review balances, monthly spending, and recurring bills privately.',
+      tip: 'Hide anytime without deleting history.',
+      view: 'finance',
+      target: '[data-tour="module-finance"]',
+      moduleId: 'finance',
+    });
+  }
+
+  steps.push({
+    id: 'settings-ready',
+    track: 'full',
+    sectionKey: 'ready',
+    sectionLabel: 'Ready',
+    eyebrow: 'All set',
+    title: "You've seen what your environment can do.",
+    description: 'Now make something of it — at your own pace. FORMA adapts whenever your week changes.',
+    tip: 'Open Personalise my FORMA or Settings anytime to refine your layout.',
+    view: 'command',
+    centered: true,
+  });
+
+  return steps;
+}
+
 export function buildTourSteps(params: {
   simpleMode: boolean;
   enabledModules: OptionalModuleId[];
   track?: OnboardingTrack;
+  environmentConfig?: EnvironmentConfig;
 }): OnboardingStepMeta[] {
+  if (params.environmentConfig && params.track === 'full') {
+    return buildAdaptiveTourSteps(params.environmentConfig);
+  }
   if (params.track === 'full') {
     return buildFullTourSteps({
       simpleMode: params.simpleMode,

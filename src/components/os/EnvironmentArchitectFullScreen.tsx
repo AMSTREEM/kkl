@@ -8,6 +8,7 @@ import {
   ArrowUp,
   Check,
   Loader2,
+  LogIn,
   Send,
   Sparkles,
   X,
@@ -18,6 +19,7 @@ import {
   AiEnvironmentProposal,
   CapabilityId,
   EnvironmentConfig,
+  FeedbackTone,
   OverviewSectionId,
   PrimaryDestination,
 } from '../../types/os';
@@ -27,10 +29,12 @@ import {
   PRIMARY_DESTINATIONS,
 } from '../../core/environment';
 import {
+  AiClientError,
   checkAiHealth,
   requestArchitectDiscovery,
   requestEnvironmentArchitecture,
 } from '../../core/aiClient';
+import { FEEDBACK_TONE_OPTIONS } from '../../core/feedback';
 import { MOTION_EASE, MOTION_SPRING } from '../MotionPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -86,6 +90,7 @@ export interface ApplyEnvironmentPatch {
   overviewSections?: OverviewSectionId[];
   defaultDestination?: PrimaryDestination;
   pace?: 'simple' | 'full';
+  feedbackTone?: FeedbackTone;
   summary?: string;
   understandingSummary?: string;
   suggestedWorkflows?: string[];
@@ -99,6 +104,8 @@ export interface EnvironmentArchitectFullScreenProps {
   onEnterDestination?: (dest: PrimaryDestination) => void;
   config: EnvironmentConfig;
   initialMode?: 'discover' | 'customise';
+  isAuthenticated?: boolean;
+  onOpenAuth?: () => void;
   onApplyEnvironment: (patch: ApplyEnvironmentPatch) => Promise<boolean>;
   onCaptureSuggested?: (title: string) => Promise<boolean>;
 }
@@ -117,6 +124,8 @@ export function EnvironmentArchitectFullScreen({
   onEnterDestination,
   config,
   initialMode = 'discover',
+  isAuthenticated = true,
+  onOpenAuth,
   onApplyEnvironment,
   onCaptureSuggested,
 }: EnvironmentArchitectFullScreenProps) {
@@ -153,10 +162,13 @@ export function EnvironmentArchitectFullScreen({
     config.defaultDestination
   );
   const [approvedPace, setApprovedPace] = useState<'simple' | 'full'>(config.pace);
+  const [approvedTone, setApprovedTone] = useState<FeedbackTone>(config.feedbackTone || 'gentle');
 
   // Network / build / welcome states
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [authNeeded, setAuthNeeded] = useState(false);
+  const [manualMode, setManualMode] = useState(false);
   const [buildStepIdx, setBuildStepIdx] = useState(0);
   const [buildError, setBuildError] = useState<string | null>(null);
   const [capturedFirst, setCapturedFirst] = useState(false);
@@ -221,7 +233,15 @@ export function EnvironmentArchitectFullScreen({
         ),
       }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reach FORMA AI right now.');
+      const needsAuth = err instanceof AiClientError && err.code === 'auth_required';
+      setAuthNeeded(needsAuth);
+      setError(
+        needsAuth
+          ? 'Sign in with Google to continue AI-guided setup, or switch to Quick manual setup.'
+          : err instanceof Error
+          ? err.message
+          : 'FORMA AI is temporarily unavailable right now.'
+      );
     } finally {
       setLoading(false);
     }
@@ -275,7 +295,15 @@ export function EnvironmentArchitectFullScreen({
       }
       setStage('recommendation');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to generate your recommendation.');
+      const needsAuth = err instanceof AiClientError && err.code === 'auth_required';
+      setAuthNeeded(needsAuth);
+      setError(
+        needsAuth
+          ? 'Sign in with Google to generate an AI recommendation, or finish with Quick manual setup.'
+          : err instanceof Error
+          ? err.message
+          : 'FORMA AI could not generate your recommendation right now.'
+      );
     } finally {
       setLoading(false);
     }
@@ -333,7 +361,8 @@ export function EnvironmentArchitectFullScreen({
         overviewSections: approvedSections,
         defaultDestination: approvedDest,
         pace: approvedPace,
-        summary: proposal?.summary,
+        feedbackTone: approvedTone,
+        summary: proposal?.summary || (manualMode ? 'Configured manually during personal setup.' : undefined),
         understandingSummary: understandingDraft.trim() || proposal?.understandingSummary,
         suggestedWorkflows: proposal?.workflows,
         markArchitectCompleted: true,
@@ -474,16 +503,29 @@ export function EnvironmentArchitectFullScreen({
           {/* Main scrollable body */}
           <main className="relative z-10 flex-1 overflow-y-auto forma-scroll px-4 sm:px-8 py-8 sm:py-12 pb-[max(2rem,env(safe-area-inset-bottom))]">
             <div className="mx-auto w-full max-w-5xl">
-              {aiConfigured === false && stage !== 'welcome' && (
+              {aiConfigured === false && stage !== 'welcome' && stage !== 'approval' && (
                 <div
-                  role="alert"
-                  className="mb-6 rounded-2xl border border-danger/35 bg-danger/10 p-4 flex items-start gap-2.5 text-xs text-danger"
+                  role="status"
+                  className="mb-6 rounded-2xl border border-rule-strong bg-surface p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-ink-secondary"
                 >
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>
-                    FORMA AI is not configured right now (missing server API key). You can still
-                    skip this conversation or adjust your workspace manually in Settings.
-                  </span>
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-ink-muted" />
+                    <span>
+                      FORMA AI is taking a short pause right now. You can configure your workspace
+                      manually right here and adjust anytime later.
+                    </span>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setManualMode(true);
+                      setStage('approval');
+                    }}
+                    className="shrink-0 min-h-[38px]"
+                  >
+                    Quick manual setup
+                  </Button>
                 </div>
               )}
 
@@ -522,28 +564,61 @@ export function EnvironmentArchitectFullScreen({
                     </div>
 
                     <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
-                      <Button
-                        size="lg"
-                        className="w-full sm:w-auto px-7 rounded-full"
-                        onClick={() => {
-                          setQuickMode(false);
-                          setStage('discovery');
-                        }}
-                      >
-                        Start personal setup
-                        <ArrowRight className="w-4 h-4" />
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="lg"
-                        className="w-full sm:w-auto px-6 rounded-full"
-                        onClick={() => {
-                          setQuickMode(true);
-                          setStage('discovery');
-                        }}
-                      >
-                        Quick adjust instead
-                      </Button>
+                      {isAuthenticated ? (
+                        <>
+                          <Button
+                            size="lg"
+                            className="w-full sm:w-auto min-h-[46px] px-7 rounded-full"
+                            onClick={() => {
+                              setManualMode(false);
+                              setQuickMode(false);
+                              setStage('discovery');
+                            }}
+                          >
+                            Start personal setup
+                            <ArrowRight className="w-4 h-4" />
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="lg"
+                            className="w-full sm:w-auto min-h-[46px] px-6 rounded-full"
+                            onClick={() => {
+                              setManualMode(true);
+                              setStage('approval');
+                            }}
+                          >
+                            Quick manual setup
+                          </Button>
+                        </>
+                      ) : (
+                        <>
+                          {onOpenAuth && (
+                            <Button
+                              size="lg"
+                              className="w-full sm:w-auto min-h-[46px] px-7 rounded-full"
+                              onClick={() => {
+                                onClose();
+                                onOpenAuth();
+                              }}
+                            >
+                              <LogIn className="w-4 h-4" />
+                              Sign in for AI setup
+                            </Button>
+                          )}
+                          <Button
+                            variant={onOpenAuth ? 'outline' : 'default'}
+                            size="lg"
+                            className="w-full sm:w-auto min-h-[46px] px-6 rounded-full"
+                            onClick={() => {
+                              setManualMode(true);
+                              setStage('approval');
+                            }}
+                          >
+                            Quick manual setup
+                            <ArrowRight className="w-4 h-4" />
+                          </Button>
+                        </>
+                      )}
                     </div>
 
                     <div className="pt-4 border-t border-rule flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-[11px] text-ink-muted">
@@ -710,10 +785,42 @@ export function EnvironmentArchitectFullScreen({
                           {error && (
                             <div
                               role="alert"
-                              className="mx-5 mb-3 rounded-2xl border border-danger/35 bg-danger/10 p-3 flex items-start gap-2 text-xs text-danger"
+                              className="mx-5 mb-3 rounded-2xl border border-danger/35 bg-danger/10 p-3 flex flex-col gap-2 text-xs text-danger"
                             >
-                              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                              <span>{error}</span>
+                              <div className="flex items-start gap-2">
+                                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                                <span>{error}</span>
+                              </div>
+                              {authNeeded && (
+                                <div className="flex flex-wrap gap-2 pl-6">
+                                  {onOpenAuth && (
+                                    <Button
+                                      size="sm"
+                                      onClick={() => {
+                                        onClose();
+                                        onOpenAuth();
+                                      }}
+                                      className="h-8 rounded-full"
+                                    >
+                                      <LogIn className="w-3.5 h-3.5" />
+                                      Sign in with Google
+                                    </Button>
+                                  )}
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                      setError(null);
+                                      setAuthNeeded(false);
+                                      setManualMode(true);
+                                      setStage('approval');
+                                    }}
+                                    className="h-8 rounded-full bg-surface text-ink"
+                                  >
+                                    Quick manual setup
+                                  </Button>
+                                </div>
+                              )}
                             </div>
                           )}
 
@@ -1228,17 +1335,51 @@ export function EnvironmentArchitectFullScreen({
                             ))}
                           </div>
                         </div>
+
+                        <div className="space-y-2 pt-3 border-t border-rule">
+                          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
+                            Feedback tone
+                          </p>
+                          <div className="space-y-1.5">
+                            {FEEDBACK_TONE_OPTIONS.map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => setApprovedTone(opt.id)}
+                                className={cn(
+                                  'w-full min-h-[44px] rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer',
+                                  approvedTone === opt.id
+                                    ? 'bg-accent text-accent-ink border-accent'
+                                    : 'bg-canvas border-rule text-ink hover:border-rule-strong'
+                                )}
+                              >
+                                <p className="text-xs font-semibold">{opt.label}</p>
+                                <p
+                                  className={cn(
+                                    'text-[11px] leading-snug mt-0.5',
+                                    approvedTone === opt.id ? 'opacity-80' : 'text-ink-muted'
+                                  )}
+                                >
+                                  {opt.description}
+                                </p>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                       </div>
                     </div>
 
                     <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2 pt-2">
-                      <Button variant="ghost" onClick={() => setStage('recommendation')}>
+                      <Button
+                        variant="ghost"
+                        onClick={() => setStage(proposal ? 'recommendation' : 'intro')}
+                      >
                         <ArrowLeft className="w-3.5 h-3.5" />
-                        Back to summary
+                        {proposal ? 'Back to summary' : 'Back'}
                       </Button>
                       <Button
                         size="lg"
-                        className="rounded-full px-7"
+                        className="min-h-[46px] rounded-full px-7"
                         onClick={() => void handleBuildEnvironment()}
                       >
                         <Check className="w-4 h-4" />

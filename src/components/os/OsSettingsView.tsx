@@ -17,6 +17,7 @@ import {
   CurrencyCode,
   EditorFontPreference,
   EnvironmentConfig,
+  FeedbackTone,
   FinanceEntry,
   GpaScale,
   HabitItem,
@@ -45,6 +46,8 @@ import {
   RemoteConflictReport,
   validateImportPayload,
 } from '../../core/safeImport';
+import { FEEDBACK_TONE_OPTIONS } from '../../core/feedback';
+import { PendingSyncBanner } from './LoadingAndEmptyStates';
 import { SlidingPillTabs, SpotlightCard, SpringProgressBar } from '../MotionPrimitives';
 import { SectionHeading } from './OsPrimitives';
 import { Button } from '../ui/button';
@@ -92,6 +95,9 @@ interface OsSettingsViewProps {
   environmentConfig?: EnvironmentConfig;
   onToggleCapability?: (cap: CapabilityId) => void;
   onToggleOverviewSection?: (section: OverviewSectionId) => void;
+  onSetFeedbackTone?: (tone: FeedbackTone) => void;
+  onRetryEnvironmentSync?: () => Promise<void>;
+  retryingEnvSync?: boolean;
   onOpenArchitect?: () => void;
 }
 
@@ -135,6 +141,9 @@ export function OsSettingsView({
   environmentConfig,
   onToggleCapability,
   onToggleOverviewSection,
+  onSetFeedbackTone,
+  onRetryEnvironmentSync,
+  retryingEnvSync = false,
   onOpenArchitect,
 }: OsSettingsViewProps) {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -241,48 +250,92 @@ export function OsSettingsView({
         )}
       </SpotlightCard>
 
+      {/* Pending environment cloud sync notice */}
+      {environmentConfig?.syncPending && onRetryEnvironmentSync && (
+        <PendingSyncBanner
+          syncing={retryingEnvSync}
+          onRetry={() => void onRetryEnvironmentSync()}
+        />
+      )}
+
       {/* Workspace Experience & Guided Tutorial */}
       {(onSetSimpleMode || onOpenTour) && (
         <div data-tour="settings-experience">
-        <SpotlightCard className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <p className="font-mono text-[10px] uppercase text-ink-muted">Workspace Experience</p>
-            <h2 className="font-display text-lg font-semibold text-ink">Interface Pace &amp; Tutorial</h2>
-            <p className="text-xs text-ink-secondary">
-              Use Simple Focus for a calmer 4-tab layout, or Full OS for Vault, CRM, and optional modules. Your data stays intact either way.
-            </p>
+        <SpotlightCard className="p-6 space-y-5">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <p className="font-mono text-[10px] uppercase text-ink-muted">Workspace Experience</p>
+              <h2 className="font-display text-lg font-semibold text-ink">Interface Pace &amp; Tutorial</h2>
+              <p className="text-xs text-ink-secondary">
+                Use Simple Focus for a calmer layout, or Full Environment for all views handy. Your data stays intact either way.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              {onSetSimpleMode && (
+                <SlidingPillTabs
+                  layoutId="forma-settings-pace-pill"
+                  size="sm"
+                  className="bg-canvas"
+                  value={simpleMode ? 'simple' : 'full'}
+                  onChange={(v) => onSetSimpleMode(v === 'simple')}
+                  options={[
+                    { id: 'simple', label: 'Simple Focus' },
+                    { id: 'full', label: 'Full OS' },
+                  ]}
+                />
+              )}
+              {onOpenGuide && (
+                <Button variant="outline" size="sm" onClick={onOpenGuide}>
+                  Open Guide
+                </Button>
+              )}
+              {onOpenTour && (
+                <Button variant="outline" size="sm" onClick={onOpenTour}>
+                  <Compass className="w-3.5 h-3.5" />
+                  Replay Quick Start
+                </Button>
+              )}
+              {onOpenFullTour && (
+                <Button variant="ghost" size="sm" onClick={onOpenFullTour}>
+                  Full OS Walkthrough
+                </Button>
+              )}
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            {onSetSimpleMode && (
-              <SlidingPillTabs
-                layoutId="forma-settings-pace-pill"
-                size="sm"
-                className="bg-canvas"
-                value={simpleMode ? 'simple' : 'full'}
-                onChange={(v) => onSetSimpleMode(v === 'simple')}
-                options={[
-                  { id: 'simple', label: 'Simple Focus' },
-                  { id: 'full', label: 'Full OS' },
-                ]}
-              />
-            )}
-            {onOpenGuide && (
-              <Button variant="outline" size="sm" onClick={onOpenGuide}>
-                Open Guide
-              </Button>
-            )}
-            {onOpenTour && (
-              <Button variant="outline" size="sm" onClick={onOpenTour}>
-                <Compass className="w-3.5 h-3.5" />
-                Replay Quick Start
-              </Button>
-            )}
-            {onOpenFullTour && (
-              <Button variant="ghost" size="sm" onClick={onOpenFullTour}>
-                Full OS Walkthrough
-              </Button>
-            )}
-          </div>
+
+          {onSetFeedbackTone && (
+            <div className="pt-4 border-t border-rule space-y-2.5">
+              <div>
+                <p className="text-xs font-semibold text-ink">Feedback &amp; Encouragement Tone</p>
+                <p className="text-[11px] text-ink-muted mt-0.5">
+                  Controls how FORMA acknowledges completed items, strong days, and missed plans.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {FEEDBACK_TONE_OPTIONS.map((opt) => {
+                  const selected = (environmentConfig?.feedbackTone || 'gentle') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onSetFeedbackTone(opt.id)}
+                      className={cn(
+                        'min-h-[68px] rounded-xl border p-3.5 text-left transition-colors cursor-pointer',
+                        selected
+                          ? 'bg-accent text-accent-ink border-accent'
+                          : 'bg-canvas text-ink border-rule hover:border-rule-strong'
+                      )}
+                    >
+                      <p className="text-xs font-semibold">{opt.label}</p>
+                      <p className={cn('text-[11px] mt-1 leading-snug', selected ? 'opacity-85' : 'text-ink-muted')}>
+                        {opt.description}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </SpotlightCard>
         </div>
       )}

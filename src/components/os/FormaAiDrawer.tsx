@@ -6,6 +6,7 @@ import {
   Check,
   History,
   Loader2,
+  LogIn,
   Maximize2,
   Minimize2,
   RotateCcw,
@@ -23,7 +24,7 @@ import {
   PrimaryDestination,
   WorkspaceView,
 } from '../../types/os';
-import { requestFormaAssist } from '../../core/aiClient';
+import { AiClientError, requestFormaAssist } from '../../core/aiClient';
 import { MOTION_SPRING } from '../MotionPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -48,6 +49,7 @@ interface ChatMessage {
   undoMap?: Record<number, () => Promise<boolean>>;
   undoneIndices?: number[];
   error?: boolean;
+  authRequired?: boolean;
 }
 
 interface FormaAiDrawerProps {
@@ -61,6 +63,8 @@ interface FormaAiDrawerProps {
   onUndoAuditEntry: (id: string) => Promise<void>;
   onOpenArchitect: () => void;
   onStartTour?: () => void;
+  isAuthenticated?: boolean;
+  onOpenAuth?: () => void;
   onExecuteAction: (action: AiProposedAction) => Promise<AiActionExecutionResult>;
 }
 
@@ -159,6 +163,8 @@ export function FormaAiDrawer({
   onUndoAuditEntry,
   onOpenArchitect,
   onStartTour,
+  isAuthenticated = true,
+  onOpenAuth,
   onExecuteAction,
 }: FormaAiDrawerProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -210,13 +216,19 @@ export function FormaAiDrawer({
         },
       ]);
     } catch (err) {
+      const isAuthErr = err instanceof AiClientError && err.code === 'auth_required';
       setMessages((prev) => [
         ...prev,
         {
           id: `e-${Date.now()}`,
           role: 'assistant',
-          text: err instanceof Error ? err.message : 'Unable to reach FORMA AI right now.',
+          text: isAuthErr
+            ? 'Sign in with Google to use live FORMA AI across your workspace.'
+            : err instanceof Error
+            ? err.message
+            : 'FORMA AI is temporarily unavailable right now.',
           error: true,
+          authRequired: isAuthErr,
         },
       ]);
     } finally {
@@ -374,7 +386,7 @@ export function FormaAiDrawer({
                   type="button"
                   onClick={onClose}
                   aria-label="Close FORMA AI"
-                  className="h-8 w-8 rounded-full hover:bg-canvas text-ink-muted hover:text-ink inline-flex items-center justify-center cursor-pointer"
+                  className="h-10 w-10 sm:h-8 sm:w-8 rounded-full hover:bg-canvas text-ink-muted hover:text-ink inline-flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -469,33 +481,50 @@ export function FormaAiDrawer({
                 )
               ) : messages.length === 0 ? (
                 <div className="space-y-5">
-                  <div className="rounded-2xl bg-canvas border border-rule p-4 space-y-1.5">
+                  <div className="rounded-2xl bg-canvas border border-rule p-4 space-y-2.5">
                     <p className="text-xs text-ink font-medium">
-                      Grounded across your active workspace.
+                      {isAuthenticated
+                        ? 'Grounded across your active workspace.'
+                        : 'Sign in for live FORMA AI.'}
                     </p>
                     <p className="text-xs text-ink-secondary leading-relaxed">
-                      Ask FORMA AI to plan tasks, schedule calendar blocks, capture notes, start
-                      drafts, log habits, or adjust your workspace. You always review and approve
-                      every change before it executes.
+                      {isAuthenticated
+                        ? 'Ask FORMA AI to plan tasks, schedule calendar blocks, capture notes, start drafts, log habits, or adjust your workspace. You always review and approve every change before it executes.'
+                        : 'Live AI requests require a signed-in Google account. You can keep organising manually in preview, or open Personalise my FORMA to adjust your layout directly.'}
                     </p>
+                    {!isAuthenticated && onOpenAuth && (
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          onClose();
+                          onOpenAuth();
+                        }}
+                        className="min-h-[40px] rounded-full mt-1"
+                      >
+                        <LogIn className="w-3.5 h-3.5" />
+                        Sign in with Google
+                      </Button>
+                    )}
                   </div>
 
-                  <div className="space-y-2">
-                    <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
-                      Suggested for {destination}
-                    </p>
-                    {suggestions.map((s) => (
-                      <button
-                        key={s}
-                        type="button"
-                        onClick={() => void sendMessage(s)}
-                        className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-canvas border border-rule text-left text-xs text-ink hover:border-rule-strong transition-colors cursor-pointer"
-                      >
-                        <span>{s}</span>
-                        <ArrowRight className="w-3.5 h-3.5 text-ink-muted shrink-0" />
-                      </button>
-                    ))}
-                  </div>
+                  {isAuthenticated && (
+                    <div className="space-y-2">
+                      <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+                        Suggested for {destination}
+                      </p>
+                      {suggestions.map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => void sendMessage(s)}
+                          className="w-full min-h-[44px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-canvas border border-rule text-left text-xs text-ink hover:border-rule-strong transition-colors cursor-pointer"
+                        >
+                          <span>{s}</span>
+                          <ArrowRight className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ) : (
                 messages.map((msg) => {
@@ -524,7 +553,24 @@ export function FormaAiDrawer({
                         )}
                       >
                         {msg.error && <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
-                        <span>{msg.text}</span>
+                        <div className="space-y-2">
+                          <span>{msg.text}</span>
+                          {msg.authRequired && onOpenAuth && (
+                            <div>
+                              <Button
+                                size="sm"
+                                onClick={() => {
+                                  onClose();
+                                  onOpenAuth();
+                                }}
+                                className="min-h-[36px] rounded-full"
+                              >
+                                <LogIn className="w-3.5 h-3.5" />
+                                Sign in with Google
+                              </Button>
+                            </div>
+                          )}
+                        </div>
                       </div>
 
                       {msg.actions && msg.actions.length > 0 && (
@@ -678,18 +724,22 @@ export function FormaAiDrawer({
                 <Input
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
-                  placeholder="Ask FORMA AI to plan, draft, organise, or adapt…"
-                  className="flex-1 h-10 text-xs"
-                  disabled={sending}
+                  placeholder={
+                    isAuthenticated
+                      ? 'Ask FORMA AI to plan, draft, organise, or adapt…'
+                      : 'Sign in with Google to send live AI requests'
+                  }
+                  className="flex-1 h-11 text-xs"
+                  disabled={sending || !isAuthenticated}
                 />
                 <Button
                   type="submit"
                   size="icon"
-                  className="h-10 w-10 rounded-full shrink-0"
-                  disabled={!draft.trim() || sending}
+                  className="h-11 w-11 rounded-full shrink-0"
+                  disabled={!draft.trim() || sending || !isAuthenticated}
                   aria-label="Send message to FORMA AI"
                 >
-                  <Send className="w-3.5 h-3.5" />
+                  <Send className="w-4 h-4" />
                 </Button>
               </form>
             )}

@@ -49,14 +49,63 @@ const SECTIONS = [
   { id: 'invitation', label: 'Begin' },
 ] as const;
 
-const FRAGMENTS = [
-  { label: 'Loose tasks', meta: '3 apps', x: -240, y: -120, r: -8 },
-  { label: 'Lecture notes', meta: 'Unlinked', x: 230, y: -115, r: 7 },
-  { label: 'Draft outlines', meta: 'Docs tab', x: -265, y: 35, r: -5 },
-  { label: 'Habit streaks', meta: 'Guilt alerts', x: 255, y: 45, r: 9 },
-  { label: 'Calendar blocks', meta: 'Disconnected', x: -165, y: 145, r: -6 },
-  { label: 'Quick ideas', meta: 'Voice memos', x: 175, y: 150, r: 6 },
-];
+const DEPTH_PLANES = [
+  {
+    id: 'overview',
+    cue: 'Commitments',
+    label: 'Overview',
+    role: 'Daily orientation & priorities',
+    icon: Compass,
+    spreadY: -96,
+    spreadX: -28,
+    scaleStart: 0.92,
+    depthOpacity: 0.56,
+  },
+  {
+    id: 'organise',
+    cue: 'Plans',
+    label: 'Organise',
+    role: 'Tasks, projects & schedule',
+    icon: CheckSquare,
+    spreadY: -48,
+    spreadX: 22,
+    scaleStart: 0.95,
+    depthOpacity: 0.68,
+  },
+  {
+    id: 'knowledge',
+    cue: 'Notes',
+    label: 'Knowledge',
+    role: 'Inbox & linked memory',
+    icon: BookOpen,
+    spreadY: 0,
+    spreadX: -18,
+    scaleStart: 0.98,
+    depthOpacity: 0.82,
+  },
+  {
+    id: 'create',
+    cue: 'Thoughts',
+    label: 'Create',
+    role: 'Focused writing & studio drafts',
+    icon: Feather,
+    spreadY: 48,
+    spreadX: 20,
+    scaleStart: 0.95,
+    depthOpacity: 0.68,
+  },
+  {
+    id: 'growth',
+    cue: 'Rhythms',
+    label: 'Growth',
+    role: 'Habits, health & weekly reset',
+    icon: Sprout,
+    spreadY: 96,
+    spreadX: -24,
+    scaleStart: 0.92,
+    depthOpacity: 0.56,
+  },
+] as const;
 
 const COMPASS_DESTINATIONS = [
   {
@@ -175,40 +224,84 @@ const JOURNEY_STEPS = [
   { step: 'Reflect', desc: 'Close each week calmly and step into the next clear.' },
 ];
 
-function FragmentCard({
-  item,
+function DepthPlaneRow({
+  plane,
+  index,
   progress,
   reduced,
+  onSelect,
 }: {
-  item: (typeof FRAGMENTS)[number];
+  plane: (typeof DEPTH_PLANES)[number];
+  index: number;
   progress: MotionValue<number>;
   reduced: boolean;
+  onSelect: (index: number) => void;
 }) {
-  const x = useTransform(progress, [0.05, 0.78], [item.x, 0]);
-  const y = useTransform(progress, [0.05, 0.78], [item.y, 0]);
-  const rotate = useTransform(progress, [0.05, 0.78], [item.r, 0]);
-  const scale = useTransform(progress, [0.05, 0.72, 0.92], [1, 0.88, 0.35]);
-  const opacity = useTransform(progress, [0, 0.14, 0.72, 0.94], [0.25, 1, 0.9, 0]);
+  const Icon = plane.icon;
+  const x = useTransform(progress, [0.06, 0.72], [plane.spreadX, 0]);
+  const y = useTransform(progress, [0.06, 0.72], [plane.spreadY * 0.42, 0]);
+  const scale = useTransform(progress, [0.06, 0.72], [plane.scaleStart, 1]);
+  const planeOpacity = useTransform(progress, [0, 0.25, 0.72], [plane.depthOpacity, 0.92, 1]);
+  const cueOpacity = useTransform(progress, [0.08, 0.55], [0.95, 0.45]);
+  const roleOpacity = useTransform(progress, [0.38, 0.76], [0.25, 1]);
 
   if (reduced) {
     return (
-      <div className="rounded-2xl bg-surface border border-rule-strong px-4 py-3 text-left">
-        <p className="text-xs font-semibold text-ink">{item.label}</p>
-        <p className="font-mono text-[10px] text-ink-muted">{item.meta}</p>
-      </div>
+      <button
+        type="button"
+        onClick={() => onSelect(index)}
+        className="w-full min-h-[56px] flex items-center justify-between gap-4 border-b border-rule/80 last:border-b-0 py-3.5 px-4 sm:px-5 text-left hover:bg-surface-muted/60 transition-colors cursor-pointer"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <Icon className="w-4 h-4 text-ink-secondary shrink-0" strokeWidth={1.7} />
+          <div className="min-w-0">
+            <p className="font-display text-base font-medium text-ink">{plane.label}</p>
+            <p className="text-xs text-ink-secondary truncate">{plane.role}</p>
+          </div>
+        </div>
+        <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted shrink-0">
+          {plane.cue}
+        </span>
+      </button>
     );
   }
 
   return (
-    <motion.div
-      style={{ x, y, rotate, scale, opacity }}
-      className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[148px] sm:w-[172px] rounded-2xl bg-surface/95 border border-rule-strong px-4 py-3 text-left forma-float-shadow"
+    <motion.button
+      type="button"
+      onClick={() => onSelect(index)}
+      style={{ x, y, scale, opacity: planeOpacity }}
+      className="group w-full min-h-[58px] flex items-center justify-between gap-3 sm:gap-5 rounded-xl border border-rule/90 bg-surface/85 backdrop-blur-md px-4 sm:px-6 py-3 text-left transition-colors hover:border-rule-strong hover:bg-surface cursor-pointer"
     >
-      <p className="text-xs font-semibold text-ink">{item.label}</p>
-      <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-ink-muted mt-0.5">
-        {item.meta}
-      </p>
-    </motion.div>
+      <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+        <span className="font-mono text-[10px] tabular-nums text-ink-muted w-4 shrink-0">
+          0{index + 1}
+        </span>
+        <Icon
+          className="w-4 h-4 text-ink-secondary group-hover:text-ink transition-colors shrink-0"
+          strokeWidth={1.65}
+          aria-hidden="true"
+        />
+        <div className="min-w-0 flex flex-col sm:flex-row sm:items-baseline sm:gap-3">
+          <span className="font-display text-base sm:text-lg font-medium tracking-[-0.015em] text-ink whitespace-nowrap">
+            {plane.label}
+          </span>
+          <motion.span
+            style={{ opacity: roleOpacity }}
+            className="text-xs sm:text-[13px] text-ink-secondary truncate"
+          >
+            {plane.role}
+          </motion.span>
+        </div>
+      </div>
+
+      <motion.span
+        style={{ opacity: cueOpacity }}
+        className="hidden sm:inline font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted shrink-0"
+      >
+        {plane.cue}
+      </motion.span>
+    </motion.button>
   );
 }
 
@@ -272,12 +365,11 @@ export function PublicLanding({
 
   const { scrollYProgress: convergeProgress } = useScroll({
     target: convergenceRef,
-    offset: ['start start', 'end end'],
+    offset: ['start end', 'end end'],
   });
-  const coreScale = useTransform(convergeProgress, [0.15, 0.82, 1], [0.85, 1.08, 1]);
-  const coreOpacity = useTransform(convergeProgress, [0.05, 0.45, 0.85], [0.35, 0.9, 1]);
-  const convergeHeadlineOpacity = useTransform(convergeProgress, [0.62, 0.86], [0, 1]);
-  const convergeHeadlineY = useTransform(convergeProgress, [0.62, 0.86], [18, 0]);
+  const convergeHeadlineOpacity = useTransform(convergeProgress, [0.58, 0.88], [0, 1]);
+  const convergeHeadlineY = useTransform(convergeProgress, [0.58, 0.88], [14, 0]);
+  const planeGlowOpacity = useTransform(convergeProgress, [0.25, 0.82], [0.04, 0.14]);
 
   const { scrollYProgress: journeyProgress } = useScroll({
     target: journeyRef,
@@ -353,17 +445,19 @@ export function PublicLanding({
   return (
     <div className="min-h-screen bg-canvas text-ink selection:bg-accent selection:text-accent-ink">
       {/* Sticky Minimal Header */}
-      <header className="sticky top-0 z-40 h-[72px] border-b border-rule/80 bg-canvas/85 backdrop-blur-md">
-        <div className="mx-auto max-w-6xl h-full px-4 sm:px-8 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-40 h-[64px] sm:h-[72px] border-b border-rule/80 bg-canvas/85 backdrop-blur-md">
+        <div className="mx-auto max-w-6xl h-full px-4 sm:px-8 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={scrollToTop}
-            className="flex items-center gap-2.5 cursor-pointer"
+            className="flex items-center gap-2.5 shrink-0 cursor-pointer"
           >
             <span className="h-7 w-7 rounded-full bg-accent text-accent-ink inline-flex items-center justify-center font-display text-xs font-semibold">
               F
             </span>
-            <span className="font-display text-sm font-semibold tracking-[0.14em]">FORMA</span>
+            <span className="font-display text-sm font-semibold tracking-[0.14em] whitespace-nowrap">
+              FORMA
+            </span>
           </button>
 
           <nav className="hidden md:flex items-center gap-6 text-xs text-ink-secondary">
@@ -373,7 +467,7 @@ export function PublicLanding({
                 type="button"
                 onClick={() => jumpToSection(s.id)}
                 className={cn(
-                  'transition-colors cursor-pointer relative py-1',
+                  'transition-colors cursor-pointer relative py-1 whitespace-nowrap shrink-0',
                   activeSection === s.id ? 'text-ink font-medium' : 'hover:text-ink'
                 )}
               >
@@ -389,8 +483,8 @@ export function PublicLanding({
             ))}
           </nav>
 
-          {/* Compact mobile section badge */}
-          <span className="md:hidden font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+          {/* Compact mobile section label */}
+          <span className="md:hidden font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted truncate">
             {SECTIONS.find((s) => s.id === activeSection)?.label || 'FORMA'}
           </span>
 
@@ -399,11 +493,11 @@ export function PublicLanding({
               type="button"
               onClick={onToggleTheme}
               aria-label="Toggle theme"
-              className="h-9 w-9 rounded-full border border-rule bg-surface text-ink-secondary hover:text-ink inline-flex items-center justify-center transition-colors cursor-pointer"
+              className="h-10 w-10 sm:h-9 sm:w-9 rounded-full border border-rule bg-surface text-ink-secondary hover:text-ink inline-flex items-center justify-center transition-colors cursor-pointer"
             >
               {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
-            <Button size="sm" onClick={primaryCta} className="rounded-full px-4">
+            <Button size="sm" onClick={primaryCta} className="min-h-[40px] sm:min-h-[36px] rounded-full px-4 whitespace-nowrap shrink-0">
               {primaryLabel}
             </Button>
           </div>
@@ -435,10 +529,10 @@ export function PublicLanding({
             >
               <span
                 className={cn(
-                  'px-2.5 py-0.5 rounded-full bg-surface border border-rule text-[10px] font-mono uppercase tracking-[0.1em] text-ink transition-all',
+                  'px-2 py-0.5 text-[10px] font-mono uppercase tracking-[0.12em] transition-all whitespace-nowrap',
                   isActive
-                    ? 'opacity-100 translate-x-0'
-                    : 'opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 group-focus-visible:opacity-100 group-focus-visible:translate-x-0 pointer-events-none'
+                    ? 'text-ink opacity-100 translate-x-0'
+                    : 'text-ink-secondary opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 group-focus-visible:opacity-100 group-focus-visible:translate-x-0 pointer-events-none'
                 )}
               >
                 {sec.label}
@@ -475,6 +569,8 @@ export function PublicLanding({
             initial={{ opacity: 0, scale: 0.85, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.85, y: 10 }}
+            whileHover={reduced ? undefined : { y: -2 }}
+            whileTap={reduced ? undefined : { scale: 0.94 }}
             transition={{ duration: 0.22, ease: MOTION_EASE }}
             className="fixed right-4 bottom-4 sm:right-6 sm:bottom-6 z-30 h-11 w-11 rounded-full bg-surface/95 backdrop-blur-md border border-rule-strong text-ink inline-flex items-center justify-center forma-float-shadow hover:bg-canvas transition-colors cursor-pointer"
           >
@@ -546,7 +642,7 @@ export function PublicLanding({
 
             <MaskedHeadline
               text="A calmer place to think, plan, create, and grow."
-              className="font-display text-4xl sm:text-6xl lg:text-[68px] font-semibold tracking-[-0.04em] leading-[1.03] text-ink"
+              className="font-display text-4xl sm:text-6xl lg:text-[68px] font-semibold tracking-[-0.04em] leading-[1.03] text-ink text-balance"
             />
 
             <motion.p
@@ -565,7 +661,7 @@ export function PublicLanding({
               transition={{ duration: 0.5, delay: 0.48, ease: MOTION_EASE }}
               className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2"
             >
-              <Button size="lg" onClick={primaryCta} className="w-full sm:w-auto rounded-full px-8">
+              <Button size="lg" onClick={primaryCta} className="w-full sm:w-auto min-h-[46px] rounded-full px-8">
                 {primaryLabel}
                 <ArrowRight className="w-4 h-4" />
               </Button>
@@ -573,93 +669,106 @@ export function PublicLanding({
                 size="lg"
                 variant="outline"
                 onClick={onEnterPreview}
-                className="w-full sm:w-auto rounded-full px-7 bg-surface/80"
+                className="w-full sm:w-auto min-h-[46px] rounded-full px-7 bg-surface/80"
               >
                 Explore live preview
               </Button>
             </motion.div>
 
-            {/* Drifting five-destination anchor chips */}
+            {/* Restrained typographic index for the five destinations */}
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ duration: 0.6, delay: 0.62 }}
-              className="pt-8 flex flex-wrap items-center justify-center gap-2"
+              className="pt-8 flex flex-wrap items-center justify-center gap-y-2 text-xs text-ink-secondary"
             >
               {COMPASS_DESTINATIONS.map((dest, idx) => (
-                <motion.button
-                  key={dest.id}
-                  type="button"
-                  onClick={() => {
-                    setCompassIdx(idx);
-                    jumpToSection('philosophy');
-                  }}
-                  whileHover={reduced ? undefined : { y: -2 }}
-                  className="px-3.5 py-1.5 rounded-full bg-surface/90 border border-rule text-xs font-medium text-ink-secondary hover:text-ink hover:border-rule-strong transition-colors cursor-pointer"
-                >
-                  {dest.label}
-                </motion.button>
+                <span key={dest.id} className="inline-flex items-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCompassIdx(idx);
+                      jumpToSection('philosophy');
+                    }}
+                    className="px-2 py-1 min-h-[36px] font-medium hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {dest.label}
+                  </button>
+                  {idx < COMPASS_DESTINATIONS.length - 1 && (
+                    <span aria-hidden="true" className="text-rule-strong select-none">
+                      ·
+                    </span>
+                  )}
+                </span>
               ))}
             </motion.div>
           </div>
         </section>
 
-        {/* SCENE 02 — FRAGMENTATION TO FORMATION (Scroll-linked sticky convergence corridor) */}
+        {/* SCENE 02 — LAYERED DEPTH PLANES RESOLVING INTO FIVE DESTINATIONS */}
         <section
           id="convergence"
           ref={convergenceRef}
           className={cn(
-            'forma-snap-section relative px-4 sm:px-8 border-t border-rule',
-            reduced ? 'py-20' : 'h-[160vh] sm:h-[180vh]'
+            'forma-snap-section relative px-4 sm:px-8 border-t border-rule overflow-x-clip',
+            reduced ? 'py-20' : 'h-[115vh] sm:h-[125vh]'
           )}
         >
           <div
             className={cn(
-              'mx-auto max-w-5xl',
+              'mx-auto max-w-4xl',
               reduced
-                ? 'space-y-8 text-center'
-                : 'sticky top-[72px] h-[calc(100svh-72px)] flex flex-col items-center justify-center text-center'
+                ? 'space-y-8'
+                : 'sticky top-[64px] sm:top-[72px] h-[calc(100svh-64px)] sm:h-[calc(100svh-72px)] flex flex-col items-center justify-center'
             )}
           >
-            <div className="space-y-2 mb-6 sm:mb-8 relative z-10">
+            {/* Subtle atmospheric plane wash behind the aligning layers */}
+            {!reduced && (
+              <motion.div
+                aria-hidden="true"
+                style={{ opacity: planeGlowOpacity }}
+                className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 h-[360px] rounded-full bg-accent blur-[110px]"
+              />
+            )}
+
+            <div className="relative z-10 text-center space-y-2.5 mb-6 sm:mb-9 max-w-2xl mx-auto">
               <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted">
-                From scatter to structure
+                Five layers, one quiet surface
               </p>
-              <h2 className="font-display text-2xl sm:text-4xl lg:text-5xl font-semibold tracking-[-0.035em] leading-tight">
-                Your mind wasn’t meant to live in six disconnected apps.
+              <h2 className="font-display text-2xl sm:text-4xl lg:text-[44px] font-semibold tracking-[-0.035em] leading-[1.1] text-balance">
+                Every thought, plan, and rhythm resolves into its natural place.
               </h2>
             </div>
 
             {reduced ? (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 max-w-2xl mx-auto">
-                {FRAGMENTS.map((item) => (
-                  <FragmentCard
-                    key={item.label}
-                    item={item}
+              <div className="relative z-10 w-full rounded-2xl border border-rule bg-surface/85 divide-y divide-rule/80 overflow-hidden">
+                {DEPTH_PLANES.map((plane, idx) => (
+                  <DepthPlaneRow
+                    key={plane.id}
+                    plane={plane}
+                    index={idx}
                     progress={convergeProgress}
                     reduced
+                    onSelect={(i) => {
+                      setCompassIdx(i);
+                      jumpToSection('philosophy');
+                    }}
                   />
                 ))}
               </div>
             ) : (
-              <div className="relative w-full max-w-3xl h-[340px] sm:h-[380px] flex items-center justify-center">
-                {/* Central FORMA convergence node */}
-                <motion.div
-                  style={{ scale: coreScale, opacity: coreOpacity }}
-                  className="relative z-10 h-28 w-28 sm:h-36 sm:w-36 rounded-full bg-invert text-invert-ink flex flex-col items-center justify-center gap-1 border border-invert-rule forma-float-shadow"
-                >
-                  <span className="font-display text-lg font-semibold tracking-[0.14em]">FORMA</span>
-                  <span className="font-mono text-[9px] uppercase tracking-[0.12em] text-invert-muted">
-                    One system
-                  </span>
-                </motion.div>
-
-                {FRAGMENTS.map((item) => (
-                  <FragmentCard
-                    key={item.label}
-                    item={item}
+              <div className="relative z-10 w-full max-w-3xl flex flex-col gap-2 sm:gap-2.5">
+                {DEPTH_PLANES.map((plane, idx) => (
+                  <DepthPlaneRow
+                    key={plane.id}
+                    plane={plane}
+                    index={idx}
                     progress={convergeProgress}
                     reduced={false}
+                    onSelect={(i) => {
+                      setCompassIdx(i);
+                      jumpToSection('philosophy');
+                    }}
                   />
                 ))}
               </div>
@@ -671,10 +780,9 @@ export function PublicLanding({
                   ? undefined
                   : { opacity: convergeHeadlineOpacity, y: convergeHeadlineY }
               }
-              className="mt-4 text-sm sm:text-base text-ink-secondary max-w-xl"
+              className="relative z-10 mt-6 sm:mt-8 text-center text-sm sm:text-base text-ink-secondary max-w-xl"
             >
-              Everything converges into five clear places — connected beneath the surface, quiet on
-              top.
+              Connected beneath the surface, calm on top — learn five places once and let the rest adapt to you.
             </motion.p>
           </div>
         </section>
@@ -952,12 +1060,10 @@ export function PublicLanding({
                       >
                         <span className="text-ink font-medium">{habit}</span>
                         <motion.span
-                          animate={{ opacity: checked ? 1 : 0.4 }}
+                          animate={{ opacity: checked ? 1 : 0.45 }}
                           className={cn(
-                            'px-2.5 py-0.5 rounded-full font-mono text-[10px] uppercase',
-                            checked
-                              ? 'bg-accent text-accent-ink'
-                              : 'bg-surface border border-rule text-ink-muted'
+                            'font-mono text-[10px] uppercase tracking-[0.1em]',
+                            checked ? 'text-ink font-medium' : 'text-ink-muted'
                           )}
                         >
                           {checked ? 'Done' : 'Open'}
@@ -1031,16 +1137,9 @@ export function PublicLanding({
                     <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-invert-muted mb-1.5">
                       Enabled
                     </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {activePreset.capabilities.map((cap) => (
-                        <span
-                          key={cap}
-                          className="px-2.5 py-1 rounded-full bg-invert-chip border border-invert-rule text-invert-ink"
-                        >
-                          {cap}
-                        </span>
-                      ))}
-                    </div>
+                    <p className="text-invert-ink font-medium">
+                      {activePreset.capabilities.join(' · ')}
+                    </p>
                   </div>
                   <div>
                     <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-invert-muted mb-1.5">

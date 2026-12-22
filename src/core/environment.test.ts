@@ -9,6 +9,7 @@ import {
   isOverviewSectionVisible,
   migrateEnvironmentConfig,
   readLocalEnvironmentConfig,
+  serializeEnvironmentConfigForCloud,
   viewToDestination,
   writeLocalEnvironmentConfig,
 } from './environment';
@@ -37,6 +38,7 @@ test('migrateEnvironmentConfig safely preserves existing Firestore module flags 
     onboardingCompleted: true,
   });
   assert.equal(migrated.pace, 'simple');
+  assert.equal(migrated.feedbackTone, 'gentle');
   assert.equal(migrated.architectCompleted, true);
   assert.equal(isCapabilityEnabled(migrated, 'academics'), true);
   assert.equal(isCapabilityEnabled(migrated, 'finance'), true);
@@ -58,13 +60,16 @@ test('migrateEnvironmentConfig safely preserves existing Firestore module flags 
   assert.equal(reconciled.overviewSections.includes('today'), true);
 });
 
-test('applyEnvironmentPatch safely updates capabilities and overview visibility without corrupting config', () => {
+test('applyEnvironmentPatch safely updates capabilities, tone, and syncPending flags', () => {
   const base = defaultEnvironmentConfig({ focusMode: 'simple', enabledModules: ['finance'] });
+  assert.equal(base.feedbackTone, 'gentle');
   const updated = applyEnvironmentPatch(base, {
     disableCapabilities: ['finance', 'habits'],
     enableCapabilities: ['academics', 'health'],
+    feedbackTone: 'quiet',
     summary: 'Tailored for study and training.',
     markArchitectCompleted: true,
+    syncPending: true,
   });
   assert.equal(isCapabilityEnabled(updated, 'finance'), false);
   assert.equal(isCapabilityEnabled(updated, 'habits'), false);
@@ -72,7 +77,63 @@ test('applyEnvironmentPatch safely updates capabilities and overview visibility 
   assert.equal(isCapabilityEnabled(updated, 'health'), true);
   assert.equal(isOverviewSectionVisible(updated, 'habits'), false);
   assert.equal(updated.architectCompleted, true);
+  assert.equal(updated.feedbackTone, 'quiet');
+  assert.equal(updated.syncPending, true);
   assert.equal(updated.architectSummary, 'Tailored for study and training.');
+
+  const cleared = applyEnvironmentPatch(updated, { syncPending: false });
+  assert.equal(cleared.syncPending, undefined);
+});
+
+test('migrateEnvironmentConfig keeps strictly newer syncPending local edits over stale cloud JSON', () => {
+  const olderCloud = serializeEnvironmentConfigForCloud({
+    ...defaultEnvironmentConfig({ focusMode: 'simple', enabledModules: [] }),
+    feedbackTone: 'gentle',
+    overviewSections: ['today', 'priorities'],
+    updatedAt: '2026-01-01T10:00:00.000Z',
+  });
+  const newerLocal = {
+    ...defaultEnvironmentConfig({ focusMode: 'simple', enabledModules: [] }),
+    feedbackTone: 'direct' as const,
+    overviewSections: ['today', 'focus', 'priorities'] as const,
+    syncPending: true,
+    updatedAt: '2026-01-01T11:00:00.000Z',
+  };
+  const resolved = migrateEnvironmentConfig(
+    { focusMode: 'simple', enabledModules: [], environmentConfigJson: olderCloud },
+    newerLocal
+  );
+  assert.equal(resolved.feedbackTone, 'direct');
+  assert.equal(resolved.syncPending, true);
+  assert.deepEqual(resolved.overviewSections, ['today', 'focus', 'priorities']);
+
+  // Newer cloud config supersedes even if local had syncPending on an older timestamp
+  const newerCloud = serializeEnvironmentConfigForCloud({
+    ...defaultEnvironmentConfig({ focusMode: 'simple', enabledModules: [] }),
+    feedbackTone: 'quiet',
+    overviewSections: ['today', 'upcoming'],
+    updatedAt: '2026-01-01T12:00:00.000Z',
+  });
+  const superseded = migrateEnvironmentConfig(
+    { focusMode: 'simple', enabledModules: [], environmentConfigJson: newerCloud },
+    newerLocal
+  );
+  assert.equal(superseded.feedbackTone, 'quiet');
+  assert.equal(superseded.syncPending, undefined);
+});
+
+test('serializeEnvironmentConfigForCloud always yields valid JSON within 3900 UTF-8 bytes', () => {
+  const bloated = {
+    ...defaultEnvironmentConfig({ focusMode: 'full', enabledModules: ['academics', 'agency', 'finance'] }),
+    architectSummary: 'Calm '.repeat(120),
+    understandingSummary: 'You are building '.repeat(120),
+    suggestedWorkflows: Array.from({ length: 5 }, (_, i) => `Workflow ${i + 1}: ` + 'plan '.repeat(60)),
+  };
+  const serialized = serializeEnvironmentConfigForCloud(bloated);
+  assert.ok(new TextEncoder().encode(serialized).length <= 3900);
+  const parsed = JSON.parse(serialized) as { version: number; feedbackTone: string };
+  assert.equal(parsed.version, 1);
+  assert.equal(parsed.feedbackTone, 'gentle');
 });
 
 test('readLocalEnvironmentConfig and writeLocalEnvironmentConfig isolate users cleanly', () => {

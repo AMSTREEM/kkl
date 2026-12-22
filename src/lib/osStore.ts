@@ -565,17 +565,6 @@ export async function updateCloudProfile(uid: string, next: UserProfileData): Pr
   try {
     await updateDoc(userRef, buildProfilePayload(uid, next, false));
   } catch (error) {
-    const code = (error as { code?: string } | null)?.code || '';
-    if (next.environmentConfigJson && code === 'permission-denied') {
-      try {
-        const withoutEnv = { ...next };
-        delete withoutEnv.environmentConfigJson;
-        await updateDoc(userRef, buildProfilePayload(uid, withoutEnv, false));
-        return;
-      } catch (retryError) {
-        handleFirestoreError(retryError, OperationType.UPDATE, `users/${uid}`);
-      }
-    }
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
 }

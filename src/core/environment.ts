@@ -249,6 +249,7 @@ export function defaultEnvironmentConfig(
       pace === 'full' ? [...FULL_OVERVIEW_SECTIONS] : [...SIMPLE_OVERVIEW_SECTIONS],
     defaultDestination: 'overview',
     pace,
+    feedbackTone: 'gentle',
     architectCompleted: Boolean(profile?.onboardingCompleted),
     updatedAt: new Date().toISOString(),
   };
@@ -256,7 +257,7 @@ export function defaultEnvironmentConfig(
 
 /**
  * Safely migrates an existing user profile + optional local config without losing
- * any enabled Firestore module flags or crashing on older/partial shapes.
+ * any enabled Firestore module flags or overwriting newer cloud state with stale local data.
  */
 export function migrateEnvironmentConfig(
   profile: Partial<Pick<UserProfileData, 'focusMode' | 'enabledModules' | 'onboardingCompleted' | 'environmentConfigJson'>>,
@@ -271,15 +272,29 @@ export function migrateEnvironmentConfig(
       cloudParsed = undefined;
     }
   }
-  // Prefer cloud config if present and newer (or when local is missing).
-  let source = rawLocal;
-  if (cloudParsed && typeof cloudParsed === 'object') {
-    const cloudObj = cloudParsed as Partial<EnvironmentConfig>;
-    const localObj = rawLocal && typeof rawLocal === 'object' ? (rawLocal as Partial<EnvironmentConfig>) : null;
-    if (!localObj || (cloudObj.updatedAt || '') >= (localObj.updatedAt || '')) {
-      source = cloudParsed;
+  const localObj =
+    rawLocal && typeof rawLocal === 'object' ? (rawLocal as Partial<EnvironmentConfig>) : null;
+  const cloudObj =
+    cloudParsed && typeof cloudParsed === 'object'
+      ? (cloudParsed as Partial<EnvironmentConfig>)
+      : null;
+
+  // Choose cloud config when present and newer/equal, unless local has an unsynced pending edit that is strictly newer.
+  let source: unknown = rawLocal;
+  let pickedLocalPending = false;
+  if (cloudObj) {
+    const cloudTime = typeof cloudObj.updatedAt === 'string' ? cloudObj.updatedAt : '';
+    const localTime = typeof localObj?.updatedAt === 'string' ? localObj.updatedAt : '';
+    if (localObj?.syncPending && localTime > cloudTime) {
+      source = localObj;
+      pickedLocalPending = true;
+    } else if (!localObj || cloudTime >= localTime) {
+      source = cloudObj;
     }
+  } else if (localObj?.syncPending) {
+    pickedLocalPending = true;
   }
+
   if (!source || typeof source !== 'object') {
     return fallback;
   }
@@ -306,6 +321,10 @@ export function migrateEnvironmentConfig(
     obj.defaultDestination && allowedDestinations.has(obj.defaultDestination)
       ? obj.defaultDestination
       : 'overview';
+  const feedbackTone =
+    obj.feedbackTone === 'direct' || obj.feedbackTone === 'quiet' || obj.feedbackTone === 'gentle'
+      ? obj.feedbackTone
+      : 'gentle';
 
   return {
     version: 1,
@@ -315,6 +334,7 @@ export function migrateEnvironmentConfig(
       : fallback.overviewSections,
     defaultDestination,
     pace,
+    feedbackTone,
     architectCompleted: Boolean(obj.architectCompleted || profile.onboardingCompleted),
     architectSkipped: Boolean(obj.architectSkipped),
     architectSummary:
@@ -329,17 +349,29 @@ export function migrateEnvironmentConfig(
           .map((w) => w.trim().slice(0, 140))
           .slice(0, 5)
       : undefined,
+    ...(pickedLocalPending ? { syncPending: true } : {}),
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : fallback.updatedAt,
   };
 }
 
+const MAX_CLOUD_ENV_JSON_BYTES = 3900;
+
+/**
+ * Produces strictly valid JSON bounded to <= 3900 UTF-8 bytes by progressively compacting
+ * optional prose fields. Never truncates a serialized JSON string arbitrarily.
+ */
 export function serializeEnvironmentConfigForCloud(config: EnvironmentConfig): string {
+  const byteLen = (str: string) => new TextEncoder().encode(str).length;
   const compact: EnvironmentConfig = {
     version: 1,
     enabledCapabilities: sanitizeCapabilityList(config.enabledCapabilities),
     overviewSections: sanitizeOverviewSections(config.overviewSections),
     defaultDestination: config.defaultDestination,
     pace: config.pace,
+    feedbackTone:
+      config.feedbackTone === 'direct' || config.feedbackTone === 'quiet'
+        ? config.feedbackTone
+        : 'gentle',
     architectCompleted: Boolean(config.architectCompleted),
     ...(config.architectSkipped ? { architectSkipped: true } : {}),
     ...(config.architectSummary ? { architectSummary: config.architectSummary.slice(0, 400) } : {}),
@@ -351,7 +383,26 @@ export function serializeEnvironmentConfigForCloud(config: EnvironmentConfig): s
       : {}),
     updatedAt: config.updatedAt,
   };
-  return JSON.stringify(compact).slice(0, 3900);
+
+  let serialized = JSON.stringify(compact);
+  if (byteLen(serialized) <= MAX_CLOUD_ENV_JSON_BYTES) return serialized;
+
+  // Step 1: Trim workflows
+  delete compact.suggestedWorkflows;
+  serialized = JSON.stringify(compact);
+  if (byteLen(serialized) <= MAX_CLOUD_ENV_JSON_BYTES) return serialized;
+
+  // Step 2: Trim understandingSummary
+  delete compact.understandingSummary;
+  serialized = JSON.stringify(compact);
+  if (byteLen(serialized) <= MAX_CLOUD_ENV_JSON_BYTES) return serialized;
+
+  // Step 3: Trim architectSummary
+  delete compact.architectSummary;
+  serialized = JSON.stringify(compact);
+  if (byteLen(serialized) <= MAX_CLOUD_ENV_JSON_BYTES) return serialized;
+
+  throw new Error('Environment configuration exceeds supported cloud storage size.');
 }
 
 export function readLocalEnvironmentConfig(
@@ -387,11 +438,13 @@ export function applyEnvironmentPatch(
     overviewSections?: OverviewSectionId[];
     defaultDestination?: PrimaryDestination;
     pace?: 'simple' | 'full';
+    feedbackTone?: 'gentle' | 'direct' | 'quiet';
     summary?: string;
     understandingSummary?: string;
     suggestedWorkflows?: string[];
     markArchitectCompleted?: boolean;
     markArchitectSkipped?: boolean;
+    syncPending?: boolean;
   }
 ): EnvironmentConfig {
   const nextCaps = new Set<CapabilityId>(current.enabledCapabilities);
@@ -419,12 +472,20 @@ export function applyEnvironmentPatch(
       ? patch.defaultDestination
       : current.defaultDestination;
 
-  return {
+  const nextTone =
+    patch.feedbackTone === 'direct' ||
+    patch.feedbackTone === 'quiet' ||
+    patch.feedbackTone === 'gentle'
+      ? patch.feedbackTone
+      : current.feedbackTone || 'gentle';
+
+  const next: EnvironmentConfig = {
     ...current,
     enabledCapabilities: Array.from(nextCaps),
     overviewSections: nextSections,
     defaultDestination: nextDest,
     pace: patch.pace ?? current.pace,
+    feedbackTone: nextTone,
     architectCompleted: patch.markArchitectCompleted ?? current.architectCompleted,
     architectSkipped:
       patch.markArchitectCompleted === true
@@ -439,6 +500,12 @@ export function applyEnvironmentPatch(
       : current.suggestedWorkflows,
     updatedAt: new Date().toISOString(),
   };
+  if (patch.syncPending === true) {
+    next.syncPending = true;
+  } else if (patch.syncPending === false) {
+    delete next.syncPending;
+  }
+  return next;
 }
 
 export function isCapabilityEnabled(config: EnvironmentConfig, cap: CapabilityId): boolean {
