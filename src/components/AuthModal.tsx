@@ -38,7 +38,7 @@ export function AuthModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2, ease: MOTION_EASE }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55"
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/55"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, MotionConfig } from 'framer-motion';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MotionConfig } from 'framer-motion';
 import {
   AiAuditEntry,
   AiProposedAction,
@@ -46,30 +46,84 @@ import { isHabitMilestoneCount, pickFeedbackMessage } from './core/feedback';
 import { computeHabitStreak } from './core/osEngine';
 import { useOrynWorkspace } from './hooks/useOrynWorkspace';
 import { DestinationErrorBoundary, ErrorBoundary } from './components/ErrorBoundary';
-import { PublicLanding } from './components/PublicLanding';
 import { AuthModal } from './components/AuthModal';
 import { ToastHost, ToastItem } from './components/ToastHost';
 import { PageTransition } from './components/MotionPrimitives';
 import { OsShell } from './components/os/OsShell';
 import { DestinationSubnav, SubnavItem } from './components/os/DestinationSubnav';
-import { OverviewView } from './components/os/OverviewView';
-import { InboxView } from './components/os/InboxView';
-import { WorkView } from './components/os/WorkView';
-import { HabitsHealthView } from './components/os/HabitsHealthView';
-import { VaultCrmView } from './components/os/VaultCrmView';
-import { CreateView } from './components/os/CreateView';
-import { AcademicsView, AgencyView, FinanceView } from './components/os/OptionalModulesViews';
-import { ReviewView } from './components/os/ReviewView';
-import { OsSettingsView } from './components/os/OsSettingsView';
-import { CommandPaletteDialog, UnifiedCaptureDialog } from './components/os/CaptureCommandModals';
-import { AiActionExecutionResult, FormaAiDrawer } from './components/os/FormaAiDrawer';
-import {
-  ApplyEnvironmentPatch,
-  EnvironmentArchitectDialog,
-} from './components/os/EnvironmentArchitectDialog';
-import { OnboardingTour } from './components/os/OnboardingTour';
-import { GuideDialog } from './components/os/GuideDialog';
+import type { AiActionExecutionResult } from './components/os/FormaAiDrawer';
+import type { ApplyEnvironmentPatch } from './components/os/EnvironmentArchitectDialog';
+import { WorkspaceSkeleton } from './components/os/LoadingAndEmptyStates';
 import { SignOutGuardDialog, SyncStatusDialog } from './components/os/OsPrimitives';
+
+const PublicLanding = lazy(() =>
+  import('./components/PublicLanding').then((m) => ({ default: m.PublicLanding }))
+);
+const OverviewView = lazy(() =>
+  import('./components/os/OverviewView').then((m) => ({ default: m.OverviewView }))
+);
+const InboxView = lazy(() =>
+  import('./components/os/InboxView').then((m) => ({ default: m.InboxView }))
+);
+const WorkView = lazy(() =>
+  import('./components/os/WorkView').then((m) => ({ default: m.WorkView }))
+);
+const HabitsHealthView = lazy(() =>
+  import('./components/os/HabitsHealthView').then((m) => ({ default: m.HabitsHealthView }))
+);
+const VaultCrmView = lazy(() =>
+  import('./components/os/VaultCrmView').then((m) => ({ default: m.VaultCrmView }))
+);
+const CreateView = lazy(() =>
+  import('./components/os/CreateView').then((m) => ({ default: m.CreateView }))
+);
+const AcademicsView = lazy(() =>
+  import('./components/os/OptionalModulesViews').then((m) => ({ default: m.AcademicsView }))
+);
+const AgencyView = lazy(() =>
+  import('./components/os/OptionalModulesViews').then((m) => ({ default: m.AgencyView }))
+);
+const FinanceView = lazy(() =>
+  import('./components/os/OptionalModulesViews').then((m) => ({ default: m.FinanceView }))
+);
+const ReviewView = lazy(() =>
+  import('./components/os/ReviewView').then((m) => ({ default: m.ReviewView }))
+);
+const OsSettingsView = lazy(() =>
+  import('./components/os/OsSettingsView').then((m) => ({ default: m.OsSettingsView }))
+);
+const UnifiedCaptureDialog = lazy(() =>
+  import('./components/os/CaptureCommandModals').then((m) => ({ default: m.UnifiedCaptureDialog }))
+);
+const CommandPaletteDialog = lazy(() =>
+  import('./components/os/CaptureCommandModals').then((m) => ({ default: m.CommandPaletteDialog }))
+);
+const FormaAiDrawer = lazy(() =>
+  import('./components/os/FormaAiDrawer').then((m) => ({ default: m.FormaAiDrawer }))
+);
+const EnvironmentArchitectDialog = lazy(() =>
+  import('./components/os/EnvironmentArchitectDialog').then((m) => ({
+    default: m.EnvironmentArchitectDialog,
+  }))
+);
+const OnboardingTour = lazy(() =>
+  import('./components/os/OnboardingTour').then((m) => ({ default: m.OnboardingTour }))
+);
+const GuideDialog = lazy(() =>
+  import('./components/os/GuideDialog').then((m) => ({ default: m.GuideDialog }))
+);
+
+function DestinationFallback() {
+  return (
+    <div className="space-y-5 animate-pulse py-2" aria-busy="true" aria-label="Loading view">
+      <div className="h-36 rounded-[32px] border border-rule bg-surface" />
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="h-52 rounded-[32px] border border-rule bg-surface" />
+        <div className="h-52 rounded-[32px] border border-rule bg-surface" />
+      </div>
+    </div>
+  );
+}
 
 function resolveIsDark(pref: ThemeMode): boolean {
   if (pref === 'dark') return true;
@@ -85,7 +139,8 @@ function FormaOrynApp() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
-  const [captureInitialKind, setCaptureInitialKind] = useState<'task' | 'inbox'>('task');
+  const [captureInitialKind, setCaptureInitialKind] = useState<'inbox' | 'task'>('inbox');
+  const [focusedRecord, setFocusedRecord] = useState<{ view: WorkspaceView; id: string } | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [architectOpen, setArchitectOpen] = useState(false);
   const [architectMode, setArchitectMode] = useState<'discover' | 'customise'>('discover');
@@ -102,9 +157,14 @@ function FormaOrynApp() {
   const [aiAuditLog, setAiAuditLog] = useState<AiAuditEntry[]>([]);
   const [showTourInvite, setShowTourInvite] = useState(false);
   const [retryingEnvSync, setRetryingEnvSync] = useState(false);
+  const [aiMounted, setAiMounted] = useState(false);
+  const [architectMounted, setArchitectMounted] = useState(false);
+  const [tourMounted, setTourMounted] = useState(false);
+  if (aiOpen && !aiMounted) setAiMounted(true);
+  if (architectOpen && !architectMounted) setArchitectMounted(true);
+  if (tourOpen && !tourMounted) setTourMounted(true);
   const lastFeedbackIndexRef = useRef<Record<string, number>>({});
   const aiUndoMapRef = useRef<Record<string, () => Promise<boolean>>>({});
-  const autoOpenedSetupForOwnerRef = useRef<string | null>(null);
   const prevOwnerRef = useRef<string | null>(null);
 
   const dismissToast = useCallback((id: string) => {
@@ -220,12 +280,12 @@ function FormaOrynApp() {
       setCaptureOpen(false);
       setAiOpen(false);
       setArchitectOpen(false);
-      setCaptureInitialKind('task');
+      setCaptureInitialKind('inbox');
+      setFocusedRecord(null);
       setTourArtifacts({});
       setFocusTaskId(null);
       setAiAuditLog([]);
       aiUndoMapRef.current = {};
-      autoOpenedSetupForOwnerRef.current = null;
       setTourStep(
         findStepIndexById(
           buildTourSteps({
@@ -240,8 +300,15 @@ function FormaOrynApp() {
   }, [os.authReady, os.loadingCloud, os.mode, os.profile, effectiveUid]);
 
   const handleSelectView = useCallback((view: WorkspaceView) => {
+    setFocusedRecord(null);
     setActiveView(view);
-    window.scrollTo({ top: 0 });
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  const handleOpenRecord = useCallback((view: WorkspaceView, id: string) => {
+    setFocusedRecord({ view, id });
+    setActiveView(view);
+    window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
 
   const handleToggleTheme = useCallback(() => {
@@ -716,37 +783,9 @@ function FormaOrynApp() {
     [os]
   );
 
-  // Live completion detection is now strictly event-driven via confirmedActionHandlerRef above
-  // so failed or rolled-back optimistic writes NEVER falsely mark tutorial steps complete.
-
-  // Gently open Personalise my FORMA once for genuinely new users (including preview users).
-  // Kept clearly separate from the Walkthrough Guide so the two never collide.
-  useEffect(() => {
-    const ownerKey = `${os.mode}:${effectiveUid}`;
-    if (autoOpenedSetupForOwnerRef.current === ownerKey || architectOpen || tourOpen) return;
-    if (!os.authReady || os.loadingCloud || os.mode === 'landing' || showLandingOverride) return;
-    if (environmentConfig.architectCompleted || environmentConfig.architectSkipped) return;
-    const skipAuto = new URLSearchParams(window.location.search).get('notour') === '1';
-    if (skipAuto) return;
-
-    const id = window.setTimeout(() => {
-      if (autoOpenedSetupForOwnerRef.current === ownerKey) return;
-      autoOpenedSetupForOwnerRef.current = ownerKey;
-      setArchitectMode('discover');
-      setArchitectOpen(true);
-    }, 450);
-    return () => window.clearTimeout(id);
-  }, [
-    os.authReady,
-    os.loadingCloud,
-    os.mode,
-    effectiveUid,
-    showLandingOverride,
-    environmentConfig.architectCompleted,
-    environmentConfig.architectSkipped,
-    architectOpen,
-    tourOpen,
-  ]);
+  // Live completion detection is strictly event-driven via confirmedActionHandlerRef above
+  // so failed or rolled-back optimistic writes never falsely mark tutorial steps complete.
+  // First-time users arrive calmly on Overview and can open Personalise my FORMA from the invite strip whenever ready.
 
   // Global keyboard shortcuts (Cmd/Ctrl+K, Escape, plus single-key navigation when not typing)
   useEffect(() => {
@@ -790,7 +829,7 @@ function FormaOrynApp() {
         handleOpenGuide('shortcuts');
       } else if (key === 'c') {
         e.preventDefault();
-        setCaptureInitialKind('task');
+        setCaptureInitialKind('inbox');
         setCaptureOpen(true);
       } else if (key === 'd') {
         e.preventDefault();
@@ -1177,6 +1216,7 @@ function FormaOrynApp() {
   const activeDestination = viewToDestination(activeView);
 
   const aiContextSummary = useMemo(() => {
+    if (!aiOpen) return '';
     const caps = environmentConfig.enabledCapabilities;
     const openTasks = os.tasks.filter((t) => t.status !== 'done').slice(0, 10);
     const activeProjs = os.projects.filter((p) => p.status !== 'completed').slice(0, 6);
@@ -1214,7 +1254,7 @@ function FormaOrynApp() {
       lines.push(`Finance entries count: ${os.finance.length}`);
     }
     return lines.join('\n');
-  }, [os.tasks, os.projects, os.vault, os.habits, os.courses, os.clients, os.finance, inboxCount, environmentConfig]);
+  }, [aiOpen, os.tasks, os.projects, os.vault, os.habits, os.courses, os.clients, os.finance, inboxCount, environmentConfig]);
 
   const organiseSubnav = useMemo<SubnavItem[]>(() => {
     const items: SubnavItem[] = [
@@ -1265,20 +1305,22 @@ function FormaOrynApp() {
   return (
     <>
       {showingLanding ? (
-        <PublicLanding
-          isAuthenticated={Boolean(os.user)}
-          isDark={isDark}
-          onToggleTheme={handleToggleTheme}
-          onOpenAuth={() => {
-            os.setAuthError(null);
-            setAuthModalOpen(true);
-          }}
-          onEnterPreview={handleEnterPreview}
-          onEnterWorkspace={() => {
-            setShowLandingOverride(false);
-            if (os.mode === 'landing') os.enterPreview();
-          }}
-        />
+        <Suspense fallback={<WorkspaceSkeleton />}>
+          <PublicLanding
+            isAuthenticated={Boolean(os.user)}
+            isDark={isDark}
+            onToggleTheme={handleToggleTheme}
+            onOpenAuth={() => {
+              os.setAuthError(null);
+              setAuthModalOpen(true);
+            }}
+            onEnterPreview={handleEnterPreview}
+            onEnterWorkspace={() => {
+              setShowLandingOverride(false);
+              if (os.mode === 'landing') os.enterPreview();
+            }}
+          />
+        </Suspense>
       ) : (
         <OsShell
           activeView={activeView}
@@ -1289,7 +1331,7 @@ function FormaOrynApp() {
           onToggleTheme={handleToggleTheme}
           onOpenSearch={() => setSearchOpen(true)}
           onOpenCapture={() => {
-            setCaptureInitialKind('task');
+            setCaptureInitialKind('inbox');
             setCaptureOpen(true);
           }}
           onOpenAi={() => setAiOpen(true)}
@@ -1334,7 +1376,7 @@ function FormaOrynApp() {
             destinationLabel={activeDestination}
             onGoOverview={() => handleSelectView('command')}
           >
-          <AnimatePresence mode="wait" initial={false}>
+          <Suspense fallback={<DestinationFallback />}>
             <PageTransition
               key={
                 activeView === 'projects' || activeView === 'tasks' || activeView === 'calendar'
@@ -1370,10 +1412,11 @@ function FormaOrynApp() {
                   onToggleSimpleMode={() => handleSetSimpleMode(!simpleMode)}
                   onOpenTour={hasPausedProgress ? handleResumeTour : () => handleStartTour('full', 0)}
                   onOpenGuide={() => handleOpenGuide('flow')}
-                  onOpenArchitect={() => handleOpenArchitect('customise')}
+                  onOpenArchitect={() => handleOpenArchitect('discover')}
+                  onDismissSetupInvite={() => void persistEnvironmentPatch({ markArchitectSkipped: true })}
                   onOpenAi={() => setAiOpen(true)}
                   onOpenCapture={() => {
-                    setCaptureInitialKind('task');
+                    setCaptureInitialKind('inbox');
                     setCaptureOpen(true);
                   }}
                   onQuickCreateTask={handleQuickCreateTask}
@@ -1412,6 +1455,7 @@ function FormaOrynApp() {
                 <InboxView
                   vault={os.vault}
                   pageState={os.pagination.vault}
+                  focusedRecordId={focusedRecord?.view === 'inbox' ? focusedRecord.id : null}
                   onLoadMore={() => void os.loadMoreCollection('vault')}
                   onCreateInbox={os.createVaultEntry}
                   onUpdateVault={(next) => os.updateVaultEntry(next, false)}
@@ -1426,6 +1470,11 @@ function FormaOrynApp() {
                   activeTab={activeView}
                   onChangeTab={handleSelectView}
                   hideTabs
+                  focusedRecordId={
+                    focusedRecord?.view === 'tasks' || focusedRecord?.view === 'projects'
+                      ? focusedRecord.id
+                      : null
+                  }
                   projects={os.projects}
                   tasks={os.tasks}
                   events={os.events}
@@ -1456,6 +1505,11 @@ function FormaOrynApp() {
                   activeTab={activeView}
                   onChangeTab={handleSelectView}
                   hideTabs
+                  focusedRecordId={
+                    focusedRecord?.view === 'habits' || focusedRecord?.view === 'health'
+                      ? focusedRecord.id
+                      : null
+                  }
                   habits={os.habits}
                   tasks={os.tasks}
                   vault={os.vault}
@@ -1474,6 +1528,11 @@ function FormaOrynApp() {
                   activeTab={activeView}
                   onChangeTab={handleSelectView}
                   hideTabs
+                  focusedRecordId={
+                    focusedRecord?.view === 'vault' || focusedRecord?.view === 'contacts'
+                      ? focusedRecord.id
+                      : null
+                  }
                   vault={os.vault}
                   editorFont={os.profile.editorFont}
                   pageState={os.pagination.vault}
@@ -1489,6 +1548,7 @@ function FormaOrynApp() {
                   vault={os.vault}
                   projects={os.projects}
                   tasks={os.tasks}
+                  focusedRecordId={focusedRecord?.view === 'create' ? focusedRecord.id : null}
                   onCreateVault={os.createVaultEntry}
                   onUpdateVault={os.updateVaultEntry}
                   onCreateProject={os.createProject}
@@ -1592,181 +1652,214 @@ function FormaOrynApp() {
                 />
               )}
             </PageTransition>
-          </AnimatePresence>
+          </Suspense>
           </DestinationErrorBoundary>
 
-          <UnifiedCaptureDialog
-            key={captureOpen ? `cap-${captureInitialKind}` : 'cap-closed'}
-            open={captureOpen}
-            initialKind={captureInitialKind}
-            currencyCode={os.profile.currencyCode}
-            environmentConfig={environmentConfig}
-            onClose={() => setCaptureOpen(false)}
-            onCreateTask={os.createTask}
-            onCreateVault={os.createVaultEntry}
-            onCreateHabit={os.createHabit}
-            onCreateProject={os.createProject}
-            onCreateEvent={os.createEvent}
-            onCreateFinance={os.createFinanceEntry}
-          />
+          {captureOpen && (
+            <Suspense fallback={null}>
+              <UnifiedCaptureDialog
+                key={`cap-${captureInitialKind}`}
+                open={captureOpen}
+                initialKind={captureInitialKind}
+                currencyCode={os.profile.currencyCode}
+                environmentConfig={environmentConfig}
+                onClose={() => setCaptureOpen(false)}
+                onCreateTask={os.createTask}
+                onCreateVault={os.createVaultEntry}
+                onCreateHabit={os.createHabit}
+                onCreateProject={os.createProject}
+                onCreateEvent={os.createEvent}
+                onCreateFinance={os.createFinanceEntry}
+              />
+            </Suspense>
+          )}
 
-          <CommandPaletteDialog
-            key={searchOpen ? 'cmd-open' : 'cmd-closed'}
-            open={searchOpen}
-            onClose={() => setSearchOpen(false)}
-            onNavigate={handleSelectView}
-            enabledModules={os.profile.enabledModules}
-            environmentConfig={environmentConfig}
-            simpleMode={simpleMode}
-            onOpenAi={() => setAiOpen(true)}
-            onOpenArchitect={() => handleOpenArchitect('customise')}
-            tasks={os.tasks}
-            projects={os.projects}
-            courses={os.courses}
-            clients={os.clients}
-            vault={os.vault}
-            events={os.events}
-          />
+          {searchOpen && (
+            <Suspense fallback={null}>
+              <CommandPaletteDialog
+                open={searchOpen}
+                onClose={() => setSearchOpen(false)}
+                onNavigate={handleSelectView}
+                onOpenRecord={handleOpenRecord}
+                onQuickCaptureInbox={async (title) => {
+                  const ok = await handleQuickCreateInbox(title);
+                  if (ok) pushToast('Saved to Inbox.', 'positive');
+                }}
+                enabledModules={os.profile.enabledModules}
+                environmentConfig={environmentConfig}
+                simpleMode={simpleMode}
+                onOpenAi={() => setAiOpen(true)}
+                onOpenArchitect={() => handleOpenArchitect('customise')}
+                tasks={os.tasks}
+                projects={os.projects}
+                habits={os.habits}
+                courses={os.courses}
+                clients={os.clients}
+                finance={os.finance}
+                vault={os.vault}
+                events={os.events}
+              />
+            </Suspense>
+          )}
 
-          <FormaAiDrawer
-            open={aiOpen}
-            onClose={() => setAiOpen(false)}
-            destination={activeDestination}
-            activeView={activeView}
-            config={environmentConfig}
-            contextSummary={aiContextSummary}
-            auditLog={aiAuditLog}
-            onUndoAuditEntry={handleUndoAuditEntry}
-            onOpenArchitect={() => {
-              setAiOpen(false);
-              handleOpenArchitect('customise');
-            }}
-            onStartTour={() => handleStartTour('full', 0)}
-            isAuthenticated={os.mode === 'cloud'}
-            onOpenAuth={() => {
-              os.setAuthError(null);
-              setAuthModalOpen(true);
-            }}
-            onExecuteAction={handleExecuteAiAction}
-          />
+          {aiMounted && (
+            <Suspense fallback={null}>
+              <FormaAiDrawer
+                open={aiOpen}
+                onClose={() => setAiOpen(false)}
+                destination={activeDestination}
+                activeView={activeView}
+                config={environmentConfig}
+                contextSummary={aiContextSummary}
+                auditLog={aiAuditLog}
+                onUndoAuditEntry={handleUndoAuditEntry}
+                onOpenArchitect={() => {
+                  setAiOpen(false);
+                  handleOpenArchitect('customise');
+                }}
+                onStartTour={() => handleStartTour('full', 0)}
+                isAuthenticated={os.mode === 'cloud'}
+                onOpenAuth={() => {
+                  os.setAuthError(null);
+                  setAuthModalOpen(true);
+                }}
+                onExecuteAction={handleExecuteAiAction}
+              />
+            </Suspense>
+          )}
 
-          <EnvironmentArchitectDialog
-            key={architectOpen ? `arch-${architectMode}` : 'arch-closed'}
-            open={architectOpen}
-            onClose={() => setArchitectOpen(false)}
-            onSkip={() => {
-              void persistEnvironmentPatch({ markArchitectSkipped: true });
-              setArchitectOpen(false);
-              pushToast('You can personalise FORMA anytime from Overview or Settings.', 'neutral');
-            }}
-            onEnterDestination={(dest) => {
-              const target =
-                PRIMARY_DESTINATIONS.find((d) => d.id === dest)?.defaultView || 'command';
-              handleSelectView(target);
-            }}
-            config={environmentConfig}
-            initialMode={architectMode}
-            isAuthenticated={os.mode === 'cloud'}
-            onOpenAuth={() => {
-              os.setAuthError(null);
-              setAuthModalOpen(true);
-            }}
-            onApplyEnvironment={async (patch) => {
-              const ok = await persistEnvironmentPatch(patch);
-              if (patch.markArchitectCompleted) {
-                setShowTourInvite(true);
-              }
-              if (ok) {
-                pushToast('Your personal environment is ready.', 'positive');
-              } else if (os.mode === 'cloud') {
-                pushToast('Saved on this device — cloud sync is pending retry.', 'neutral');
-                return true;
-              }
-              return ok;
-            }}
-            onCaptureSuggested={(title) => handleQuickCreateInbox(title)}
-          />
+          {architectMounted && (
+            <Suspense fallback={null}>
+              <EnvironmentArchitectDialog
+                key={architectOpen ? `arch-${architectMode}` : 'arch-closed'}
+                open={architectOpen}
+                onClose={() => setArchitectOpen(false)}
+                onSkip={() => {
+                  void persistEnvironmentPatch({ markArchitectSkipped: true });
+                  setArchitectOpen(false);
+                  pushToast('You can personalise FORMA anytime from Overview or Settings.', 'neutral');
+                }}
+                onEnterDestination={(dest) => {
+                  const target =
+                    PRIMARY_DESTINATIONS.find((d) => d.id === dest)?.defaultView || 'command';
+                  handleSelectView(target);
+                }}
+                config={environmentConfig}
+                initialMode={architectMode}
+                isAuthenticated={os.mode === 'cloud'}
+                onOpenAuth={() => {
+                  os.setAuthError(null);
+                  setAuthModalOpen(true);
+                }}
+                onApplyEnvironment={async (patch) => {
+                  const ok = await persistEnvironmentPatch(patch);
+                  if (patch.markArchitectCompleted) {
+                    setShowTourInvite(true);
+                  }
+                  if (ok) {
+                    pushToast('Your personal environment is ready.', 'positive');
+                  } else if (os.mode === 'cloud') {
+                    pushToast('Saved on this device — cloud sync failed and will need retry.', 'neutral');
+                  }
+                  return ok;
+                }}
+                onCaptureSuggested={(title) => handleQuickCreateInbox(title)}
+              />
+            </Suspense>
+          )}
 
-          <SyncStatusDialog
-            open={syncModalOpen}
-            failedOps={os.failedOps}
-            onClose={() => setSyncModalOpen(false)}
-            onRetryOp={(id) => void os.retryFailedOp(id)}
-            onDismissOp={os.dismissFailedOp}
-            onFlushNow={() => void os.flushPendingSaves()}
-          />
+          {syncModalOpen && (
+            <SyncStatusDialog
+              open={syncModalOpen}
+              failedOps={os.failedOps}
+              onClose={() => setSyncModalOpen(false)}
+              onRetryOp={(id) => void os.retryFailedOp(id)}
+              onDismissOp={os.dismissFailedOp}
+              onFlushNow={() => void os.flushPendingSaves()}
+            />
+          )}
 
-          <SignOutGuardDialog
-            open={os.signOutBlockedOpen}
-            errorMessage={os.signOutErrorMsg}
-            failedOps={os.failedOps}
-            onClose={() => os.setSignOutBlockedOpen(false)}
-            onRetrySave={() => void os.requestSignOut()}
-            onDiscardAndSignOut={() => void os.finishSignOut()}
-          />
+          {os.signOutBlockedOpen && (
+            <SignOutGuardDialog
+              open={os.signOutBlockedOpen}
+              errorMessage={os.signOutErrorMsg}
+              failedOps={os.failedOps}
+              onClose={() => os.setSignOutBlockedOpen(false)}
+              onRetrySave={() => void os.requestSignOut()}
+              onDiscardAndSignOut={() => void os.finishSignOut()}
+            />
+          )}
 
-          <GuideDialog
-            key={guideOpen ? `guide-${guideTab}` : 'guide-closed'}
-            open={guideOpen}
-            initialTab={guideTab}
-            onClose={() => setGuideOpen(false)}
-            simpleMode={simpleMode}
-            enabledModules={os.profile.enabledModules}
-            completedStepIds={onboarding.completedStepIds}
-            tourCompleted={onboarding.completed}
-            hasPausedProgress={hasPausedProgress}
-            pausedStepLabel={pausedStepLabel}
-            onResumeTour={handleResumeTour}
-            onRestartTour={() => handleStartTour('essentials', 0)}
-            onStartFullTour={() => handleStartTour('full', 0)}
-            onStartFeatureTour={handleStartFeatureTour}
-            onNavigate={handleSelectView}
-            onSwitchToFullMode={() => handleSetSimpleMode(false)}
-          />
+          {guideOpen && (
+            <Suspense fallback={null}>
+              <GuideDialog
+                key={`guide-${guideTab}`}
+                open={guideOpen}
+                initialTab={guideTab}
+                onClose={() => setGuideOpen(false)}
+                simpleMode={simpleMode}
+                enabledModules={os.profile.enabledModules}
+                completedStepIds={onboarding.completedStepIds}
+                tourCompleted={onboarding.completed}
+                hasPausedProgress={hasPausedProgress}
+                pausedStepLabel={pausedStepLabel}
+                onResumeTour={handleResumeTour}
+                onRestartTour={() => handleStartTour('essentials', 0)}
+                onStartFullTour={() => handleStartTour('full', 0)}
+                onStartFeatureTour={handleStartFeatureTour}
+                onNavigate={handleSelectView}
+                onSwitchToFullMode={() => handleSetSimpleMode(false)}
+              />
+            </Suspense>
+          )}
 
-          <OnboardingTour
-            open={tourOpen}
-            track={onboarding.track}
-            stepIndex={tourStep}
-            onStepChange={handleTourStepChange}
-            onSwitchTrack={handleSwitchTrack}
-            onClose={handleCloseTour}
-            onNavigate={handleSelectView}
-            simpleMode={simpleMode}
-            onSetSimpleMode={handleSetSimpleMode}
-            enabledModules={os.profile.enabledModules}
-            onToggleModule={handleToggleModule}
-            environmentConfig={environmentConfig}
-            completedStepIds={onboarding.completedStepIds}
-            reflection={onboarding.reflection}
-            onUpdateReflection={handleUpdateReflection}
-            artifacts={tourArtifacts}
-            isDark={isDark}
-            onToggleTheme={handleToggleTheme}
-            tasks={os.tasks}
-            onStartFocusPreview={(taskId) => {
-              setFocusTaskId(taskId ?? null);
-              setFocusStartSignal((n) => n + 1);
-            }}
-            onQuickCreateInbox={handleQuickCreateInbox}
-            onQuickCreateProject={handleQuickCreateProject}
-            onQuickCreateTask={handleQuickCreateTask}
-            onQuickCreateEvent={handleQuickCreateEvent}
-            onQuickCreateHabit={handleQuickCreateHabit}
-            onQuickCreateNote={handleQuickCreateNote}
-            onOpenCapture={(kind) => {
-              setCaptureInitialKind(kind ?? 'task');
-              setCaptureOpen(true);
-            }}
-            onOpenSearch={() => setSearchOpen(true)}
-            isWorkspaceEmpty={
-              os.tasks.length === 0 &&
-              os.habits.length === 0 &&
-              os.projects.length === 0 &&
-              os.vault.length === 0
-            }
-            onLoadStarterData={os.loadStarterData}
-          />
+          {tourMounted && (
+            <Suspense fallback={null}>
+              <OnboardingTour
+                open={tourOpen}
+                track={onboarding.track}
+                stepIndex={tourStep}
+                onStepChange={handleTourStepChange}
+                onSwitchTrack={handleSwitchTrack}
+                onClose={handleCloseTour}
+                onNavigate={handleSelectView}
+                simpleMode={simpleMode}
+                onSetSimpleMode={handleSetSimpleMode}
+                enabledModules={os.profile.enabledModules}
+                onToggleModule={handleToggleModule}
+                environmentConfig={environmentConfig}
+                completedStepIds={onboarding.completedStepIds}
+                reflection={onboarding.reflection}
+                onUpdateReflection={handleUpdateReflection}
+                artifacts={tourArtifacts}
+                isDark={isDark}
+                onToggleTheme={handleToggleTheme}
+                tasks={os.tasks}
+                onStartFocusPreview={(taskId) => {
+                  setFocusTaskId(taskId ?? null);
+                  setFocusStartSignal((n) => n + 1);
+                }}
+                onQuickCreateInbox={handleQuickCreateInbox}
+                onQuickCreateProject={handleQuickCreateProject}
+                onQuickCreateTask={handleQuickCreateTask}
+                onQuickCreateEvent={handleQuickCreateEvent}
+                onQuickCreateHabit={handleQuickCreateHabit}
+                onQuickCreateNote={handleQuickCreateNote}
+                onOpenCapture={(kind) => {
+                  setCaptureInitialKind(kind ?? 'inbox');
+                  setCaptureOpen(true);
+                }}
+                onOpenSearch={() => setSearchOpen(true)}
+                isWorkspaceEmpty={
+                  os.tasks.length === 0 &&
+                  os.habits.length === 0 &&
+                  os.projects.length === 0 &&
+                  os.vault.length === 0
+                }
+                onLoadStarterData={os.loadStarterData}
+              />
+            </Suspense>
+          )}
         </OsShell>
       )}
 

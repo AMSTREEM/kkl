@@ -1,18 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
   BookOpen,
-  Calendar,
   CheckSquare,
-  Compass,
   Feather,
-  FolderKanban,
   HelpCircle,
-  Inbox,
   LayoutGrid,
   Menu,
   Moon,
+  MoreHorizontal,
   Play,
   Plus,
   Search,
@@ -99,16 +96,35 @@ export function OsShell({
   children,
 }: OsShellProps) {
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const activeDest = viewToDestination(activeView);
 
   useEffect(() => {
-    if (!mobileSheetOpen) return;
+    if (!mobileSheetOpen && !moreMenuOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMobileSheetOpen(false);
+      if (e.key === 'Escape') {
+        setMobileSheetOpen(false);
+        setMoreMenuOpen(false);
+      }
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        moreMenuOpen &&
+        moreMenuRef.current &&
+        e.target instanceof Node &&
+        !moreMenuRef.current.contains(e.target)
+      ) {
+        setMoreMenuOpen(false);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mobileSheetOpen]);
+    window.addEventListener('mousedown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [mobileSheetOpen, moreMenuOpen]);
 
   const defaultViewForDest = (dest: PrimaryDestination): WorkspaceView => {
     if (dest === 'growth') {
@@ -123,15 +139,15 @@ export function OsShell({
     <div className="min-h-screen forma-dot-canvas text-ink overflow-x-clip flex flex-col">
       <ScrollProgressRail />
 
-      {/* Clean Top Header (Desktop + Compact Mobile) */}
+      {/* Calm 3-Zone Top Header */}
       <header className="sticky top-0 z-30 px-2.5 sm:px-5 pt-2 sm:pt-3 pointer-events-none">
-        <div className={cn('mx-auto flex items-center justify-between gap-1.5 sm:gap-2', WIDTH_CLASS[readingWidth])}>
-          {/* Left: Brand Pill + Sync Indicator */}
-          <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className={cn('mx-auto flex items-center justify-between gap-2', WIDTH_CLASS[readingWidth])}>
+          {/* Left: Brand + Sync Status */}
+          <div className="pointer-events-auto flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onGoLanding}
-              className="h-10 sm:h-11 px-3 sm:px-3.5 rounded-full bg-surface/92 backdrop-blur-md border border-rule forma-float-shadow flex items-center gap-2 text-ink whitespace-nowrap cursor-pointer hover:bg-surface transition-colors"
+              className="h-10 sm:h-11 px-3.5 rounded-full bg-surface/96 border border-rule forma-float-shadow flex items-center gap-2 text-ink whitespace-nowrap cursor-pointer hover:bg-surface transition-colors"
               aria-label="FORMA home"
             >
               <FormaMark className="w-4 h-4 text-ink" />
@@ -139,7 +155,7 @@ export function OsShell({
                 FORMA
               </span>
             </button>
-            <div className="hidden sm:block">
+            <div className="hidden md:block">
               <SaveStateBadge
                 saveState={saveState}
                 mode={mode}
@@ -149,11 +165,11 @@ export function OsShell({
             </div>
           </div>
 
-          {/* Center: The Five Primary Destinations (Desktop) */}
+          {/* Center: The Five Fixed Primary Destinations */}
           <nav
             data-tour="top-nav"
             aria-label="Primary workspace navigation"
-            className="pointer-events-auto hidden lg:flex items-center gap-0.5 p-1.5 rounded-full bg-surface/92 backdrop-blur-md border border-rule forma-float-shadow text-xs font-medium"
+            className="pointer-events-auto hidden lg:flex items-center gap-0.5 p-1.5 rounded-full bg-surface/96 border border-rule forma-float-shadow text-xs font-medium"
           >
             {PRIMARY_DESTINATIONS.map((dest) => {
               const active = activeView !== 'settings' && activeDest === dest.id;
@@ -190,87 +206,31 @@ export function OsShell({
             })}
           </nav>
 
-          {/* Right: Universal Actions */}
+          {/* Right: 4 Focused Global Actions (Search, AI, Capture, More Menu) */}
           <div data-tour="top-actions" className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-tour="search-btn"
+              onClick={onOpenSearch}
+              aria-label="Search workspace"
+              title="Search everything (⌘K)"
+              className="h-10 w-10 sm:h-11 sm:w-auto sm:px-3.5 rounded-full bg-surface/96 border border-rule forma-float-shadow text-ink-secondary hover:text-ink inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <Search className="w-4 h-4 shrink-0" />
+              <span className="hidden xl:inline text-xs font-medium">Search</span>
+              <span className="hidden xl:inline font-mono text-[10px] tracking-wider text-ink-muted">⌘K</span>
+            </button>
+
             <button
               type="button"
               onClick={onOpenAi}
               aria-label="Open FORMA AI"
               title="FORMA AI (⌘J)"
-              className="h-10 w-10 sm:h-11 sm:w-auto sm:px-3.5 rounded-full bg-surface/92 backdrop-blur-md border border-rule forma-float-shadow text-ink hover:bg-surface inline-flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer"
+              className="h-10 w-10 sm:h-11 sm:w-auto sm:px-3.5 rounded-full bg-surface/96 border border-rule forma-float-shadow text-ink hover:bg-surface inline-flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer"
             >
               <Sparkles className="w-4 h-4 shrink-0" />
-              <span className="hidden xl:inline">AI</span>
+              <span className="hidden sm:inline">AI</span>
             </button>
-
-            <button
-              type="button"
-              data-tour="search-btn"
-              onClick={onOpenSearch}
-              aria-label="Open command search"
-              className="h-10 w-10 sm:h-11 sm:w-auto sm:px-3.5 rounded-full bg-surface/92 backdrop-blur-md border border-rule forma-float-shadow text-ink-secondary hover:text-ink inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-            >
-              <Search className="w-4 h-4 shrink-0" />
-              <span className="hidden xl:inline font-mono text-[10px] tracking-wider text-ink-muted">⌘K</span>
-            </button>
-
-            {showResumeTour && onResumeTour && (
-              <button
-                type="button"
-                onClick={onResumeTour}
-                className="hidden md:inline-flex h-11 px-3 rounded-full bg-surface/92 backdrop-blur-md border border-rule-strong forma-float-shadow text-ink hover:bg-surface items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Play className="w-3 h-3" />
-                <span>Resume</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              data-tour="guide-btn"
-              onClick={onOpenGuide}
-              aria-label="Open Guide and shortcuts"
-              title="Guide & Shortcuts (?)"
-              className="hidden sm:inline-flex h-11 w-11 rounded-full bg-surface/92 backdrop-blur-md border border-rule forma-float-shadow text-ink-secondary hover:text-ink items-center justify-center transition-colors cursor-pointer"
-            >
-              <HelpCircle className="w-4 h-4" />
-            </button>
-
-            <button
-              type="button"
-              data-tour="settings-btn"
-              onClick={() => onSelectView('settings')}
-              aria-label="Settings"
-              className={cn(
-                'hidden sm:inline-flex h-11 w-11 rounded-full backdrop-blur-md border forma-float-shadow items-center justify-center transition-colors cursor-pointer',
-                activeView === 'settings'
-                  ? 'bg-accent text-accent-ink border-accent'
-                  : 'bg-surface/92 text-ink-secondary hover:text-ink border-rule'
-              )}
-            >
-              <Settings className="w-4 h-4" />
-            </button>
-
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.9 }}
-              onClick={onToggleTheme}
-              aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-              className="hidden sm:inline-flex h-11 w-11 rounded-full bg-surface/92 backdrop-blur-md border border-rule forma-float-shadow text-ink-secondary hover:text-ink items-center justify-center transition-colors cursor-pointer overflow-hidden"
-            >
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.span
-                  key={isDark ? 'sun' : 'moon'}
-                  initial={{ rotate: -45, opacity: 0, scale: 0.6 }}
-                  animate={{ rotate: 0, opacity: 1, scale: 1 }}
-                  exit={{ rotate: 45, opacity: 0, scale: 0.6 }}
-                  transition={{ duration: 0.16 }}
-                  className="inline-flex"
-                >
-                  {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-                </motion.span>
-              </AnimatePresence>
-            </motion.button>
 
             <motion.button
               type="button"
@@ -278,17 +238,131 @@ export function OsShell({
               whileTap={{ scale: 0.95 }}
               onClick={onOpenCapture}
               aria-label="Quick capture"
+              title="Capture anything (C)"
               className="h-10 sm:h-11 px-3 sm:px-4 rounded-full bg-accent text-accent-ink forma-float-shadow hover:bg-accent-hover inline-flex items-center gap-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span className="hidden sm:inline">Capture</span>
             </motion.button>
 
+            {/* Desktop Consolidated More Menu */}
+            <div ref={moreMenuRef} className="relative hidden lg:block">
+              <button
+                type="button"
+                data-tour="settings-btn"
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                aria-expanded={moreMenuOpen}
+                aria-haspopup="menu"
+                aria-label="Workspace options, theme, guide, and settings"
+                className={cn(
+                  'h-11 w-11 rounded-full border forma-float-shadow inline-flex items-center justify-center transition-colors cursor-pointer',
+                  activeView === 'settings' || moreMenuOpen
+                    ? 'bg-accent text-accent-ink border-accent'
+                    : 'bg-surface/96 text-ink-secondary hover:text-ink border-rule'
+                )}
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+
+              <AnimatePresence>
+                {moreMenuOpen && (
+                  <motion.div
+                    role="menu"
+                    initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                    transition={{ duration: 0.14 }}
+                    className="absolute right-0 mt-2 w-60 rounded-2xl border border-rule-strong bg-surface p-2 forma-float-shadow z-50 space-y-1"
+                  >
+                    {showResumeTour && onResumeTour && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          onResumeTour();
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-canvas border border-rule text-xs font-medium text-ink hover:border-rule-strong transition-colors cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5 shrink-0" />
+                        <span>Resume walkthrough</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onOpenArchitect();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                      <span>Personalise my FORMA</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onSelectView('settings');
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
+                    >
+                      <Settings className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                      <span>Settings &amp; Modules</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-tour="guide-btn"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onOpenGuide();
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <HelpCircle className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                        <span>Guide &amp; Shortcuts</span>
+                      </span>
+                      <kbd className="font-mono text-[10px] text-ink-muted">?</kbd>
+                    </button>
+
+                    <div className="my-1 border-t border-rule" />
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onToggleTheme();
+                        setMoreMenuOpen(false);
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        {isDark ? (
+                          <Sun className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                        ) : (
+                          <Moon className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                        )}
+                        <span>{isDark ? 'Light appearance' : 'Dark appearance'}</span>
+                      </span>
+                      <kbd className="font-mono text-[10px] text-ink-muted">D</kbd>
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
             <button
               type="button"
               onClick={() => setMobileSheetOpen(true)}
               aria-label="Open menu and settings"
-              className="lg:hidden h-10 w-10 rounded-full bg-surface/92 backdrop-blur-md border border-rule forma-float-shadow text-ink inline-flex items-center justify-center cursor-pointer"
+              className="lg:hidden h-10 w-10 rounded-full bg-surface/96 border border-rule forma-float-shadow text-ink inline-flex items-center justify-center cursor-pointer"
             >
               <Menu className="w-4 h-4" />
             </button>
@@ -350,7 +424,7 @@ export function OsShell({
         </div>
       </nav>
 
-      {/* Mobile Bottom Sheet Menu for Secondary Controls, Theme, Sync & Settings */}
+      {/* Clean Mobile Menu Sheet */}
       <AnimatePresence>
         {mobileSheetOpen && (
           <>
@@ -399,90 +473,79 @@ export function OsShell({
                 <button
                   type="button"
                   onClick={onToggleTheme}
-                  className="h-9 px-3.5 rounded-full bg-canvas border border-rule text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[40px] px-3.5 rounded-full bg-canvas border border-rule text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                   {isDark ? 'Light mode' : 'Dark mode'}
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                {[
-                  { label: 'Inbox', view: 'inbox' as WorkspaceView, icon: Inbox, badge: inboxCount },
-                  { label: 'Projects & Goals', view: 'projects' as WorkspaceView, icon: FolderKanban },
-                  { label: 'Calendar', view: 'calendar' as WorkspaceView, icon: Calendar },
-                  { label: 'Weekly Review', view: 'reset' as WorkspaceView, icon: Compass },
-                  { label: 'Settings', view: 'settings' as WorkspaceView, icon: Settings },
-                ].map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.view}
-                      type="button"
-                      onClick={() => {
-                        setMobileSheetOpen(false);
-                        onSelectView(item.view);
-                      }}
-                      className="flex items-center justify-between gap-2 px-3.5 py-3 rounded-2xl bg-canvas border border-rule text-xs font-medium text-ink min-h-[46px] cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2 truncate">
-                        <Icon className="w-4 h-4 text-ink-muted shrink-0" />
-                        <span className="truncate">{item.label}</span>
-                      </span>
-                      {item.badge !== undefined && item.badge > 0 && (
-                        <span className="font-mono text-[10px] text-ink-muted tabular-nums">
-                          {item.badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
+              <div className="space-y-2">
                 <button
                   type="button"
                   onClick={() => {
                     setMobileSheetOpen(false);
                     onOpenArchitect();
                   }}
-                  className="flex items-center gap-2 px-3.5 py-3 rounded-2xl bg-invert text-invert-ink text-xs font-medium min-h-[46px] cursor-pointer"
+                  className="w-full flex items-center justify-between gap-3 px-4 py-3.5 rounded-2xl bg-invert text-invert-ink text-xs font-medium min-h-[48px] cursor-pointer"
                 >
-                  <SlidersHorizontal className="w-4 h-4 shrink-0" />
-                  <span className="truncate">Personalise my FORMA</span>
+                  <span className="flex items-center gap-2.5">
+                    <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                    <span>Personalise my FORMA</span>
+                  </span>
+                  <span className="font-mono text-[10px] opacity-75">Tailor layout</span>
                 </button>
-              </div>
 
-              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-rule">
                 <button
                   type="button"
                   onClick={() => {
                     setMobileSheetOpen(false);
-                    onOpenGuide();
+                    onSelectView('settings');
                   }}
-                  className="min-h-[44px] py-2.5 px-3 rounded-full border border-rule text-xs font-medium text-ink-secondary cursor-pointer"
+                  className="w-full flex items-center justify-between gap-3 px-4 py-3.5 rounded-2xl bg-canvas border border-rule text-xs font-medium text-ink min-h-[48px] cursor-pointer"
                 >
-                  Guide &amp; Shortcuts
+                  <span className="flex items-center gap-2.5">
+                    <Settings className="w-4 h-4 text-ink-muted shrink-0" />
+                    <span>Settings &amp; Modules</span>
+                  </span>
                 </button>
-                {showResumeTour && onResumeTour ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileSheetOpen(false);
-                      onResumeTour();
-                    }}
-                    className="min-h-[44px] py-2.5 px-3 rounded-full bg-canvas border border-rule-strong text-xs font-medium text-ink cursor-pointer"
-                  >
-                    Resume walkthrough
-                  </button>
-                ) : (
+
+                <div className="grid grid-cols-2 gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => {
                       setMobileSheetOpen(false);
                       onOpenAi();
                     }}
-                    className="min-h-[44px] py-2.5 px-3 rounded-full bg-canvas border border-rule text-xs font-medium text-ink cursor-pointer inline-flex items-center justify-center gap-1.5"
+                    className="min-h-[46px] px-3.5 rounded-2xl bg-canvas border border-rule text-xs font-medium text-ink inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
+                    <Sparkles className="w-4 h-4" />
                     Ask FORMA AI
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileSheetOpen(false);
+                      onOpenGuide();
+                    }}
+                    className="min-h-[46px] px-3.5 rounded-2xl bg-canvas border border-rule text-xs font-medium text-ink-secondary inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <HelpCircle className="w-4 h-4" />
+                    Guide
+                  </button>
+                </div>
+
+                {showResumeTour && onResumeTour && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileSheetOpen(false);
+                      onResumeTour();
+                    }}
+                    className="w-full min-h-[46px] px-4 rounded-2xl border border-rule-strong bg-canvas text-xs font-medium text-ink inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    Resume walkthrough
                   </button>
                 )}
               </div>

@@ -1,16 +1,18 @@
 import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, BookOpen, FolderKanban, Plus, Trash2 } from 'lucide-react';
+import { ArrowRight, BookOpen, ChevronDown, ChevronUp, FolderKanban, Plus, Trash2 } from 'lucide-react';
 import { CollectionPageState, ProjectOrGoal, TaskItem, VaultEntry } from '../../types/os';
 import { toLocalIsoDate } from '../../core/osEngine';
 import { SpotlightCard, TACTILE_SPRING } from '../MotionPrimitives';
-import { EmptyState, LoadMoreBar, SectionHeading } from './OsPrimitives';
+import { ConfirmActionDialog, EmptyState, LoadMoreBar, SectionHeading } from './OsPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
+import { cn } from '../../lib/utils';
 
 interface InboxViewProps {
   vault: VaultEntry[];
   pageState: CollectionPageState;
+  focusedRecordId?: string | null;
   onLoadMore: () => void;
   onCreateInbox: (input: Omit<VaultEntry, 'id' | 'ownerId'>) => Promise<{ ok: boolean; entry: VaultEntry }>;
   onUpdateVault: (next: VaultEntry) => void;
@@ -22,6 +24,7 @@ interface InboxViewProps {
 export function InboxView({
   vault,
   pageState,
+  focusedRecordId,
   onLoadMore,
   onCreateInbox,
   onUpdateVault,
@@ -31,8 +34,10 @@ export function InboxView({
 }: InboxViewProps) {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
+  const [contextOpen, setContextOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
 
   const items = useMemo(
     () => vault.filter((v) => v.status === 'to_review' || v.kind === 'inbox'),
@@ -82,7 +87,7 @@ export function InboxView({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && void handleQuickAdd()}
-              placeholder="Capture a thought, task lead, or reference…"
+              placeholder="Drop anything on your mind & press Enter…"
               className="flex-1"
               aria-label="New inbox item title"
             />
@@ -91,13 +96,25 @@ export function InboxView({
               {adding ? 'Saving…' : 'Add to Inbox'}
             </Button>
           </div>
-          <Input
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            placeholder="Optional context or link…"
-            className="mt-2.5 text-xs"
-            aria-label="New inbox item context"
-          />
+          <div className="mt-2.5">
+            <button
+              type="button"
+              onClick={() => setContextOpen((v) => !v)}
+              className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink cursor-pointer"
+            >
+              {contextOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              {contextOpen ? 'Hide note or link' : 'Add note or link (optional)'}
+            </button>
+            {contextOpen && (
+              <Input
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+                placeholder="Optional note or URL…"
+                className="mt-2 text-xs"
+                aria-label="New inbox item context"
+              />
+            )}
+          </div>
         </SpotlightCard>
       </div>
 
@@ -118,7 +135,10 @@ export function InboxView({
                 exit={{ opacity: 0, x: 24, scale: 0.97, transition: { duration: 0.18 } }}
                 transition={TACTILE_SPRING}
               >
-                <SpotlightCard hoverLift className="p-5">
+                <SpotlightCard
+                  hoverLift
+                  className={cn('p-5', focusedRecordId === item.id && 'ring-2 ring-accent')}
+                >
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase text-ink-muted">
@@ -213,7 +233,7 @@ export function InboxView({
                         size="icon"
                         className="h-8 w-8 text-ink-muted hover:text-danger"
                         aria-label={`Delete ${item.title}`}
-                        onClick={() => onDeleteVault(item.id)}
+                        onClick={() => setDeleteTarget({ id: item.id, title: item.title })}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </Button>
@@ -227,6 +247,18 @@ export function InboxView({
       )}
 
       <LoadMoreBar label="vault records" loadedCount={vault.length} pageState={pageState} onLoadMore={onLoadMore} />
+
+      <ConfirmActionDialog
+        open={Boolean(deleteTarget)}
+        title="Delete inbox item?"
+        description={deleteTarget ? `Remove "${deleteTarget.title}" permanently from Inbox?` : ''}
+        onConfirm={() => {
+          if (!deleteTarget) return;
+          onDeleteVault(deleteTarget.id);
+          setDeleteTarget(null);
+        }}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

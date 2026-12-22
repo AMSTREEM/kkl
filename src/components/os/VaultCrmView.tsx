@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowLeft, BookOpen, CheckCircle2, Link2, Plus, Search, Star, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, BookOpen, CheckCircle2, Link2, Plus, Search, SlidersHorizontal, Star, Trash2, Users } from 'lucide-react';
 import {
   CollectionPageState,
   EditorFontPreference,
@@ -11,12 +10,22 @@ import {
 import { LIFE_AREAS, toLocalIsoDate } from '../../core/osEngine';
 import { countWords, estimateReadingMinutes, extractWikilinks } from '../../core/knowledge';
 import { MarkdownView } from '../MarkdownView';
-import { MOTION_EASE, SlidingPillTabs, SpotlightCard, TACTILE_SPRING } from '../MotionPrimitives';
-import { EmptyState, LoadMoreBar, SectionHeading } from './OsPrimitives';
+import { SlidingPillTabs, SpotlightCard } from '../MotionPrimitives';
+import { ConfirmActionDialog, EmptyState, LoadMoreBar, SectionHeading } from './OsPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
 import { cn } from '../../lib/utils';
+
+const wikilinkCache = new WeakMap<VaultEntry, string[]>();
+
+function getCachedWikilinks(entry: VaultEntry): string[] {
+  const cached = wikilinkCache.get(entry);
+  if (cached) return cached;
+  const links = extractWikilinks(entry.body);
+  wikilinkCache.set(entry, links);
+  return links;
+}
 
 type VaultTab = 'vault' | 'contacts';
 type EditorMode = 'write' | 'read' | 'split';
@@ -25,6 +34,7 @@ interface VaultCrmViewProps {
   activeTab: VaultTab;
   onChangeTab: (tab: VaultTab) => void;
   hideTabs?: boolean;
+  focusedRecordId?: string | null;
   vault: VaultEntry[];
   editorFont: EditorFontPreference;
   pageState: CollectionPageState;
@@ -38,6 +48,7 @@ export function VaultCrmView({
   activeTab,
   onChangeTab,
   hideTabs = false,
+  focusedRecordId,
   vault,
   editorFont,
   pageState,
@@ -52,9 +63,21 @@ export function VaultCrmView({
   const [kindFilter, setKindFilter] = useState<VaultKind | 'all'>('all');
   const [favOnly, setFavOnly] = useState(false);
   const [search, setSearch] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [editorMode, setEditorMode] = useState<EditorMode>('split');
-  const [mobileEditing, setMobileEditing] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(focusedRecordId ?? null);
+  const [editorMode, setEditorMode] = useState<EditorMode>('write');
+  const [propsOpen, setPropsOpen] = useState(false);
+  const [mobileEditing, setMobileEditing] = useState(Boolean(focusedRecordId));
+  const [prevFocusedId, setPrevFocusedId] = useState<string | null | undefined>(focusedRecordId);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string; label: string } | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+
+  if (focusedRecordId !== prevFocusedId) {
+    setPrevFocusedId(focusedRecordId);
+    if (focusedRecordId) {
+      setSelectedId(focusedRecordId);
+      setMobileEditing(true);
+    }
+  }
 
   // CRM contact state
   const [crmSearch, setCrmSearch] = useState('');
@@ -99,13 +122,13 @@ export function VaultCrmView({
     if (!selectedEntry) return { words: 0, readMins: 0, outgoing: [] as string[], backlinks: [] as VaultEntry[] };
     const words = countWords(selectedEntry.body);
     const readMins = estimateReadingMinutes(words);
-    const outgoing = extractWikilinks(selectedEntry.body);
+    const outgoing = getCachedWikilinks(selectedEntry);
     const targetLower = selectedEntry.title.trim().toLowerCase();
     const backlinks = targetLower
       ? allNotes.filter(
           (n) =>
             n.id !== selectedEntry.id &&
-            extractWikilinks(n.body).some((l) => l.trim().toLowerCase() === targetLower)
+            getCachedWikilinks(n).some((l) => l.trim().toLowerCase() === targetLower)
         )
       : [];
     return { words, readMins, outgoing, backlinks };
@@ -225,15 +248,8 @@ export function VaultCrmView({
         }
       />
 
-      <AnimatePresence mode="wait" initial={false}>
-        {activeTab === 'vault' && (
-          <motion.div
-            key="tab-vault"
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.2, ease: MOTION_EASE }}
-          >
+      {activeTab === 'vault' && (
+          <div>
             <div data-tour="vault-workspace" className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               {/* List column */}
               <SpotlightCard
@@ -291,17 +307,15 @@ export function VaultCrmView({
                     notes.map((entry) => {
                       const active = selectedEntry?.id === entry.id;
                       return (
-                        <motion.button
+                        <button
                           key={entry.id}
-                          layout
-                          whileTap={{ scale: 0.985 }}
                           type="button"
                           onClick={() => {
                             setSelectedId(entry.id);
                             setMobileEditing(true);
                           }}
                           className={cn(
-                            'w-full text-left rounded-2xl px-3.5 py-3 min-h-[52px] transition-colors cursor-pointer border',
+                            'w-full text-left rounded-2xl px-3.5 py-3 min-h-[52px] transition-[colors,transform] duration-150 active:scale-[0.985] cursor-pointer border',
                             active
                               ? 'bg-accent text-accent-ink border-accent'
                               : 'bg-canvas text-ink border-rule hover:border-rule-strong'
@@ -314,7 +328,7 @@ export function VaultCrmView({
                           <p className={cn('mt-1 font-mono text-[10px] uppercase', active ? 'opacity-80' : 'text-ink-muted')}>
                             {entry.kind} · {entry.topic || 'General'} · {entry.createdDate}
                           </p>
-                        </motion.button>
+                        </button>
                       );
                     })
                   )}
@@ -360,33 +374,18 @@ export function VaultCrmView({
                         />
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <span className="hidden sm:inline font-mono text-[10px] text-ink-muted pr-2 tabular-nums">
+                        <span className="hidden sm:inline font-mono text-[10px] text-ink-muted pr-1.5 tabular-nums">
                           {noteMeta.words} words · ~{noteMeta.readMins}m read
                         </span>
-                        <select
-                          value={selectedEntry.kind}
-                          aria-label="Entry kind"
-                          onChange={(e) => onUpdateVault({ ...selectedEntry, kind: e.target.value as VaultKind })}
-                          className="h-8 rounded-full border border-rule bg-canvas px-2.5 text-[11px] text-ink"
+                        <Button
+                          variant={propsOpen ? 'default' : 'outline'}
+                          size="sm"
+                          onClick={() => setPropsOpen((v) => !v)}
+                          className="h-8 px-2.5 text-[11px]"
                         >
-                          <option value="note">Note</option>
-                          <option value="resource">Resource</option>
-                          <option value="idea">Idea</option>
-                          <option value="book">Book</option>
-                          <option value="journal">Journal</option>
-                          <option value="health">Health</option>
-                          <option value="inbox">Inbox</option>
-                        </select>
-                        <select
-                          value={selectedEntry.status}
-                          aria-label="Entry status"
-                          onChange={(e) => onUpdateVault({ ...selectedEntry, status: e.target.value as VaultStatus })}
-                          className="h-8 rounded-full border border-rule bg-canvas px-2.5 text-[11px] text-ink"
-                        >
-                          <option value="active">Active</option>
-                          <option value="to_review">To Review</option>
-                          <option value="archived">Archived</option>
-                        </select>
+                          <SlidersHorizontal className="w-3 h-3" />
+                          <span className="hidden sm:inline">Details</span>
+                        </Button>
                         <Button
                           variant="ghost"
                           size="icon"
@@ -401,32 +400,67 @@ export function VaultCrmView({
                           size="icon"
                           className="h-8 w-8 text-ink-muted hover:text-danger"
                           aria-label="Delete note"
-                          onClick={() => void onDeleteVault(selectedEntry.id)}
+                          onClick={() =>
+                            setDeleteTarget({
+                              id: selectedEntry.id,
+                              title: selectedEntry.title,
+                              label: 'Delete note?',
+                            })
+                          }
                         >
                           <Trash2 className="w-4 h-4" />
                         </Button>
                       </div>
                     </div>
 
-                    <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div className="mt-4">
                       <Input
                         value={selectedEntry.title}
                         onChange={(e) => onUpdateVault({ ...selectedEntry, title: e.target.value }, true)}
                         placeholder="Note title"
-                        className="sm:col-span-2 font-display font-semibold"
+                        className="font-display text-lg font-semibold border-0 bg-transparent px-1 h-auto py-1 focus-visible:ring-0"
                         aria-label="Note title"
                       />
-                      <select
-                        value={selectedEntry.areaId}
-                        aria-label="Life area"
-                        onChange={(e) => onUpdateVault({ ...selectedEntry, areaId: e.target.value })}
-                        className="h-10 rounded-full border border-input bg-surface px-3 text-xs text-ink"
-                      >
-                        {LIFE_AREAS.map((a) => (
-                          <option key={a.id} value={a.id}>{a.name}</option>
-                        ))}
-                      </select>
                     </div>
+
+                    {propsOpen && (
+                      <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-2xl bg-canvas border border-rule p-3">
+                        <select
+                          value={selectedEntry.kind}
+                          aria-label="Entry kind"
+                          onChange={(e) => onUpdateVault({ ...selectedEntry, kind: e.target.value as VaultKind })}
+                          className="h-9 rounded-full border border-rule bg-surface px-3 text-xs text-ink"
+                        >
+                          <option value="note">Note</option>
+                          <option value="resource">Resource</option>
+                          <option value="idea">Idea</option>
+                          <option value="book">Book</option>
+                          <option value="journal">Journal</option>
+                          <option value="health">Health</option>
+                          <option value="inbox">Inbox</option>
+                        </select>
+                        <select
+                          value={selectedEntry.status}
+                          aria-label="Entry status"
+                          onChange={(e) => onUpdateVault({ ...selectedEntry, status: e.target.value as VaultStatus })}
+                          className="h-9 rounded-full border border-rule bg-surface px-3 text-xs text-ink"
+                        >
+                          <option value="active">Active</option>
+                          <option value="to_review">To Review</option>
+                          <option value="archived">Archived</option>
+                        </select>
+                        <select
+                          value={selectedEntry.areaId}
+                          aria-label="Life area"
+                          onChange={(e) => onUpdateVault({ ...selectedEntry, areaId: e.target.value })}
+                          className="h-9 rounded-full border border-rule bg-surface px-3 text-xs text-ink"
+                        >
+                          {LIFE_AREAS.map((a) => (
+                            <option key={a.id} value={a.id}>{a.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
 
                     <div className={cn('mt-4 flex-1 grid gap-4', editorMode === 'split' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1')}>
                       {editorMode !== 'read' && (
@@ -501,18 +535,11 @@ export function VaultCrmView({
             </div>
 
             <LoadMoreBar label="vault entries" loadedCount={vault.length} pageState={pageState} onLoadMore={onLoadMore} />
-          </motion.div>
+          </div>
         )}
 
         {activeTab === 'contacts' && (
-          <motion.div
-            key="tab-contacts"
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.2, ease: MOTION_EASE }}
-            className="space-y-5"
-          >
+          <div className="space-y-5">
             <div data-tour="crm-workspace">
               <SpotlightCard className="p-5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -564,8 +591,14 @@ export function VaultCrmView({
                 {contacts.map((person) => {
                   const isDue = Boolean(person.contactFollowUpDate) && person.contactFollowUpDate! <= todayIso;
                   return (
-                    <motion.div key={person.id} layout transition={TACTILE_SPRING}>
-                      <SpotlightCard hoverLift className="h-full p-5 flex flex-col justify-between gap-4">
+                    <div key={person.id}>
+                      <SpotlightCard
+                        hoverLift
+                        className={cn(
+                          'h-full p-5 flex flex-col justify-between gap-4',
+                          focusedRecordId === person.id && 'ring-2 ring-accent'
+                        )}
+                      >
                         <div>
                           <div className="flex items-start justify-between gap-2">
                             <div>
@@ -579,7 +612,13 @@ export function VaultCrmView({
                               size="icon"
                               className="h-8 w-8 text-ink-muted hover:text-danger"
                               aria-label={`Delete ${person.title}`}
-                              onClick={() => void onDeleteVault(person.id)}
+                              onClick={() =>
+                                setDeleteTarget({
+                                  id: person.id,
+                                  title: person.title,
+                                  label: 'Remove contact?',
+                                })
+                              }
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </Button>
@@ -619,16 +658,33 @@ export function VaultCrmView({
                           </Button>
                         </div>
                       </SpotlightCard>
-                    </motion.div>
+                    </div>
                   );
                 })}
               </div>
             )}
 
             <LoadMoreBar label="contacts & vault" loadedCount={vault.length} pageState={pageState} onLoadMore={onLoadMore} />
-          </motion.div>
+          </div>
         )}
-      </AnimatePresence>
+
+      <ConfirmActionDialog
+        open={Boolean(deleteTarget)}
+        title={deleteTarget?.label || 'Delete item?'}
+        description={deleteTarget ? `Remove "${deleteTarget.title}" permanently from Knowledge?` : ''}
+        busy={deletingBusy}
+        onConfirm={async () => {
+          if (!deleteTarget || deletingBusy) return;
+          setDeletingBusy(true);
+          try {
+            const ok = await onDeleteVault(deleteTarget.id);
+            if (ok) setDeleteTarget(null);
+          } finally {
+            setDeletingBusy(false);
+          }
+        }}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

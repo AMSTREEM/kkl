@@ -71,36 +71,41 @@ export function ReviewView({
       />
 
       {/* Auto-Generated Weekly Snapshot */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <SpotlightCard inverted className="p-5">
-          <p className="font-mono text-[10px] uppercase text-invert-muted">Tasks Completed</p>
-          <p className="mt-1.5 font-display text-3xl font-semibold text-invert-ink tabular-nums">
-            <AnimatedCounter value={snapshot.completedTasks} />
-          </p>
-          <p className="text-[11px] text-invert-muted mt-0.5">{snapshot.openTasks} still open</p>
-        </SpotlightCard>
-        <SpotlightCard className="p-5">
-          <p className="font-mono text-[10px] uppercase text-ink-muted">7-Day Habits</p>
-          <p className="mt-1.5 font-display text-3xl font-semibold text-ink tabular-nums">
-            <AnimatedCounter value={snapshot.habitCompletionPercent} suffix="%" />
-          </p>
-          <p className="text-[11px] text-ink-muted mt-0.5">Across build habits</p>
-        </SpotlightCard>
-        <SpotlightCard className="p-5">
-          <p className="font-mono text-[10px] uppercase text-ink-muted">Active Projects</p>
-          <p className="mt-1.5 font-display text-3xl font-semibold text-ink tabular-nums">
-            <AnimatedCounter value={snapshot.activeProjects} />
-          </p>
-          <p className="text-[11px] text-ink-muted mt-0.5">{snapshot.overdueTasks} overdue tasks</p>
-        </SpotlightCard>
-        <SpotlightCard className="p-5">
-          <p className="font-mono text-[10px] uppercase text-ink-muted">Next 7 Days</p>
-          <p className="mt-1.5 font-display text-3xl font-semibold text-ink tabular-nums">
-            <AnimatedCounter value={snapshot.upcomingEvents7d} />
-          </p>
-          <p className="text-[11px] text-ink-muted mt-0.5">Scheduled events</p>
-        </SpotlightCard>
-      </div>
+      <SpotlightCard className="p-4 sm:p-5">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 divide-y sm:divide-y-0 lg:divide-x divide-rule">
+          <div className="pt-1 sm:pt-0 lg:pr-4">
+            <p className="font-mono text-[10px] uppercase text-ink-muted">Tasks Completed</p>
+            <p className="mt-1 font-display text-2xl font-semibold text-ink tabular-nums">
+              <AnimatedCounter value={snapshot.completedTasks} />
+              <span className="ml-2 text-xs font-sans font-normal text-ink-muted">{snapshot.openTasks} open</span>
+            </p>
+          </div>
+          <div className="pt-1 sm:pt-0 lg:px-4">
+            <p className="font-mono text-[10px] uppercase text-ink-muted">7-Day Habits</p>
+            <p className="mt-1 font-display text-2xl font-semibold text-ink tabular-nums">
+              <AnimatedCounter value={snapshot.habitCompletionPercent} suffix="%" />
+            </p>
+          </div>
+          <div className="pt-3 lg:pt-0 lg:px-4">
+            <p className="font-mono text-[10px] uppercase text-ink-muted">Active Projects</p>
+            <p className="mt-1 font-display text-2xl font-semibold text-ink tabular-nums">
+              <AnimatedCounter value={snapshot.activeProjects} />
+              {snapshot.overdueTasks > 0 && (
+                <span className="ml-2 text-xs font-sans font-normal text-ink-muted">
+                  {snapshot.overdueTasks} overdue
+                </span>
+              )}
+            </p>
+          </div>
+          <div className="pt-3 lg:pt-0 lg:pl-4">
+            <p className="font-mono text-[10px] uppercase text-ink-muted">Next 7 Days</p>
+            <p className="mt-1 font-display text-2xl font-semibold text-ink tabular-nums">
+              <AnimatedCounter value={snapshot.upcomingEvents7d} />
+              <span className="ml-2 text-xs font-sans font-normal text-ink-muted">events</span>
+            </p>
+          </div>
+        </div>
+      </SpotlightCard>
 
       <AnimatePresence>
         {allComplete && (

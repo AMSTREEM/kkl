@@ -58,7 +58,16 @@ async function buildAuthHeaders(): Promise<Record<string, string>> {
       401
     );
   }
-  const token = await user.getIdToken();
+  let token: string;
+  try {
+    token = await user.getIdToken();
+  } catch {
+    throw new AiClientError(
+      'Your sign-in session needs to be refreshed. Please sign in again to continue.',
+      'auth_required',
+      401
+    );
+  }
   return {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${token}`,

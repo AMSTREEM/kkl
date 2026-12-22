@@ -360,31 +360,69 @@ export function SyncStatusDialog({
   );
 }
 
-export function getShortcutItems(simpleMode = false): { keys: string[]; desc: string }[] {
+export function getShortcutItems(_simpleMode = false): { keys: string[]; desc: string }[] {
   return [
-    { keys: ['⌘', 'K'], desc: 'Open global command search' },
-    { keys: ['C'], desc: 'Quick capture task, note, habit, or event' },
-    { keys: ['D'], desc: 'Toggle light / dark monochrome theme' },
-    { keys: ['1'], desc: 'Overview & Focus Studio' },
-    ...(simpleMode
-      ? [
-          { keys: ['2'], desc: 'Work (Projects, Tasks, Calendar)' },
-          { keys: ['3'], desc: 'Habits' },
-          { keys: ['4'], desc: 'Weekly Review' },
-        ]
-      : [
-          { keys: ['2'], desc: 'Inbox triage' },
-          { keys: ['3'], desc: 'Work (Projects, Tasks, Calendar)' },
-          { keys: ['4'], desc: 'Habits & Health' },
-          { keys: ['5'], desc: 'Knowledge Vault & CRM' },
-          { keys: ['6'], desc: 'Weekly Review' },
-        ]),
-    { keys: ['?'], desc: 'Open Guide & Shortcuts reference' },
-    { keys: ['Esc'], desc: 'Close open dialogs & palettes' },
+    { keys: ['⌘', 'K'], desc: 'Open global search & quick jump' },
+    { keys: ['⌘', 'J'], desc: 'Open FORMA AI assistant' },
+    { keys: ['C'], desc: 'Quick capture anything' },
+    { keys: ['D'], desc: 'Toggle light / dark theme' },
+    { keys: ['1'], desc: 'Go to Overview' },
+    { keys: ['2'], desc: 'Go to Organise' },
+    { keys: ['3'], desc: 'Go to Knowledge' },
+    { keys: ['4'], desc: 'Go to Create' },
+    { keys: ['5'], desc: 'Go to Growth' },
+    { keys: ['?'], desc: 'Open Guide & Shortcuts' },
+    { keys: ['Esc'], desc: 'Close open dialogs & drawers' },
   ];
 }
 
 export const SHORTCUT_ITEMS: { keys: string[]; desc: string }[] = getShortcutItems(false);
+
+export function ConfirmActionDialog({
+  open,
+  title,
+  description,
+  confirmLabel = 'Delete',
+  destructive = true,
+  busy = false,
+  onConfirm,
+  onCancel,
+}: {
+  open: boolean;
+  title: string;
+  description: string;
+  confirmLabel?: string;
+  destructive?: boolean;
+  busy?: boolean;
+  onConfirm: () => void | Promise<void>;
+  onCancel: () => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && !busy && onCancel()}>
+      <DialogContent className="p-6 max-w-sm">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-base">
+            {destructive && <AlertTriangle className="w-4 h-4 text-danger shrink-0" />}
+            <span>{title}</span>
+          </DialogTitle>
+          <DialogDescription className="pt-1 leading-relaxed">{description}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter className="mt-4 flex-row justify-end gap-2">
+          <Button variant="ghost" onClick={onCancel} disabled={busy}>
+            Cancel
+          </Button>
+          <Button
+            variant={destructive ? 'destructive' : 'default'}
+            onClick={() => void onConfirm()}
+            disabled={busy}
+          >
+            {busy ? 'Working…' : confirmLabel}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export function ShortcutsDialog({
   open,

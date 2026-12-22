@@ -3,6 +3,7 @@ import {
   AnimatePresence,
   motion,
   MotionValue,
+  useInView,
   useMotionValueEvent,
   useReducedMotion,
   useScroll,
@@ -271,7 +272,7 @@ function DepthPlaneRow({
       type="button"
       onClick={() => onSelect(index)}
       style={{ x, y, scale, opacity: planeOpacity }}
-      className="group w-full min-h-[58px] flex items-center justify-between gap-3 sm:gap-5 rounded-xl border border-rule/90 bg-surface/85 backdrop-blur-md px-4 sm:px-6 py-3 text-left transition-colors hover:border-rule-strong hover:bg-surface cursor-pointer"
+      className="group w-full min-h-[58px] flex items-center justify-between gap-3 sm:gap-5 rounded-xl border border-rule/90 bg-surface/96 px-4 sm:px-6 py-3 text-left transition-colors hover:border-rule-strong hover:bg-surface will-change-transform cursor-pointer"
     >
       <div className="flex items-center gap-3 sm:gap-4 min-w-0">
         <span className="font-mono text-[10px] tabular-nums text-ink-muted w-4 shrink-0">
@@ -341,7 +342,6 @@ export function PublicLanding({
   const reduced = Boolean(useReducedMotion());
   const [activeSection, setActiveSection] = useState<string>('hero');
   const [showTopBtn, setShowTopBtn] = useState(false);
-  const [scrollPct, setScrollPct] = useState(0);
 
   // Interactive scene states
   const [compassIdx, setCompassIdx] = useState(0);
@@ -351,7 +351,9 @@ export function PublicLanding({
 
   const heroRef = useRef<HTMLElement | null>(null);
   const convergenceRef = useRef<HTMLElement | null>(null);
+  const systemRef = useRef<HTMLElement | null>(null);
   const journeyRef = useRef<HTMLElement | null>(null);
+  const systemInView = useInView(systemRef, { amount: 0.1 });
 
   const { scrollYProgress: pageProgress } = useScroll();
   const smoothPage = useSpring(pageProgress, { stiffness: 220, damping: 32, restDelta: 0.001 });
@@ -378,8 +380,8 @@ export function PublicLanding({
   const spineScaleY = useSpring(journeyProgress, { stiffness: 180, damping: 28 });
 
   useMotionValueEvent(pageProgress, 'change', (latest) => {
-    setScrollPct(Math.max(0, Math.min(1, latest)));
-    setShowTopBtn(latest > 0.1);
+    const shouldShow = latest > 0.1;
+    setShowTopBtn((prev) => (prev === shouldShow ? prev : shouldShow));
   });
 
   // Enable gentle proximity scroll snapping exclusively while landing page is mounted.
@@ -411,14 +413,14 @@ export function PublicLanding({
     return () => observer.disconnect();
   }, []);
 
-  // Live representative system demo loop
+  // Live representative system demo loop (runs only while #system is visible)
   useEffect(() => {
-    if (!demoPlaying || reduced) return;
+    if (!demoPlaying || reduced || !systemInView) return;
     const id = window.setInterval(() => {
       setDemoTick((t) => (t + 1) % 4);
     }, 2400);
     return () => window.clearInterval(id);
-  }, [demoPlaying, reduced]);
+  }, [demoPlaying, reduced, systemInView]);
 
   const jumpToSection = (id: string) => {
     const el = document.getElementById(id);
@@ -440,12 +442,11 @@ export function PublicLanding({
   const projectPercent = Math.round((completedDemoTasks / 3) * 100);
   const ringCircumference = 2 * Math.PI * 24;
   const topBtnRadius = 19;
-  const topBtnCircumference = 2 * Math.PI * topBtnRadius;
 
   return (
     <div className="min-h-screen bg-canvas text-ink selection:bg-accent selection:text-accent-ink">
       {/* Sticky Minimal Header */}
-      <header className="sticky top-0 z-40 h-[64px] sm:h-[72px] border-b border-rule/80 bg-canvas/85 backdrop-blur-md">
+      <header className="sticky top-0 z-40 h-[64px] sm:h-[72px] border-b border-rule/80 bg-canvas/96">
         <div className="mx-auto max-w-6xl h-full px-4 sm:px-8 flex items-center justify-between gap-3">
           <button
             type="button"
@@ -529,7 +530,7 @@ export function PublicLanding({
             >
               <span
                 className={cn(
-                  'px-2 py-0.5 text-[10px] font-mono uppercase tracking-[0.12em] transition-all whitespace-nowrap',
+                  'px-2 py-0.5 text-[10px] font-mono uppercase tracking-[0.12em] transition-[opacity,transform,color] whitespace-nowrap',
                   isActive
                     ? 'text-ink opacity-100 translate-x-0'
                     : 'text-ink-secondary opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 group-focus-visible:opacity-100 group-focus-visible:translate-x-0 pointer-events-none'
@@ -572,7 +573,7 @@ export function PublicLanding({
             whileHover={reduced ? undefined : { y: -2 }}
             whileTap={reduced ? undefined : { scale: 0.94 }}
             transition={{ duration: 0.22, ease: MOTION_EASE }}
-            className="fixed right-4 bottom-4 sm:right-6 sm:bottom-6 z-30 h-11 w-11 rounded-full bg-surface/95 backdrop-blur-md border border-rule-strong text-ink inline-flex items-center justify-center forma-float-shadow hover:bg-canvas transition-colors cursor-pointer"
+            className="fixed right-4 bottom-4 sm:right-6 sm:bottom-6 z-30 h-11 w-11 rounded-full bg-surface/96 border border-rule-strong text-ink inline-flex items-center justify-center forma-float-shadow hover:bg-canvas transition-colors cursor-pointer"
           >
             <svg
               className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
@@ -588,7 +589,7 @@ export function PublicLanding({
                 strokeOpacity="0.14"
                 strokeWidth="1.5"
               />
-              <circle
+              <motion.circle
                 cx="22"
                 cy="22"
                 r={topBtnRadius}
@@ -596,8 +597,7 @@ export function PublicLanding({
                 stroke="currentColor"
                 strokeWidth="1.5"
                 strokeLinecap="round"
-                strokeDasharray={topBtnCircumference}
-                strokeDashoffset={topBtnCircumference * (1 - scrollPct)}
+                style={{ pathLength: smoothPage }}
               />
             </svg>
             <ArrowUp className="w-4 h-4 relative z-10" />
@@ -726,8 +726,11 @@ export function PublicLanding({
             {!reduced && (
               <motion.div
                 aria-hidden="true"
-                style={{ opacity: planeGlowOpacity }}
-                className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 h-[360px] rounded-full bg-accent blur-[110px]"
+                style={{
+                  opacity: planeGlowOpacity,
+                  background: 'radial-gradient(closest-side, var(--forma-accent), transparent 72%)',
+                }}
+                className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 h-[360px]"
               />
             )}
 
@@ -906,7 +909,7 @@ export function PublicLanding({
         </section>
 
         {/* SCENE 04 — ONE ENVIRONMENT (Live active animated demos) */}
-        <section id="system" className="forma-snap-section py-20 sm:py-28 px-4 sm:px-8 border-t border-rule">
+        <section id="system" ref={systemRef} className="forma-snap-section py-20 sm:py-28 px-4 sm:px-8 border-t border-rule">
           <div className="mx-auto max-w-6xl space-y-10">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div className="space-y-2 max-w-2xl">
@@ -945,14 +948,16 @@ export function PublicLanding({
                         const done = idx < completedDemoTasks;
                         return (
                           <div key={task} className="flex items-center gap-2 text-xs">
-                            <motion.span
-                              animate={{
-                                backgroundColor: done ? 'var(--color-accent)' : 'transparent',
-                              }}
-                              className="h-4 w-4 rounded-full border border-rule-strong flex items-center justify-center text-accent-ink shrink-0"
-                            >
-                              {done && <Check className="w-2.5 h-2.5" />}
-                            </motion.span>
+                            <span className="relative h-4 w-4 rounded-full border border-rule-strong flex items-center justify-center text-accent-ink shrink-0 overflow-hidden">
+                              <motion.span
+                                aria-hidden="true"
+                                initial={false}
+                                animate={{ scale: done ? 1 : 0, opacity: done ? 1 : 0 }}
+                                transition={reduced ? { duration: 0 } : { duration: 0.22, ease: MOTION_EASE }}
+                                className="absolute inset-0 rounded-full bg-accent"
+                              />
+                              {done && <Check className="w-2.5 h-2.5 relative z-10" />}
+                            </span>
                             <span
                               className={cn(
                                 'truncate',
@@ -1027,14 +1032,16 @@ export function PublicLanding({
                   <div className="space-y-1.5 pt-1">
                     <div className="h-2.5 w-3/4 rounded-full bg-ink/80" />
                     <motion.div
-                      animate={{ width: demoTick >= 2 ? '92%' : '54%' }}
+                      initial={false}
+                      animate={{ scaleX: demoTick >= 2 ? 1 : 0.587 }}
                       transition={{ duration: 0.45, ease: MOTION_EASE }}
-                      className="h-2 rounded-full bg-rule-strong"
+                      className="h-2 w-[92%] rounded-full bg-rule-strong origin-left will-change-transform"
                     />
                     <motion.div
-                      animate={{ width: demoTick >= 3 ? '78%' : '38%' }}
+                      initial={false}
+                      animate={{ scaleX: demoTick >= 3 ? 1 : 0.487 }}
                       transition={{ duration: 0.45, ease: MOTION_EASE }}
-                      className="h-2 rounded-full bg-rule"
+                      className="h-2 w-[78%] rounded-full bg-rule origin-left will-change-transform"
                     />
                   </div>
                 </div>

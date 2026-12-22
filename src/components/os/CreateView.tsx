@@ -34,6 +34,7 @@ interface CreateViewProps {
   vault: VaultEntry[];
   projects: ProjectOrGoal[];
   tasks: TaskItem[];
+  focusedRecordId?: string | null;
   onCreateVault: (input: Omit<VaultEntry, 'id' | 'ownerId'>) => Promise<{ ok: boolean; entry: VaultEntry }>;
   onUpdateVault: (next: VaultEntry, debounced?: boolean) => void;
   onCreateProject: (input: Omit<ProjectOrGoal, 'id' | 'ownerId'>) => Promise<boolean>;
@@ -46,6 +47,7 @@ export function CreateView({
   vault,
   projects,
   tasks,
+  focusedRecordId,
   onCreateVault,
   onUpdateVault,
   onCreateProject,
@@ -56,8 +58,18 @@ export function CreateView({
   const todayIso = toLocalIsoDate();
   const [tab, setTab] = useState<CreateTab>('studio');
   const [editorMode, setEditorMode] = useState<EditorMode>('write');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [mobileEditing, setMobileEditing] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(focusedRecordId ?? null);
+  const [mobileEditing, setMobileEditing] = useState(Boolean(focusedRecordId));
+  const [prevFocusedId, setPrevFocusedId] = useState<string | null | undefined>(focusedRecordId);
+
+  if (focusedRecordId !== prevFocusedId) {
+    setPrevFocusedId(focusedRecordId);
+    if (focusedRecordId) {
+      setTab('studio');
+      setSelectedId(focusedRecordId);
+      setMobileEditing(true);
+    }
+  }
 
   const [newDraftTitle, setNewDraftTitle] = useState('');
   const [creatingDraft, setCreatingDraft] = useState(false);
@@ -70,6 +82,7 @@ export function CreateView({
   const [linkedProjectId, setLinkedProjectId] = useState('');
   const [creatingTask, setCreatingTask] = useState(false);
   const [linkPickerOpen, setLinkPickerOpen] = useState(false);
+  const [taskFormOpen, setTaskFormOpen] = useState(false);
 
   // Creative drafts prioritize notes/ideas tagged Draft/Creative/Published/Writing,
   // while gracefully allowing any non-contact, non-health note to be worked on.
@@ -416,22 +429,36 @@ export function CreateView({
                       <MarkdownView
                         content={selectedDraft.body || '*Nothing written yet.*'}
                         existingTitles={existingTitles}
-                        onNavigateLink={(title) => {
+                        onNavigateLink={async (title) => {
                           const target = vault.find(
                             (v) => v.title.trim().toLowerCase() === title.trim().toLowerCase()
                           );
-                          if (target) setSelectedId(target.id);
+                          if (target) {
+                            setSelectedId(target.id);
+                            return;
+                          }
+                          const res = await onCreateVault({
+                            kind: 'note',
+                            title,
+                            body: `# ${title}\n\n`,
+                            topic: 'Research',
+                            areaId: 'knowledge',
+                            favorite: false,
+                            status: 'active',
+                            createdDate: todayIso,
+                          });
+                          if (res.ok) setSelectedId(res.entry.id);
                         }}
                       />
                     </div>
                   )}
                 </div>
 
-                {/* Connected Workflows Strip: Link Research / Publish to Knowledge */}
+                {/* Connected Workflows Strip: Link Research / Add Task / Publish to Knowledge */}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-rule">
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
-                      variant="outline"
+                      variant={linkPickerOpen ? 'default' : 'outline'}
                       size="sm"
                       onClick={() => setLinkPickerOpen((v) => !v)}
                     >
@@ -439,7 +466,15 @@ export function CreateView({
                       Link research
                     </Button>
                     <Button
-                      variant={selectedDraft.topic === 'Published' ? 'secondary' : 'default'}
+                      variant={taskFormOpen ? 'default' : 'outline'}
+                      size="sm"
+                      onClick={() => setTaskFormOpen((v) => !v)}
+                    >
+                      <CheckSquare className="w-3.5 h-3.5" />
+                      Add task
+                    </Button>
+                    <Button
+                      variant={selectedDraft.topic === 'Published' ? 'secondary' : 'outline'}
                       size="sm"
                       onClick={handlePublishToKnowledge}
                     >
@@ -489,42 +524,43 @@ export function CreateView({
                   </div>
                 )}
 
-                {/* Send a next action straight into Organise */}
-                <form
-                  onSubmit={(e) => void handleAddTaskFromDraft(e)}
-                  className="rounded-2xl bg-canvas border border-rule p-3.5 flex flex-col sm:flex-row gap-2"
-                >
-                  <Input
-                    value={taskFromDraft}
-                    onChange={(e) => setTaskFromDraft(e.target.value)}
-                    placeholder="Add a next task for this work in Organise…"
-                    className="flex-1 h-10 text-xs"
-                  />
-                  {activeProjects.length > 0 && (
-                    <select
-                      value={linkedProjectId}
-                      onChange={(e) => setLinkedProjectId(e.target.value)}
-                      aria-label="Link task to project"
-                      className="h-10 rounded-full border border-input bg-surface px-3 text-xs text-ink"
-                    >
-                      <option value="">No project</option>
-                      {activeProjects.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.title}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  <Button
-                    type="submit"
-                    size="sm"
-                    disabled={!taskFromDraft.trim() || creatingTask}
-                    className="h-10 px-4 shrink-0"
+                {taskFormOpen && (
+                  <form
+                    onSubmit={(e) => void handleAddTaskFromDraft(e)}
+                    className="rounded-2xl bg-canvas border border-rule p-3.5 flex flex-col sm:flex-row gap-2"
                   >
-                    <CheckSquare className="w-3.5 h-3.5" />
-                    Add task
-                  </Button>
-                </form>
+                    <Input
+                      value={taskFromDraft}
+                      onChange={(e) => setTaskFromDraft(e.target.value)}
+                      placeholder="Add a next task for this work in Organise…"
+                      className="flex-1 h-10 text-xs"
+                    />
+                    {activeProjects.length > 0 && (
+                      <select
+                        value={linkedProjectId}
+                        onChange={(e) => setLinkedProjectId(e.target.value)}
+                        aria-label="Link task to project"
+                        className="h-10 rounded-full border border-input bg-surface px-3 text-xs text-ink"
+                      >
+                        <option value="">No project</option>
+                        {activeProjects.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.title}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={!taskFromDraft.trim() || creatingTask}
+                      className="h-10 px-4 shrink-0"
+                    >
+                      <CheckSquare className="w-3.5 h-3.5" />
+                      Save task
+                    </Button>
+                  </form>
+                )}
               </SpotlightCard>
             )}
           </div>

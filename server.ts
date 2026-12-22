@@ -2,6 +2,7 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import express from 'express';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
@@ -440,7 +441,11 @@ async function createServer() {
 
       const parsed = safeJsonParse<Record<string, unknown>>(interaction.output_text);
       if (!parsed || typeof parsed.reply !== 'string') {
-        res.status(502).json({ error: 'FORMA AI returned an unexpected discovery response. Please try again.' });
+        logAiAudit('/api/ai/architect/discover', req.verifiedUid, 502, startedAt);
+        res.status(502).json({
+          error: 'FORMA AI returned an unexpected discovery response. Please try again.',
+          code: 'unavailable',
+        });
         return;
       }
 
@@ -633,7 +638,11 @@ async function createServer() {
 
       const parsed = safeJsonParse<Record<string, unknown>>(interaction.output_text);
       if (!parsed || typeof parsed.summary !== 'string') {
-        res.status(502).json({ error: 'FORMA AI returned an unexpected response. Please try again.' });
+        logAiAudit('/api/ai/architect', req.verifiedUid, 502, startedAt);
+        res.status(502).json({
+          error: 'FORMA AI returned an unexpected response. Please try again.',
+          code: 'unavailable',
+        });
         return;
       }
 
@@ -817,7 +826,11 @@ async function createServer() {
         interaction.output_text
       );
       if (!parsed || typeof parsed.reply !== 'string') {
-        res.status(502).json({ error: 'FORMA AI returned an unexpected response. Please try again.' });
+        logAiAudit('/api/ai/assist', req.verifiedUid, 502, startedAt);
+        res.status(502).json({
+          error: 'FORMA AI returned an unexpected response. Please try again.',
+          code: 'unavailable',
+        });
         return;
       }
 
@@ -1073,12 +1086,19 @@ async function createServer() {
     }
   });
 
+  const httpServer = http.createServer(app);
+
   // Mount Vite middleware in dev or static dist/ in production
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: process.env.DISABLE_HMR !== 'true' },
+      server: {
+        middlewareMode: true,
+        // Attach HMR to the shared HTTP server when enabled so Vite does not
+        // bind a separate unproxied port (24678).
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -1092,7 +1112,7 @@ async function createServer() {
     }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`FORMA server running on http://0.0.0.0:${PORT}`);
   });
 }

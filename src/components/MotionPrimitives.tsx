@@ -33,9 +33,9 @@ interface MotionSurfaceProps {
 export function MotionSurface({ children, className = '', delay = 0 }: MotionSurfaceProps) {
   return (
     <motion.div
-      initial={{ opacity: 0, y: 18, scale: 0.985 }}
+      initial={{ opacity: 0, y: 12, scale: 0.99 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.48, delay, ease: MOTION_EASE }}
+      transition={{ duration: 0.28, delay, ease: MOTION_EASE }}
       className={className}
     >
       {children}
@@ -54,8 +54,8 @@ interface SpotlightCardProps {
 }
 
 /**
- * Rounded monochrome bento surface with real pointer-tracking radial sheen
- * and optional inverted obsidian/chalk polarity.
+ * Rounded monochrome bento surface with pointer-tracking radial sheen
+ * updated via CSS custom properties (zero React re-renders on mousemove).
  */
 export function SpotlightCard({
   children,
@@ -67,16 +67,32 @@ export function SpotlightCard({
   ariaLabel,
 }: SpotlightCardProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const [spot, setSpot] = useState({ x: 50, y: 50, active: false });
+  const spotRef = useRef<HTMLDivElement>(null);
+  const coarsePointerRef = useRef<boolean | null>(null);
+
+  const isCoarsePointer = () => {
+    if (coarsePointerRef.current === null && typeof window !== 'undefined') {
+      coarsePointerRef.current = Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+    }
+    return coarsePointerRef.current === true;
+  };
 
   const handleMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = ref.current?.getBoundingClientRect();
-    if (!rect) return;
-    setSpot({
-      x: ((e.clientX - rect.left) / rect.width) * 100,
-      y: ((e.clientY - rect.top) / rect.height) * 100,
-      active: true,
-    });
+    if (isCoarsePointer()) return;
+    const host = ref.current;
+    const spotEl = spotRef.current;
+    if (!host || !spotEl) return;
+    const rect = host.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const x = ((e.clientX - rect.left) / rect.width) * 100;
+    const y = ((e.clientY - rect.top) / rect.height) * 100;
+    spotEl.style.setProperty('--spot-x', `${x.toFixed(1)}%`);
+    spotEl.style.setProperty('--spot-y', `${y.toFixed(1)}%`);
+    spotEl.style.setProperty('--spot-opacity', '1');
+  };
+
+  const handleLeave = () => {
+    spotRef.current?.style.setProperty('--spot-opacity', '0');
   };
 
   const baseClasses = inverted
@@ -105,25 +121,26 @@ export function SpotlightCard({
   return (
     <motion.div
       ref={ref}
-      initial={{ opacity: 0, y: 20, scale: 0.985 }}
+      initial={{ opacity: 0, y: 12, scale: 0.99 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      whileHover={hoverLift ? { y: -4, scale: 1.005 } : undefined}
+      whileHover={hoverLift ? { y: -3, scale: 1.004 } : undefined}
       whileTap={onClick ? { scale: 0.985 } : undefined}
-      transition={{ duration: 0.45, delay, ease: MOTION_EASE }}
+      transition={{ duration: 0.26, delay, ease: MOTION_EASE }}
       onMouseMove={handleMove}
-      onMouseLeave={() => setSpot((s) => ({ ...s, active: false }))}
+      onMouseLeave={handleLeave}
       className={`relative overflow-hidden rounded-[32px] forma-card-shadow transition-colors [&>*:not([data-spotlight])]:relative [&>*:not([data-spotlight])]:z-[1] ${baseClasses} ${
         onClick ? 'cursor-pointer' : ''
       } ${className}`}
       {...interactiveProps}
     >
       <div
+        ref={spotRef}
         data-spotlight="true"
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-0 transition-opacity duration-300"
         style={{
-          opacity: spot.active ? 1 : 0,
-          background: `radial-gradient(420px circle at ${spot.x}% ${spot.y}%, ${spotlightColor}, transparent 68%)`,
+          opacity: 'var(--spot-opacity, 0)',
+          background: `radial-gradient(420px circle at var(--spot-x, 50%) var(--spot-y, 50%), ${spotlightColor}, transparent 68%)`,
         }}
       />
       {children}
@@ -319,7 +336,7 @@ export function AnimatedCounter({ value, suffix = '', className = '' }: Animated
 }
 
 /**
- * Animated route/view transition container for AnimatePresence mode="wait".
+ * Animated route/view transition container.
  */
 export function PageTransition({
   children,
@@ -330,10 +347,10 @@ export function PageTransition({
 }) {
   return (
     <motion.div
-      initial={{ opacity: 0, y: 14, scale: 0.992 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: -10, scale: 0.994 }}
-      transition={{ duration: 0.24, ease: MOTION_EASE }}
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -4 }}
+      transition={{ duration: 0.16, ease: MOTION_EASE }}
       className={className}
     >
       {children}
@@ -347,7 +364,7 @@ export function PageTransition({
 export function StaggerGrid({
   children,
   className = '',
-  stagger = 0.045,
+  stagger = 0.025,
 }: {
   children: React.ReactNode;
   className?: string;
@@ -378,12 +395,12 @@ export function StaggerItem({
   return (
     <motion.div
       variants={{
-        hidden: { opacity: 0, y: 14, scale: 0.985 },
+        hidden: { opacity: 0, y: 10, scale: 0.99 },
         visible: {
           opacity: 1,
           y: 0,
           scale: 1,
-          transition: { duration: 0.36, ease: MOTION_EASE },
+          transition: { duration: 0.24, ease: MOTION_EASE },
         },
       }}
       className={className}

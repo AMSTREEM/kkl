@@ -35,7 +35,7 @@ import {
   requestEnvironmentArchitecture,
 } from '../../core/aiClient';
 import { FEEDBACK_TONE_OPTIONS } from '../../core/feedback';
-import { MOTION_EASE, MOTION_SPRING } from '../MotionPrimitives';
+import { MOTION_EASE } from '../MotionPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
@@ -174,13 +174,28 @@ export function EnvironmentArchitectFullScreen({
   const [capturedFirst, setCapturedFirst] = useState(false);
   const [capturingFirst, setCapturingFirst] = useState(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const mountedRef = useRef(true);
+  const buildTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      buildTimersRef.current.forEach((t) => window.clearTimeout(t));
+      buildTimersRef.current = [];
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
     let active = true;
-    void checkAiHealth().then((status) => {
-      if (active) setAiConfigured(status.aiConfigured);
-    });
+    void checkAiHealth()
+      .then((status) => {
+        if (active) setAiConfigured(status.aiConfigured);
+      })
+      .catch(() => {
+        if (active) setAiConfigured(false);
+      });
     return () => {
       active = false;
     };
@@ -350,9 +365,22 @@ export function EnvironmentArchitectFullScreen({
     const allCapIds = CAPABILITY_CATALOG.map((c) => c.id);
     const disableCapabilities = allCapIds.filter((id) => !approvedCaps.includes(id));
 
-    const timer1 = window.setTimeout(() => setBuildStepIdx(1), 420);
-    const timer2 = window.setTimeout(() => setBuildStepIdx(2), 840);
-    const timer3 = window.setTimeout(() => setBuildStepIdx(3), 1200);
+    const clearBuildTimers = () => {
+      buildTimersRef.current.forEach((t) => window.clearTimeout(t));
+      buildTimersRef.current = [];
+    };
+    clearBuildTimers();
+
+    const timer1 = window.setTimeout(() => {
+      if (mountedRef.current) setBuildStepIdx(1);
+    }, 420);
+    const timer2 = window.setTimeout(() => {
+      if (mountedRef.current) setBuildStepIdx(2);
+    }, 840);
+    const timer3 = window.setTimeout(() => {
+      if (mountedRef.current) setBuildStepIdx(3);
+    }, 1200);
+    buildTimersRef.current = [timer1, timer2, timer3];
 
     try {
       const ok = await onApplyEnvironment({
@@ -368,9 +396,8 @@ export function EnvironmentArchitectFullScreen({
         markArchitectCompleted: true,
       });
 
-      window.clearTimeout(timer1);
-      window.clearTimeout(timer2);
-      window.clearTimeout(timer3);
+      clearBuildTimers();
+      if (!mountedRef.current) return;
 
       if (!ok) {
         setBuildError(
@@ -379,11 +406,13 @@ export function EnvironmentArchitectFullScreen({
         return;
       }
       setBuildStepIdx(BUILD_STEPS.length);
-      window.setTimeout(() => setStage('welcome'), 480);
+      const welcomeTimer = window.setTimeout(() => {
+        if (mountedRef.current) setStage('welcome');
+      }, 480);
+      buildTimersRef.current = [welcomeTimer];
     } catch (err) {
-      window.clearTimeout(timer1);
-      window.clearTimeout(timer2);
-      window.clearTimeout(timer3);
+      clearBuildTimers();
+      if (!mountedRef.current) return;
       setBuildError(err instanceof Error ? err.message : 'Unable to save your environment.');
     }
   };
@@ -445,7 +474,7 @@ export function EnvironmentArchitectFullScreen({
           </div>
 
           {/* Top studio header */}
-          <header className="relative z-10 shrink-0 px-4 sm:px-8 h-16 border-b border-rule bg-canvas/90 backdrop-blur-md flex items-center justify-between gap-4">
+          <header className="relative z-10 shrink-0 px-4 sm:px-8 h-16 border-b border-rule bg-canvas/96 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
               <span className="h-8 w-8 rounded-full bg-accent text-accent-ink inline-flex items-center justify-center shrink-0">
                 <Sparkles className="w-3.5 h-3.5" />
@@ -466,7 +495,7 @@ export function EnvironmentArchitectFullScreen({
                 <div key={s} className="flex items-center gap-2">
                   <span
                     className={cn(
-                      'h-2 rounded-full transition-all duration-300',
+                      'h-2 rounded-full transition-[width,background-color] duration-300',
                       idx === currentStageIndex
                         ? 'w-6 bg-accent'
                         : idx < currentStageIndex
@@ -1424,11 +1453,9 @@ export function EnvironmentArchitectFullScreen({
                         const active = idx === buildStepIdx && !buildError;
                         return (
                           <li key={label} className="flex items-center gap-3 text-xs">
-                            <motion.span
-                              layout
-                              transition={MOTION_SPRING}
+                            <span
                               className={cn(
-                                'h-5 w-5 rounded-full flex items-center justify-center border shrink-0',
+                                'h-5 w-5 rounded-full flex items-center justify-center border shrink-0 transition-colors duration-200',
                                 done
                                   ? 'bg-accent border-accent text-accent-ink'
                                   : active
@@ -1441,7 +1468,7 @@ export function EnvironmentArchitectFullScreen({
                               ) : active ? (
                                 <Loader2 className="w-3 h-3 animate-spin" />
                               ) : null}
-                            </motion.span>
+                            </span>
                             <span className={done ? 'text-ink font-medium' : 'text-ink-secondary'}>
                               {label}
                             </span>
@@ -1451,11 +1478,14 @@ export function EnvironmentArchitectFullScreen({
                     </ul>
 
                     {buildError && (
-                      <div className="flex items-center justify-center gap-3">
+                      <div className="flex flex-wrap items-center justify-center gap-2.5">
                         <Button variant="outline" onClick={() => setStage('approval')}>
                           Back to approval
                         </Button>
                         <Button onClick={() => void handleBuildEnvironment()}>Try again</Button>
+                        <Button variant="ghost" onClick={onClose}>
+                          Continue on this device
+                        </Button>
                       </div>
                     )}
                   </motion.section>

@@ -13,6 +13,7 @@ import {
   Pencil,
   Plus,
   Search,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -47,9 +48,8 @@ import {
   SlidingPillTabs,
   SpotlightCard,
   SpringProgressBar,
-  TACTILE_SPRING,
 } from '../MotionPrimitives';
-import { EmptyState, LoadMoreBar, MiniRing, SectionHeading } from './OsPrimitives';
+import { ConfirmActionDialog, EmptyState, LoadMoreBar, MiniRing, SectionHeading } from './OsPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
@@ -73,6 +73,7 @@ interface WorkViewProps {
   activeTab: WorkTab;
   onChangeTab: (tab: WorkTab) => void;
   hideTabs?: boolean;
+  focusedRecordId?: string | null;
   projects: ProjectOrGoal[];
   tasks: TaskItem[];
   events: OsCalendarEvent[];
@@ -130,6 +131,7 @@ export function WorkView({
   activeTab,
   onChangeTab,
   hideTabs = false,
+  focusedRecordId,
   projects,
   tasks,
   events,
@@ -176,6 +178,8 @@ export function WorkView({
   const [taskDomainFilter, setTaskDomainFilter] = useState<DomainType | 'all'>('all');
   const [taskStatusFilter, setTaskStatusFilter] = useState<TaskStatus | 'open' | 'all'>('all');
   const [taskProjectFilter, setTaskProjectFilter] = useState<string>('all');
+  const [taskOptionsOpen, setTaskOptionsOpen] = useState(false);
+  const [taskFiltersOpen, setTaskFiltersOpen] = useState(false);
   const [quickTaskTitle, setQuickTaskTitle] = useState('');
   const [quickTaskPriority, setQuickTaskPriority] = useState<TaskPriority>('normal');
   const [quickTaskDomain, setQuickTaskDomain] = useState<DomainType>('life');
@@ -186,6 +190,8 @@ export function WorkView({
   const [editingTaskTitle, setEditingTaskTitle] = useState('');
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<{ kind: 'project' | 'task'; id: string; title: string } | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
 
   // Calendar state
   const [calMode, setCalMode] = useState<CalendarMode>('month');
@@ -248,12 +254,56 @@ export function WorkView({
   const monthGrid = useMemo(() => buildMonthGrid(calAnchor), [calAnchor]);
   const weekDays = useMemo(() => getWeekDays(calAnchor), [calAnchor]);
 
-  const itemsForDate = (iso: string) => {
-    const dayEvts = events.filter((e) => e.date === iso);
-    const dayTasks = tasks.filter((t) => t.dueDate === iso);
-    const dayHabits = habits.filter((h) => h.completedDates.includes(iso));
-    return { dayEvts, dayTasks, dayHabits };
-  };
+  const projectTitleById = useMemo(
+    () => new Map(projects.map((p) => [p.id, p.title])),
+    [projects]
+  );
+  const courseCodeById = useMemo(
+    () => new Map(courses.map((c) => [c.id, c.code])),
+    [courses]
+  );
+  const clientCompanyById = useMemo(
+    () => new Map(clients.map((cl) => [cl.id, cl.company])),
+    [clients]
+  );
+  const linkedTasksCountByProject = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const t of tasks) {
+      if (t.projectId) counts.set(t.projectId, (counts.get(t.projectId) ?? 0) + 1);
+    }
+    return counts;
+  }, [tasks]);
+
+  const calendarItemsByDate = useMemo(() => {
+    const evtsMap = new Map<string, OsCalendarEvent[]>();
+    for (const e of events) {
+      const list = evtsMap.get(e.date);
+      if (list) list.push(e);
+      else evtsMap.set(e.date, [e]);
+    }
+    const tasksMap = new Map<string, TaskItem[]>();
+    for (const t of tasks) {
+      if (!t.dueDate) continue;
+      const list = tasksMap.get(t.dueDate);
+      if (list) list.push(t);
+      else tasksMap.set(t.dueDate, [t]);
+    }
+    const habitsMap = new Map<string, HabitItem[]>();
+    for (const h of habits) {
+      for (const iso of h.completedDates) {
+        const list = habitsMap.get(iso);
+        if (list) list.push(h);
+        else habitsMap.set(iso, [h]);
+      }
+    }
+    return { evtsMap, tasksMap, habitsMap };
+  }, [events, tasks, habits]);
+
+  const itemsForDate = (iso: string) => ({
+    dayEvts: calendarItemsByDate.evtsMap.get(iso) ?? [],
+    dayTasks: calendarItemsByDate.tasksMap.get(iso) ?? [],
+    dayHabits: calendarItemsByDate.habitsMap.get(iso) ?? [],
+  });
 
   const openNewEventModal = (dateIso: string = calAnchor) => {
     setEditingEvt(null);
@@ -426,6 +476,25 @@ export function WorkView({
     [tasks, todayIso]
   );
 
+  const activeAdvancedFilterCount =
+    (taskStatusFilter !== 'all' && taskLayout === 'list' ? 1 : 0) +
+    (taskDomainFilter !== 'all' ? 1 : 0) +
+    (taskProjectFilter !== 'all' ? 1 : 0);
+
+  const handleConfirmDelete = async () => {
+    if (!confirmDelete || deletingBusy) return;
+    setDeletingBusy(true);
+    try {
+      const ok =
+        confirmDelete.kind === 'project'
+          ? await onDeleteProject(confirmDelete.id)
+          : await onDeleteTask(confirmDelete.id);
+      if (ok) setConfirmDelete(null);
+    } finally {
+      setDeletingBusy(false);
+    }
+  };
+
   return (
     <div>
       <SectionHeading
@@ -450,15 +519,13 @@ export function WorkView({
         }
       />
 
-      <AnimatePresence mode="wait" initial={false}>
         {/* PROJECTS TAB */}
         {activeTab === 'projects' && (
           <motion.div
             key="tab-projects"
-            initial={{ opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.2, ease: MOTION_EASE }}
+            transition={{ duration: 0.16, ease: MOTION_EASE }}
           >
             <div data-tour="work-projects" className="flex flex-wrap items-center justify-between gap-3 mb-5">
               <SlidingPillTabs
@@ -492,11 +559,17 @@ export function WorkView({
                 {filteredProjects.map((proj) => {
                   const progress = calculateProjectProgress(proj, tasks) ?? 0;
                   const stepIds = getProjectActionStepIds(proj);
-                  const linkedTasks = tasks.filter((t) => t.projectId === proj.id);
+                  const linkedTasksCount = linkedTasksCountByProject.get(proj.id) ?? 0;
                   const dLeft = daysUntilIso(proj.dueDate, todayIso);
                   return (
-                    <motion.div key={proj.id} layout transition={TACTILE_SPRING}>
-                      <SpotlightCard hoverLift className="p-6 h-full flex flex-col justify-between gap-4">
+                    <div key={proj.id}>
+                      <SpotlightCard
+                        hoverLift
+                        className={cn(
+                          'p-6 h-full flex flex-col justify-between gap-4',
+                          focusedRecordId === proj.id && 'ring-2 ring-accent'
+                        )}
+                      >
                         <div>
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0 flex-1">
@@ -512,7 +585,7 @@ export function WorkView({
                                 size="icon"
                                 className="h-8 w-8 text-ink-muted hover:text-danger shrink-0"
                                 aria-label={`Delete ${proj.title}`}
-                                onClick={() => void onDeleteProject(proj.id)}
+                                onClick={() => setConfirmDelete({ kind: 'project', id: proj.id, title: proj.title })}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </Button>
@@ -543,9 +616,8 @@ export function WorkView({
                                 const checked = (proj.completedActionStepIds ?? []).includes(sid);
                                 return (
                                   <li key={sid}>
-                                    <motion.button
+                                    <button
                                       type="button"
-                                      whileTap={{ scale: 0.985 }}
                                       onClick={() => {
                                         const current = proj.completedActionStepIds ?? [];
                                         const nextIds = checked
@@ -557,7 +629,7 @@ export function WorkView({
                                           completedActionStepIds: nextIds,
                                         });
                                       }}
-                                      className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-xl bg-canvas hover:bg-surface-muted transition-colors cursor-pointer"
+                                      className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-xl bg-canvas hover:bg-surface-muted transition-[transform,colors] active:scale-[0.985] cursor-pointer"
                                     >
                                       <span
                                         className={cn(
@@ -570,7 +642,7 @@ export function WorkView({
                                       <span className={cn('text-xs transition-colors', checked ? 'line-through text-ink-muted' : 'text-ink')}>
                                         {step}
                                       </span>
-                                    </motion.button>
+                                    </button>
                                   </li>
                                 );
                               })}
@@ -604,7 +676,7 @@ export function WorkView({
 
                         <div className="pt-3 border-t border-rule flex flex-wrap items-center justify-between gap-2">
                           <span className="font-mono text-[10px] text-ink-muted">
-                            {linkedTasks.length} linked task{linkedTasks.length === 1 ? '' : 's'}
+                            {linkedTasksCount} linked task{linkedTasksCount === 1 ? '' : 's'}
                             {proj.dueDate ? ` · Due ${proj.dueDate}` : ''}
                             {dLeft !== null && proj.status !== 'completed' && (
                               <span className={cn('ml-1', dLeft < 0 ? 'text-danger font-semibold' : '')}>
@@ -627,7 +699,7 @@ export function WorkView({
                           </select>
                         </div>
                       </SpotlightCard>
-                    </motion.div>
+                    </div>
                   );
                 })}
               </div>
@@ -646,167 +718,197 @@ export function WorkView({
         {activeTab === 'tasks' && (
           <motion.div
             key="tab-tasks"
-            initial={{ opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.2, ease: MOTION_EASE }}
+            transition={{ duration: 0.16, ease: MOTION_EASE }}
             className="space-y-4"
           >
             <div data-tour="work-tasks">
-            <SpotlightCard className="p-5">
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+            <SpotlightCard className="p-4 sm:p-5">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 <Input
                   value={quickTaskTitle}
                   onChange={(e) => setQuickTaskTitle(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && void handleAddTask()}
-                  placeholder="Add a concrete next action…"
-                  className="md:col-span-4"
+                  placeholder="Add a task & press Enter…"
+                  className="flex-1"
                   aria-label="New task title"
                 />
-                <select
-                  value={quickTaskPriority}
-                  onChange={(e) => setQuickTaskPriority(e.target.value as TaskPriority)}
-                  className={cn(SELECT_CLS, 'md:col-span-2')}
-                  aria-label="Task priority"
-                >
-                  <option value="now">Now</option>
-                  <option value="high">High</option>
-                  <option value="normal">Normal</option>
-                  <option value="quick">Quick</option>
-                </select>
-                <select
-                  value={quickTaskDomain}
-                  onChange={(e) => setQuickTaskDomain(e.target.value as DomainType)}
-                  className={cn(SELECT_CLS, 'md:col-span-2')}
-                  aria-label="Task domain"
-                >
-                  <option value="life">Life</option>
-                  <option value="student">Academics</option>
-                  <option value="agency">Agency</option>
-                </select>
-                <Input
-                  type="date"
-                  value={quickTaskDue}
-                  onChange={(e) => setQuickTaskDue(e.target.value)}
-                  className="md:col-span-2"
-                  aria-label="Task due date"
-                />
-                <Button onClick={() => void handleAddTask()} disabled={!quickTaskTitle.trim()} className="md:col-span-2">
-                  <Plus className="w-3.5 h-3.5" />
-                  Add Task
-                </Button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setTaskOptionsOpen((v) => !v)}
+                    className="h-10 px-3.5"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    Options
+                  </Button>
+                  <Button onClick={() => void handleAddTask()} disabled={!quickTaskTitle.trim()} className="h-10">
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Task
+                  </Button>
+                </div>
               </div>
-              <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">
-                <label className="inline-flex items-center gap-1.5 text-ink-secondary cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={quickTaskExam}
-                    onChange={(e) => setQuickTaskExam(e.target.checked)}
+
+              {taskOptionsOpen && (
+                <div className="mt-3 pt-3 border-t border-rule grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <select
+                    value={quickTaskPriority}
+                    onChange={(e) => setQuickTaskPriority(e.target.value as TaskPriority)}
+                    className={SELECT_CLS}
+                    aria-label="Task priority"
+                  >
+                    <option value="now">Now</option>
+                    <option value="high">High</option>
+                    <option value="normal">Normal</option>
+                    <option value="quick">Quick</option>
+                  </select>
+                  <select
+                    value={quickTaskDomain}
+                    onChange={(e) => setQuickTaskDomain(e.target.value as DomainType)}
+                    className={SELECT_CLS}
+                    aria-label="Task domain"
+                  >
+                    <option value="life">Life</option>
+                    <option value="student">Academics</option>
+                    <option value="agency">Agency</option>
+                  </select>
+                  <Input
+                    type="date"
+                    value={quickTaskDue}
+                    onChange={(e) => setQuickTaskDue(e.target.value)}
+                    aria-label="Task due date"
                   />
-                  Mark as Exam
-                </label>
-                <select
-                  value={quickTaskProject}
-                  onChange={(e) => setQuickTaskProject(e.target.value)}
-                  className="h-8 rounded-full border border-rule bg-canvas px-3 text-[11px] text-ink"
-                  aria-label="Link task to project"
-                >
-                  <option value="">No linked project</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  <select
+                    value={quickTaskProject}
+                    onChange={(e) => setQuickTaskProject(e.target.value)}
+                    className={SELECT_CLS}
+                    aria-label="Link task to project"
+                  >
+                    <option value="">No project</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="col-span-2 sm:col-span-4 inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer pt-0.5">
+                    <input
+                      type="checkbox"
+                      checked={quickTaskExam}
+                      onChange={(e) => setQuickTaskExam(e.target.checked)}
+                    />
+                    Mark as Exam
+                  </label>
+                </div>
+              )}
             </SpotlightCard>
             </div>
 
             {/* Filter + Search + List/Board Switcher */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <Input
-                    value={taskSearch}
-                    onChange={(e) => setTaskSearch(e.target.value)}
-                    placeholder="Search tasks…"
-                    className="h-9 pl-8 w-44 sm:w-52 text-xs"
-                    aria-label="Search tasks"
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Input
+                      value={taskSearch}
+                      onChange={(e) => setTaskSearch(e.target.value)}
+                      placeholder="Search tasks…"
+                      className="h-9 pl-8 w-44 sm:w-52 text-xs"
+                      aria-label="Search tasks"
+                    />
+                  </div>
+                  <SlidingPillTabs
+                    layoutId="forma-task-quickfilter"
+                    size="sm"
+                    value={taskQuickFilter}
+                    onChange={setTaskQuickFilter}
+                    options={[
+                      { id: 'all', label: 'All' },
+                      { id: 'today', label: 'Today' },
+                      { id: 'overdue', label: 'Overdue', badge: overdueCount > 0 ? overdueCount : undefined },
+                      { id: 'exams', label: 'Exams' },
+                    ]}
                   />
+                  <button
+                    type="button"
+                    onClick={() => setTaskFiltersOpen((v) => !v)}
+                    className={cn(
+                      'h-9 px-3 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors',
+                      taskFiltersOpen || activeAdvancedFilterCount > 0
+                        ? 'bg-accent text-accent-ink border-accent'
+                        : 'bg-surface text-ink-secondary border-rule hover:text-ink'
+                    )}
+                  >
+                    <SlidersHorizontal className="w-3 h-3" />
+                    Filters{activeAdvancedFilterCount > 0 ? ` (${activeAdvancedFilterCount})` : ''}
+                  </button>
                 </div>
+
                 <SlidingPillTabs
-                  layoutId="forma-task-quickfilter"
+                  layoutId="forma-task-layout-pill"
                   size="sm"
-                  value={taskQuickFilter}
-                  onChange={setTaskQuickFilter}
+                  value={taskLayout}
+                  onChange={setTaskLayout}
                   options={[
-                    { id: 'all', label: 'All' },
-                    { id: 'today', label: 'Today' },
-                    { id: 'overdue', label: 'Overdue', badge: overdueCount > 0 ? overdueCount : undefined },
-                    { id: 'exams', label: 'Exams' },
+                    { id: 'list', label: 'List', icon: ListTodo },
+                    { id: 'board', label: 'Board', icon: Columns3 },
                   ]}
                 />
-                {taskLayout === 'list' && (
-                  <select
-                    value={taskStatusFilter}
-                    onChange={(e) => setTaskStatusFilter(e.target.value as TaskStatus | 'open' | 'all')}
-                    className={cn(SELECT_CLS, 'h-9')}
-                    aria-label="Filter by task status"
-                  >
-                    <option value="all">All Statuses</option>
-                    <option value="open">Open Only</option>
-                    <option value="todo">To Do</option>
-                    <option value="doing">In Progress</option>
-                    <option value="done">Completed</option>
-                  </select>
-                )}
-                <select
-                  value={taskDomainFilter}
-                  onChange={(e) => setTaskDomainFilter(e.target.value as DomainType | 'all')}
-                  className={cn(SELECT_CLS, 'h-9')}
-                  aria-label="Filter by task domain"
-                >
-                  <option value="all">All Domains</option>
-                  <option value="life">Life</option>
-                  <option value="student">Academics</option>
-                  <option value="agency">Agency</option>
-                </select>
-                <select
-                  value={taskProjectFilter}
-                  onChange={(e) => setTaskProjectFilter(e.target.value)}
-                  className={cn(SELECT_CLS, 'h-9')}
-                  aria-label="Filter by project"
-                >
-                  <option value="all">All Projects</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.title}
-                    </option>
-                  ))}
-                </select>
               </div>
 
-              <SlidingPillTabs
-                layoutId="forma-task-layout-pill"
-                size="sm"
-                value={taskLayout}
-                onChange={setTaskLayout}
-                options={[
-                  { id: 'list', label: 'List', icon: ListTodo },
-                  { id: 'board', label: 'Board', icon: Columns3 },
-                ]}
-              />
+              {taskFiltersOpen && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {taskLayout === 'list' && (
+                    <select
+                      value={taskStatusFilter}
+                      onChange={(e) => setTaskStatusFilter(e.target.value as TaskStatus | 'open' | 'all')}
+                      className={cn(SELECT_CLS, 'h-9')}
+                      aria-label="Filter by task status"
+                    >
+                      <option value="all">All Statuses</option>
+                      <option value="open">Open Only</option>
+                      <option value="todo">To Do</option>
+                      <option value="doing">In Progress</option>
+                      <option value="done">Completed</option>
+                    </select>
+                  )}
+                  <select
+                    value={taskDomainFilter}
+                    onChange={(e) => setTaskDomainFilter(e.target.value as DomainType | 'all')}
+                    className={cn(SELECT_CLS, 'h-9')}
+                    aria-label="Filter by task domain"
+                  >
+                    <option value="all">All Domains</option>
+                    <option value="life">Life</option>
+                    <option value="student">Academics</option>
+                    <option value="agency">Agency</option>
+                  </select>
+                  <select
+                    value={taskProjectFilter}
+                    onChange={(e) => setTaskProjectFilter(e.target.value)}
+                    className={cn(SELECT_CLS, 'h-9')}
+                    aria-label="Filter by project"
+                  >
+                    <option value="all">All Projects</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
-            <AnimatePresence mode="wait" initial={false}>
               {taskLayout === 'list' ? (
                 <motion.div
                   key="task-list"
-                  initial={{ opacity: 0, y: 6 }}
+                  initial={{ opacity: 0, y: 5 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.16 }}
+                  transition={{ duration: 0.14 }}
                 >
                   {filteredTasks.length === 0 ? (
                     <EmptyState
@@ -816,22 +918,22 @@ export function WorkView({
                   ) : (
                     <SpotlightCard className="divide-y divide-rule overflow-hidden">
                       {filteredTasks.map((t) => {
-                        const projName = t.projectId ? projects.find((p) => p.id === t.projectId)?.title : null;
-                        const courseName = t.courseId ? courses.find((c) => c.id === t.courseId)?.code : null;
-                        const clientName = t.clientId ? clients.find((c) => c.id === t.clientId)?.company : null;
+                        const projName = t.projectId ? projectTitleById.get(t.projectId) ?? null : null;
+                        const courseName = t.courseId ? courseCodeById.get(t.courseId) ?? null : null;
+                        const clientName = t.clientId ? clientCompanyById.get(t.clientId) ?? null : null;
                         const isOverdue = t.status !== 'done' && Boolean(t.dueDate) && t.dueDate < todayIso;
                         const isEditing = editingTaskId === t.id;
                         return (
-                          <motion.div
+                          <div
                             key={t.id}
-                            layout
-                            transition={TACTILE_SPRING}
-                            className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                            className={cn(
+                              'p-4 flex items-center justify-between gap-3',
+                              focusedRecordId === t.id && 'bg-surface-elevated ring-1 ring-accent/50'
+                            )}
                           >
                             <div className="flex items-start gap-3 min-w-0 flex-1">
-                              <motion.button
+                              <button
                                 type="button"
-                                whileTap={{ scale: 0.84 }}
                                 onClick={() =>
                                   void onSetTaskStatus(
                                     t.id,
@@ -840,7 +942,7 @@ export function WorkView({
                                 }
                                 aria-label={`Cycle status for ${t.title}`}
                                 className={cn(
-                                  'mt-0.5 w-5 h-5 rounded-full border flex items-center justify-center shrink-0 cursor-pointer transition-colors',
+                                  'mt-0.5 w-5 h-5 rounded-full border flex items-center justify-center shrink-0 cursor-pointer transition-[transform,colors] active:scale-[0.84]',
                                   t.status === 'done'
                                     ? 'bg-accent border-accent text-accent-ink'
                                     : t.status === 'doing'
@@ -850,7 +952,7 @@ export function WorkView({
                               >
                                 {t.status === 'done' && <AnimatedCheck checked className="w-3 h-3" />}
                                 {t.status === 'doing' && <span className="w-2 h-2 rounded-full bg-accent" />}
-                              </motion.button>
+                              </button>
                               <div className="min-w-0 flex-1">
                                 {isEditing ? (
                                   <Input
@@ -926,28 +1028,37 @@ export function WorkView({
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                              <select
-                                value={t.status}
-                                aria-label={`Set status for ${t.title}`}
-                                onChange={(e) => void onUpdateTask({ ...t, status: e.target.value as TaskStatus })}
-                                className="h-8 rounded-full border border-rule bg-canvas px-3 text-[11px] text-ink"
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void onSetTaskStatus(
+                                    t.id,
+                                    t.status === 'todo' ? 'doing' : t.status === 'doing' ? 'done' : 'todo'
+                                  )
+                                }
+                                className={cn(
+                                  'px-2.5 py-1 rounded-full font-mono text-[10px] uppercase border cursor-pointer transition-colors',
+                                  t.status === 'done'
+                                    ? 'bg-accent text-accent-ink border-accent'
+                                    : t.status === 'doing'
+                                    ? 'bg-surface-elevated border-rule-strong text-ink'
+                                    : 'bg-canvas border-rule text-ink-secondary hover:text-ink'
+                                )}
                               >
-                                <option value="todo">To Do</option>
-                                <option value="doing">Doing</option>
-                                <option value="done">Done</option>
-                              </select>
+                                {t.status === 'doing' ? 'Doing' : t.status === 'done' ? 'Done' : 'To Do'}
+                              </button>
                               <Button
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-ink-muted hover:text-danger"
                                 aria-label={`Delete ${t.title}`}
-                                onClick={() => void onDeleteTask(t.id)}
+                                onClick={() => setConfirmDelete({ kind: 'task', id: t.id, title: t.title })}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </Button>
                             </div>
-                          </motion.div>
+                          </div>
                         );
                       })}
                     </SpotlightCard>
@@ -956,10 +1067,9 @@ export function WorkView({
               ) : (
                 <motion.div
                   key="task-board"
-                  initial={{ opacity: 0, y: 6 }}
+                  initial={{ opacity: 0, y: 5 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.16 }}
+                  transition={{ duration: 0.14 }}
                   className="grid grid-cols-1 md:grid-cols-3 gap-4"
                 >
                   {KANBAN_COLUMNS.map((col, colIdx) => {
@@ -1003,15 +1113,13 @@ export function WorkView({
                               const nextCol = colIdx < KANBAN_COLUMNS.length - 1 ? KANBAN_COLUMNS[colIdx + 1].id : null;
                               const isOverdue = t.status !== 'done' && Boolean(t.dueDate) && t.dueDate < todayIso;
                               return (
-                                <motion.div
+                                <div
                                   key={t.id}
-                                  layout
-                                  transition={TACTILE_SPRING}
                                   draggable
                                   onDragStart={(e) => {
                                     setDraggedTaskId(t.id);
-                                    if ('dataTransfer' in e && e.dataTransfer) {
-                                      (e.dataTransfer as DataTransfer).setData('text/plain', t.id);
+                                    if (e.dataTransfer) {
+                                      e.dataTransfer.setData('text/plain', t.id);
                                     }
                                   }}
                                   onDragEnd={() => {
@@ -1026,11 +1134,11 @@ export function WorkView({
                                     </p>
                                     <button
                                       type="button"
-                                      onClick={() => void onDeleteTask(t.id)}
+                                      onClick={() => setConfirmDelete({ kind: 'task', id: t.id, title: t.title })}
                                       aria-label={`Delete ${t.title}`}
-                                      className="text-ink-muted hover:text-danger shrink-0 cursor-pointer"
+                                      className="w-7 h-7 rounded-full flex items-center justify-center text-ink-muted hover:text-danger shrink-0 cursor-pointer"
                                     >
-                                      <Trash2 className="w-3 h-3" />
+                                      <Trash2 className="w-3.5 h-3.5" />
                                     </button>
                                   </div>
                                   <div className="flex items-center justify-between gap-2">
@@ -1042,15 +1150,15 @@ export function WorkView({
                                         </span>
                                       )}
                                     </p>
-                                    <div className="flex items-center gap-1 shrink-0">
+                                    <div className="flex items-center gap-1.5 shrink-0">
                                       {prevCol && (
                                         <button
                                           type="button"
                                           onClick={() => void onSetTaskStatus(t.id, prevCol)}
                                           aria-label={`Move ${t.title} back to ${prevCol}`}
-                                          className="w-6 h-6 rounded-full border border-rule bg-canvas flex items-center justify-center text-ink-secondary hover:text-ink cursor-pointer"
+                                          className="w-8 h-8 rounded-full border border-rule bg-canvas flex items-center justify-center text-ink-secondary hover:text-ink cursor-pointer"
                                         >
-                                          <ArrowLeft className="w-3 h-3" />
+                                          <ArrowLeft className="w-3.5 h-3.5" />
                                         </button>
                                       )}
                                       {nextCol && (
@@ -1058,14 +1166,14 @@ export function WorkView({
                                           type="button"
                                           onClick={() => void onSetTaskStatus(t.id, nextCol)}
                                           aria-label={`Move ${t.title} forward to ${nextCol}`}
-                                          className="w-6 h-6 rounded-full border border-rule bg-canvas flex items-center justify-center text-ink-secondary hover:bg-accent hover:text-accent-ink hover:border-accent transition-colors cursor-pointer"
+                                          className="w-8 h-8 rounded-full border border-rule bg-canvas flex items-center justify-center text-ink-secondary hover:bg-accent hover:text-accent-ink hover:border-accent transition-colors cursor-pointer"
                                         >
-                                          <ArrowRight className="w-3 h-3" />
+                                          <ArrowRight className="w-3.5 h-3.5" />
                                         </button>
                                       )}
                                     </div>
                                   </div>
-                                </motion.div>
+                                </div>
                               );
                             })}
                           </div>
@@ -1075,7 +1183,6 @@ export function WorkView({
                   })}
                 </motion.div>
               )}
-            </AnimatePresence>
 
             <LoadMoreBar label="tasks" loadedCount={tasks.length} pageState={tasksPage} onLoadMore={onLoadMoreTasks} />
           </motion.div>
@@ -1085,10 +1192,9 @@ export function WorkView({
         {activeTab === 'calendar' && (
           <motion.div
             key="tab-calendar"
-            initial={{ opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.2, ease: MOTION_EASE }}
+            transition={{ duration: 0.16, ease: MOTION_EASE }}
             className="space-y-4"
           >
             <div data-tour="work-calendar" className="flex flex-wrap items-center justify-between gap-3">
@@ -1127,13 +1233,11 @@ export function WorkView({
               </div>
             </div>
 
-            <AnimatePresence mode="wait" initial={false}>
               <motion.div
                 key={`${calMode}-${calAnchor}`}
-                initial={{ opacity: 0, x: calDirection * 18 }}
+                initial={{ opacity: 0, x: calDirection * 12 }}
                 animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: calDirection * -14 }}
-                transition={{ duration: 0.2, ease: MOTION_EASE }}
+                transition={{ duration: 0.15, ease: MOTION_EASE }}
               >
                 {calMode === 'month' && (
                   <div className="space-y-4">
@@ -1178,9 +1282,9 @@ export function WorkView({
                                     openNewEventModal(cell.iso);
                                   }}
                                   aria-label={`Add event on ${cell.iso}`}
-                                  className="text-ink-muted hover:text-ink cursor-pointer"
+                                  className="w-7 h-7 rounded-full flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-muted transition-colors cursor-pointer"
                                 >
-                                  <Plus className="w-3 h-3" />
+                                  <Plus className="w-3.5 h-3.5" />
                                 </button>
                               </div>
                               {dayEvts.slice(0, 2).map((evt) => (
@@ -1414,7 +1518,6 @@ export function WorkView({
                   </SpotlightCard>
                 )}
               </motion.div>
-            </AnimatePresence>
 
             <LoadMoreBar
               label="calendar events"
@@ -1424,7 +1527,6 @@ export function WorkView({
             />
           </motion.div>
         )}
-      </AnimatePresence>
 
       {/* New Project Modal */}
       <Dialog open={projectModalOpen} onOpenChange={setProjectModalOpen}>
@@ -1601,6 +1703,19 @@ export function WorkView({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmActionDialog
+        open={Boolean(confirmDelete)}
+        title={confirmDelete?.kind === 'project' ? 'Delete project?' : 'Delete task?'}
+        description={
+          confirmDelete
+            ? `Remove "${confirmDelete.title}" permanently from Organise?`
+            : ''
+        }
+        busy={deletingBusy}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setConfirmDelete(null)}
+      />
     </div>
   );
 }

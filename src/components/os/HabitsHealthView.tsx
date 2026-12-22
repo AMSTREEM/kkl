@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
-import { Activity, Check, Flame, HeartPulse, Plus, Trash2, X } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { Activity, BarChart3, Check, ChevronDown, ChevronUp, Flame, HeartPulse, Plus, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -18,8 +18,8 @@ import {
   computeHabitStreak,
   toLocalIsoDate,
 } from '../../core/osEngine';
-import { MOTION_EASE, SlidingPillTabs, SpotlightCard, TACTILE_SPRING } from '../MotionPrimitives';
-import { EmptyState, LoadMoreBar, SectionHeading } from './OsPrimitives';
+import { MOTION_EASE, SlidingPillTabs, SpotlightCard } from '../MotionPrimitives';
+import { ConfirmActionDialog, EmptyState, LoadMoreBar, SectionHeading } from './OsPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
@@ -32,6 +32,7 @@ interface HabitsHealthViewProps {
   activeTab: HabitsTab;
   onChangeTab: (tab: HabitsTab) => void;
   hideTabs?: boolean;
+  focusedRecordId?: string | null;
   habits: HabitItem[];
   tasks: TaskItem[];
   vault: VaultEntry[];
@@ -73,6 +74,7 @@ export function HabitsHealthView({
   activeTab,
   onChangeTab,
   hideTabs = false,
+  focusedRecordId,
   habits,
   tasks,
   vault,
@@ -86,6 +88,10 @@ export function HabitsHealthView({
 }: HabitsHealthViewProps) {
   const [todayIso] = useState(() => toLocalIsoDate());
   const [matrixRange, setMatrixRange] = useState<MatrixRange>('14');
+  const [habitOptionsOpen, setHabitOptionsOpen] = useState(false);
+  const [insightsOpen, setInsightsOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ kind: 'habit' | 'health'; id: string; title: string } | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
 
   const recentDays = useMemo(() => {
     const count = matrixRange === '28' ? 28 : 14;
@@ -196,56 +202,116 @@ export function HabitsHealthView({
         }
       />
 
-      <AnimatePresence mode="wait" initial={false}>
         {activeTab === 'habits' && (
           <motion.div
             key="tab-habits"
-            initial={{ opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.2, ease: MOTION_EASE }}
+            transition={{ duration: 0.16, ease: MOTION_EASE }}
             className="space-y-5"
           >
             {/* Quick add habit */}
-            <SpotlightCard className="p-5">
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+            <SpotlightCard className="p-4 sm:p-5">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 <Input
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && void handleAddHabit()}
-                  placeholder="New habit (e.g., 40m Morning Reading)…"
-                  className="md:col-span-4"
+                  placeholder="Add a daily habit & press Enter…"
+                  className="flex-1"
                   aria-label="New habit title"
                 />
-                <Input
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  placeholder="Category"
-                  className="md:col-span-2"
-                  aria-label="Habit category"
-                />
-                <select
-                  value={polarity}
-                  onChange={(e) => setPolarity(e.target.value as HabitPolarity)}
-                  className="h-10 rounded-full border border-input bg-surface px-3.5 text-xs text-ink md:col-span-2"
-                  aria-label="Habit polarity"
-                >
-                  <option value="good">Build (Good)</option>
-                  <option value="bad">Break (Avoid)</option>
-                </select>
-                <Input
-                  value={cue}
-                  onChange={(e) => setCue(e.target.value)}
-                  placeholder="Cue / trigger"
-                  className="md:col-span-2"
-                  aria-label="Habit cue"
-                />
-                <Button onClick={() => void handleAddHabit()} disabled={!title.trim()} className="md:col-span-2">
-                  <Plus className="w-3.5 h-3.5" />
-                  Track Habit
-                </Button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setHabitOptionsOpen((v) => !v)}
+                    className="h-10 px-3.5"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    Options
+                  </Button>
+                  <Button onClick={() => void handleAddHabit()} disabled={!title.trim()} className="h-10">
+                    <Plus className="w-3.5 h-3.5" />
+                    Track Habit
+                  </Button>
+                </div>
               </div>
+              {habitOptionsOpen && (
+                <div className="mt-3 pt-3 border-t border-rule grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <Input
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    placeholder="Category (e.g., Health, Study)"
+                    aria-label="Habit category"
+                  />
+                  <select
+                    value={polarity}
+                    onChange={(e) => setPolarity(e.target.value as HabitPolarity)}
+                    className="h-10 rounded-full border border-input bg-surface px-3.5 text-xs text-ink"
+                    aria-label="Habit polarity"
+                  >
+                    <option value="good">Build (Good)</option>
+                    <option value="bad">Break (Avoid)</option>
+                  </select>
+                  <Input
+                    value={cue}
+                    onChange={(e) => setCue(e.target.value)}
+                    placeholder="Cue / trigger (e.g., After coffee)"
+                    aria-label="Habit cue"
+                  />
+                </div>
+              )}
             </SpotlightCard>
+
+            {/* 1-Tap Today's Check-in */}
+            {habits.length > 0 && (
+              <SpotlightCard className="p-4 sm:p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
+                    Today&apos;s Check-in
+                  </p>
+                  <span className="font-mono text-[10px] text-ink-muted tabular-nums">
+                    {habits.filter((h) => h.completedDates.includes(todayIso)).length}/{habits.length} done today
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {habits.map((h) => {
+                    const done = h.completedDates.includes(todayIso);
+                    const streak = computeHabitStreak(h.completedDates, todayIso);
+                    return (
+                      <button
+                        key={h.id}
+                        type="button"
+                        onClick={() => void onCycleHabitDate(h.id, todayIso, 'toggle')}
+                        className={cn(
+                          'min-h-[48px] px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-2.5 text-left transition-[transform,colors] duration-150 active:scale-[0.97] cursor-pointer',
+                          done
+                            ? 'bg-accent text-accent-ink border-accent'
+                            : 'bg-canvas text-ink border-rule hover:border-rule-strong',
+                          focusedRecordId === h.id && 'ring-2 ring-accent/70'
+                        )}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={cn(
+                              'w-5 h-5 rounded-md border flex items-center justify-center shrink-0',
+                              done ? 'border-accent-ink/60 bg-accent-ink/15' : 'border-rule-strong'
+                            )}
+                          >
+                            {done && <Check className="w-3 h-3" />}
+                          </span>
+                          <span className="text-xs font-medium truncate">{h.title}</span>
+                        </span>
+                        <span className={cn('font-mono text-[10px] shrink-0 tabular-nums', done ? 'opacity-80' : 'text-ink-muted')}>
+                          {streak}d
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </SpotlightCard>
+            )}
 
             {/* Tri-State Matrix with 14d / 28d toggle & Daily Completion Sparkbar */}
             {habits.length === 0 ? (
@@ -321,7 +387,7 @@ export function HabitsHealthView({
                         const streak = computeHabitStreak(h.completedDates, todayIso);
                         const milestone = getStreakMilestone(streak);
                         return (
-                          <motion.tr key={h.id} layout transition={TACTILE_SPRING}>
+                          <tr key={h.id}>
                             <td className="pr-4 py-1">
                               <div className="flex items-center gap-2">
                                 <p className="text-xs font-semibold text-ink whitespace-nowrap">{h.title}</p>
@@ -341,15 +407,12 @@ export function HabitsHealthView({
                               const isMissed = (h.missedDates ?? []).includes(iso);
                               return (
                                 <td key={iso} className="text-center">
-                                  <motion.button
+                                  <button
                                     type="button"
-                                    whileTap={{ scale: 0.78 }}
-                                    whileHover={{ scale: 1.08 }}
-                                    transition={TACTILE_SPRING}
                                     onClick={() => void onCycleHabitDate(h.id, iso, 'tri')}
                                     aria-label={`${h.title} on ${iso}: ${isDone ? 'completed' : isMissed ? 'missed' : 'unlogged'}`}
                                     className={cn(
-                                      'w-7 h-7 rounded-lg inline-flex items-center justify-center border transition-colors cursor-pointer',
+                                      'w-7 h-7 rounded-lg inline-flex items-center justify-center border transition-[transform,colors] duration-150 hover:scale-[1.08] active:scale-[0.82] cursor-pointer',
                                       isDone
                                         ? 'bg-accent text-accent-ink border-accent'
                                         : isMissed
@@ -362,7 +425,7 @@ export function HabitsHealthView({
                                     ) : isMissed ? (
                                       <X className="w-3.5 h-3.5" />
                                     ) : null}
-                                  </motion.button>
+                                  </button>
                                 </td>
                               );
                             })}
@@ -373,12 +436,12 @@ export function HabitsHealthView({
                                 size="icon"
                                 className="h-7 w-7 text-ink-muted hover:text-danger"
                                 aria-label={`Delete ${h.title}`}
-                                onClick={() => void onDeleteHabit(h.id)}
+                                onClick={() => setDeleteTarget({ kind: 'habit', id: h.id, title: h.title })}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </Button>
                             </td>
-                          </motion.tr>
+                          </tr>
                         );
                       })}
                       {/* Daily Completion Sparkbar Row */}
@@ -423,93 +486,111 @@ export function HabitsHealthView({
               </div>
             )}
 
-            {/* 10-Week Aggregated Contribution Heatmap */}
-            {goodHabitsCount > 0 && (
-              <SpotlightCard className="p-6 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="font-display text-lg font-semibold text-ink">10-Week Activity Heatmap</h2>
-                    <p className="text-xs text-ink-muted">Aggregated completion intensity across all build habits.</p>
-                  </div>
-                  <div className="flex items-center gap-1.5 font-mono text-[9px] text-ink-muted">
-                    <span>Less</span>
-                    {([0, 1, 2, 3, 4] as const).map((lvl) => (
-                      <span key={lvl} className={cn('w-3 h-3 rounded-[4px] border', HEATMAP_TONE[lvl])} />
-                    ))}
-                    <span>More</span>
-                  </div>
+            {(goodHabitsCount > 0 || insights.records.length > 0) && (
+              <div className="space-y-4">
+                <div className="flex justify-start">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setInsightsOpen((v) => !v)}
+                    className="rounded-full"
+                  >
+                    <BarChart3 className="w-3.5 h-3.5" />
+                    {insightsOpen ? 'Hide insights & history' : 'Show insights & 10-week history'}
+                    {insightsOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                  </Button>
                 </div>
-                <div className="overflow-x-auto forma-scroll pb-1">
-                  <div className="inline-grid grid-flow-col grid-rows-7 gap-1.5">
-                    {heatmap.map((cell) => (
-                      <motion.div
-                        key={cell.iso}
-                        whileHover={{ scale: 1.2 }}
-                        transition={{ duration: 0.12 }}
-                        title={`${cell.iso}: ${cell.completedCount}/${cell.totalGoodHabits} habits`}
-                        className={cn(
-                          'w-5 h-5 sm:w-6 sm:h-6 rounded-[6px] border transition-colors shrink-0',
-                          HEATMAP_TONE[cell.intensity]
-                        )}
-                      />
-                    ))}
-                  </div>
-                </div>
-              </SpotlightCard>
-            )}
 
-            {/* 28-Day Behavior Insights */}
-            {insights.records.length > 0 && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                <SpotlightCard className="lg:col-span-7 p-6">
-                  <h2 className="font-display text-lg font-semibold text-ink mb-1">28-Day Classification</h2>
-                  <p className="text-xs text-ink-muted mb-4">
-                    Unlogged dates remain explicitly separated as Unknown instead of lowering your score.
-                  </p>
-                  <div className="w-full h-[220px]">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={chartData}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--forma-rule)" />
-                        <XAxis dataKey="name" tick={{ fontSize: 10, fill: 'var(--forma-ink-muted)' }} axisLine={false} tickLine={false} />
-                        <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: 'var(--forma-ink-muted)' }} axisLine={false} tickLine={false} />
-                        <Tooltip contentStyle={TOOLTIP_STYLE} />
-                        <Bar dataKey="completed" stackId="a" fill="var(--forma-chart-1)" radius={[0, 0, 0, 0]} />
-                        <Bar dataKey="missed" stackId="a" fill="var(--forma-danger)" />
-                        <Bar dataKey="unknown" stackId="a" fill="var(--forma-chart-4)" radius={[6, 6, 0, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                </SpotlightCard>
+                {insightsOpen && (
+                  <div className="space-y-5">
+                    {goodHabitsCount > 0 && (
+                      <SpotlightCard className="p-6 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h2 className="font-display text-lg font-semibold text-ink">10-Week Activity Heatmap</h2>
+                            <p className="text-xs text-ink-muted">Aggregated completion intensity across all build habits.</p>
+                          </div>
+                          <div className="flex items-center gap-1.5 font-mono text-[9px] text-ink-muted">
+                            <span>Less</span>
+                            {([0, 1, 2, 3, 4] as const).map((lvl) => (
+                              <span key={lvl} className={cn('w-3 h-3 rounded-[4px] border', HEATMAP_TONE[lvl])} />
+                            ))}
+                            <span>More</span>
+                          </div>
+                        </div>
+                        <div className="overflow-x-auto forma-scroll pb-1">
+                          <div className="inline-grid grid-flow-col grid-rows-7 gap-1.5">
+                            {heatmap.map((cell) => (
+                              <div
+                                key={cell.iso}
+                                title={`${cell.iso}: ${cell.completedCount}/${cell.totalGoodHabits} habits`}
+                                className={cn(
+                                  'w-5 h-5 sm:w-6 sm:h-6 rounded-[6px] border transition-[transform,colors] duration-150 hover:scale-[1.18] shrink-0',
+                                  HEATMAP_TONE[cell.intensity]
+                                )}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      </SpotlightCard>
+                    )}
 
-                <SpotlightCard className="lg:col-span-5 p-6 space-y-3">
-                  <h2 className="font-display text-lg font-semibold text-ink">Behavior Signals</h2>
-                  <div className="rounded-2xl bg-canvas border border-rule p-4">
-                    <p className="font-mono text-[10px] uppercase text-ink-muted">Most Consistent</p>
-                    <p className="mt-1 text-sm font-semibold text-ink">
-                      {insights.mostConsistent ? `${insights.mostConsistent.title} (${insights.mostConsistent.completionRate}%)` : 'Need ≥3 logged days'}
-                    </p>
+                    {insights.records.length > 0 && (
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                        <SpotlightCard className="lg:col-span-7 p-6">
+                          <h2 className="font-display text-lg font-semibold text-ink mb-1">28-Day Classification</h2>
+                          <p className="text-xs text-ink-muted mb-4">
+                            Unlogged dates remain explicitly separated as Unknown instead of lowering your score.
+                          </p>
+                          <div className="w-full h-[220px]">
+                            <ResponsiveContainer width="100%" height="100%">
+                              <BarChart data={chartData}>
+                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--forma-rule)" />
+                                <XAxis dataKey="name" tick={{ fontSize: 10, fill: 'var(--forma-ink-muted)' }} axisLine={false} tickLine={false} />
+                                <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: 'var(--forma-ink-muted)' }} axisLine={false} tickLine={false} />
+                                <Tooltip contentStyle={TOOLTIP_STYLE} />
+                                <Bar dataKey="completed" stackId="a" fill="var(--forma-chart-1)" radius={[0, 0, 0, 0]} />
+                                <Bar dataKey="missed" stackId="a" fill="var(--forma-danger)" />
+                                <Bar dataKey="unknown" stackId="a" fill="var(--forma-chart-4)" radius={[6, 6, 0, 0]} />
+                              </BarChart>
+                            </ResponsiveContainer>
+                          </div>
+                        </SpotlightCard>
+
+                        <SpotlightCard className="lg:col-span-5 p-6 space-y-3">
+                          <h2 className="font-display text-lg font-semibold text-ink">Behavior Signals</h2>
+                          <div className="rounded-2xl bg-canvas border border-rule p-4">
+                            <p className="font-mono text-[10px] uppercase text-ink-muted">Most Consistent</p>
+                            <p className="mt-1 text-sm font-semibold text-ink">
+                              {insights.mostConsistent ? `${insights.mostConsistent.title} (${insights.mostConsistent.completionRate}%)` : 'Need ≥3 logged days'}
+                            </p>
+                          </div>
+                          <div className="rounded-2xl bg-canvas border border-rule p-4">
+                            <p className="font-mono text-[10px] uppercase text-ink-muted">Needs Attention</p>
+                            <p className="mt-1 text-sm font-semibold text-ink">
+                              {insights.needsAttention
+                                ? `${insights.needsAttention.title} (${insights.needsAttention.completionRate}%)`
+                                : insights.mostConsistent
+                                ? 'All logged habits on track'
+                                : 'Need ≥3 logged days'}
+                            </p>
+                          </div>
+                          <div className="rounded-2xl bg-canvas border border-rule p-4">
+                            <p className="font-mono text-[10px] uppercase text-ink-muted">Momentum Shift</p>
+                            <p className="mt-1 text-sm font-semibold text-ink">
+                              {insights.improving
+                                ? `↑ ${insights.improving.title} (+${insights.improving.trendDelta}%)`
+                                : insights.declining
+                                ? `↓ ${insights.declining.title} (${insights.declining.trendDelta}%)`
+                                : 'Keep logging to detect trend'}
+                            </p>
+                          </div>
+                        </SpotlightCard>
+                      </div>
+                    )}
                   </div>
-                  <div className="rounded-2xl bg-canvas border border-rule p-4">
-                    <p className="font-mono text-[10px] uppercase text-ink-muted">Needs Attention</p>
-                    <p className="mt-1 text-sm font-semibold text-ink">
-                      {insights.needsAttention
-                        ? `${insights.needsAttention.title} (${insights.needsAttention.completionRate}%)`
-                        : insights.mostConsistent
-                        ? 'All logged habits on track'
-                        : 'Need ≥3 logged days'}
-                    </p>
-                  </div>
-                  <div className="rounded-2xl bg-canvas border border-rule p-4">
-                    <p className="font-mono text-[10px] uppercase text-ink-muted">Momentum Shift</p>
-                    <p className="mt-1 text-sm font-semibold text-ink">
-                      {insights.improving
-                        ? `↑ ${insights.improving.title} (+${insights.improving.trendDelta}%)`
-                        : insights.declining
-                        ? `↓ ${insights.declining.title} (${insights.declining.trendDelta}%)`
-                        : 'Keep logging to detect trend'}
-                    </p>
-                  </div>
-                </SpotlightCard>
+                )}
               </div>
             )}
 
@@ -525,10 +606,9 @@ export function HabitsHealthView({
         {activeTab === 'health' && (
           <motion.div
             key="tab-health"
-            initial={{ opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.2, ease: MOTION_EASE }}
+            transition={{ duration: 0.16, ease: MOTION_EASE }}
             className="space-y-5"
           >
             <SpotlightCard className="p-5 space-y-2.5">
@@ -566,11 +646,12 @@ export function HabitsHealthView({
                 ) : (
                   <div className="space-y-3">
                     {healthLogs.map((log) => (
-                      <motion.div
+                      <div
                         key={log.id}
-                        layout
-                        transition={TACTILE_SPRING}
-                        className="rounded-2xl border border-rule bg-canvas p-4 flex items-start justify-between gap-3"
+                        className={cn(
+                          'rounded-2xl border border-rule bg-canvas p-4 flex items-start justify-between gap-3',
+                          focusedRecordId === log.id && 'ring-2 ring-accent'
+                        )}
                       >
                         <div>
                           <p className="font-mono text-[10px] uppercase text-ink-muted">
@@ -584,11 +665,11 @@ export function HabitsHealthView({
                           size="icon"
                           className="h-8 w-8 text-ink-muted hover:text-danger shrink-0"
                           aria-label={`Delete ${log.title}`}
-                          onClick={() => void onDeleteVaultEntry(log.id)}
+                          onClick={() => setDeleteTarget({ kind: 'health', id: log.id, title: log.title })}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </Button>
-                      </motion.div>
+                      </div>
                     ))}
                   </div>
                 )}
@@ -614,7 +695,27 @@ export function HabitsHealthView({
             </div>
           </motion.div>
         )}
-      </AnimatePresence>
+
+      <ConfirmActionDialog
+        open={Boolean(deleteTarget)}
+        title={deleteTarget?.kind === 'habit' ? 'Delete habit?' : 'Delete health log?'}
+        description={deleteTarget ? `Remove "${deleteTarget.title}" permanently from Growth?` : ''}
+        busy={deletingBusy}
+        onConfirm={async () => {
+          if (!deleteTarget || deletingBusy) return;
+          setDeletingBusy(true);
+          try {
+            const ok =
+              deleteTarget.kind === 'habit'
+                ? await onDeleteHabit(deleteTarget.id)
+                : await onDeleteVaultEntry(deleteTarget.id);
+            if (ok) setDeleteTarget(null);
+          } finally {
+            setDeletingBusy(false);
+          }
+        }}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

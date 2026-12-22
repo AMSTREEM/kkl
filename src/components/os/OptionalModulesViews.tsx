@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, ArrowRight, Calculator, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Calculator, ChevronDown, ChevronUp, Plus, Trash2 } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -34,7 +34,7 @@ import {
   toLocalIsoDate,
 } from '../../core/osEngine';
 import { AnimatedCounter, SlidingPillTabs, SpotlightCard, TACTILE_SPRING } from '../MotionPrimitives';
-import { EmptyState, LoadMoreBar, SectionHeading } from './OsPrimitives';
+import { ConfirmActionDialog, EmptyState, LoadMoreBar, SectionHeading } from './OsPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { cn } from '../../lib/utils';
@@ -81,8 +81,11 @@ export function AcademicsView({
   const [semester, setSemester] = useState('Spring 2027');
 
   // What-If GPA Simulator state (non-destructive until user adds)
+  const [simOpen, setSimOpen] = useState(false);
   const [simCredits, setSimCredits] = useState(3);
   const [simGrade, setSimGrade] = useState(gpaScale === '4.0' ? 4.0 : 1.25);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
 
   const gpa = useMemo(() => calculateGPA(courses, gpaScale), [courses, gpaScale]);
   const projectedGpa = useMemo(() => {
@@ -159,52 +162,68 @@ export function AcademicsView({
 
       {/* What-If GPA Simulator */}
       <div data-tour="module-academics">
-      <SpotlightCard className="p-5">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-start gap-2.5">
-            <Calculator className="w-4 h-4 text-ink-muted mt-0.5 shrink-0" />
-            <div>
-              <h2 className="font-display text-base font-semibold text-ink">What-If GPA Simulator</h2>
-              <p className="text-xs text-ink-muted">Preview how one upcoming course shifts your cumulative GPA without altering saved records.</p>
+        <SpotlightCard className="p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Calculator className="w-4 h-4 text-ink-muted shrink-0" />
+              <div>
+                <h2 className="font-display text-base font-semibold text-ink">What-If GPA Simulator</h2>
+                <p className="text-xs text-ink-muted">
+                  Projected GPA:{' '}
+                  <strong className="text-ink tabular-nums">{projectedGpa.gpa.toFixed(2)}</strong>
+                </p>
+              </div>
             </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setSimOpen((v) => !v)}
+              className="rounded-full"
+            >
+              {simOpen ? 'Hide simulator' : 'Simulate grade'}
+              {simOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </Button>
           </div>
-          <div className="flex flex-wrap items-center gap-4">
-            <label className="text-[11px] font-mono text-ink-secondary flex items-center gap-2">
-              <span>Credits: <strong className="text-ink tabular-nums">{simCredits}</strong></span>
-              <input
-                type="range"
-                min="1"
-                max="6"
-                step="0.5"
-                value={simCredits}
-                onChange={(e) => setSimCredits(Number(e.target.value))}
-                className="w-24 accent-ink"
-              />
-            </label>
-            <label className="text-[11px] font-mono text-ink-secondary flex items-center gap-2">
-              <span>Grade: <strong className="text-ink tabular-nums">{simGrade.toFixed(2)}</strong></span>
-              <input
-                type="range"
-                min="0"
-                max={gpaScale === '4.0' ? 4.0 : 5.0}
-                step="0.1"
-                value={simGrade}
-                onChange={(e) => setSimGrade(Number(e.target.value))}
-                className="w-24 accent-ink"
-              />
-            </label>
-            <div className="px-3.5 py-2 rounded-2xl bg-canvas border border-rule text-right shrink-0">
-              <p className="font-mono text-[9px] uppercase text-ink-muted">Projected</p>
-              <p className="font-display text-lg font-semibold text-ink tabular-nums leading-tight">
-                {projectedGpa.gpa.toFixed(2)}{' '}
-                <span className="font-mono text-[10px] text-ink-muted">
-                  ({gpaDelta >= 0 ? `+${gpaDelta.toFixed(2)}` : gpaDelta.toFixed(2)})
-                </span>
-              </p>
+          {simOpen && (
+            <div className="mt-4 pt-4 border-t border-rule flex flex-wrap items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="text-[11px] font-mono text-ink-secondary flex items-center gap-2">
+                  <span>Credits: <strong className="text-ink tabular-nums">{simCredits}</strong></span>
+                  <input
+                    type="range"
+                    min="1"
+                    max="6"
+                    step="0.5"
+                    value={simCredits}
+                    onChange={(e) => setSimCredits(Number(e.target.value))}
+                    className="w-24 accent-ink"
+                  />
+                </label>
+                <label className="text-[11px] font-mono text-ink-secondary flex items-center gap-2">
+                  <span>Grade: <strong className="text-ink tabular-nums">{simGrade.toFixed(2)}</strong></span>
+                  <input
+                    type="range"
+                    min="0"
+                    max={gpaScale === '4.0' ? 4.0 : 5.0}
+                    step="0.1"
+                    value={simGrade}
+                    onChange={(e) => setSimGrade(Number(e.target.value))}
+                    className="w-24 accent-ink"
+                  />
+                </label>
+              </div>
+              <div className="px-3.5 py-2 rounded-2xl bg-canvas border border-rule text-right shrink-0">
+                <p className="font-mono text-[9px] uppercase text-ink-muted">Projected</p>
+                <p className="font-display text-lg font-semibold text-ink tabular-nums leading-tight">
+                  {projectedGpa.gpa.toFixed(2)}{' '}
+                  <span className="font-mono text-[10px] text-ink-muted">
+                    ({gpaDelta >= 0 ? `+${gpaDelta.toFixed(2)}` : gpaDelta.toFixed(2)})
+                  </span>
+                </p>
+              </div>
             </div>
-          </div>
-        </div>
-      </SpotlightCard>
+          )}
+        </SpotlightCard>
       </div>
 
       <SpotlightCard className="p-5">
@@ -264,7 +283,7 @@ export function AcademicsView({
                     size="icon"
                     className="h-8 w-8 text-ink-muted hover:text-danger"
                     aria-label={`Delete ${c.code}`}
-                    onClick={() => void onDeleteCourse(c.id)}
+                    onClick={() => setDeleteTarget({ id: c.id, title: `${c.code} — ${c.name}` })}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </Button>
@@ -311,6 +330,24 @@ export function AcademicsView({
       </div>
 
       <LoadMoreBar label="courses" loadedCount={courses.length} pageState={pageState} onLoadMore={onLoadMore} />
+
+      <ConfirmActionDialog
+        open={Boolean(deleteTarget)}
+        title="Delete course?"
+        description={deleteTarget ? `Remove "${deleteTarget.title}" permanently from Academics?` : ''}
+        busy={deletingBusy}
+        onConfirm={async () => {
+          if (!deleteTarget || deletingBusy) return;
+          setDeletingBusy(true);
+          try {
+            const ok = await onDeleteCourse(deleteTarget.id);
+            if (ok) setDeleteTarget(null);
+          } finally {
+            setDeletingBusy(false);
+          }
+        }}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }
@@ -341,6 +378,8 @@ export function AgencyView({
   const [value, setValue] = useState('');
   const [stage, setStage] = useState<ClientStage>('lead');
   const [nextAction, setNextAction] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
 
   const metrics = useMemo(() => calculateAgencyMetrics(clients), [clients]);
   const stageChart = useMemo(
@@ -488,7 +527,7 @@ export function AgencyView({
                       size="icon"
                       className="h-8 w-8 text-ink-muted hover:text-danger"
                       aria-label={`Delete ${cl.company}`}
-                      onClick={() => void onDeleteClient(cl.id)}
+                      onClick={() => setDeleteTarget({ id: cl.id, title: cl.company })}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </Button>
@@ -525,6 +564,24 @@ export function AgencyView({
       </div>
 
       <LoadMoreBar label="clients" loadedCount={clients.length} pageState={pageState} onLoadMore={onLoadMore} />
+
+      <ConfirmActionDialog
+        open={Boolean(deleteTarget)}
+        title="Delete client?"
+        description={deleteTarget ? `Remove "${deleteTarget.title}" permanently from Client Pipeline?` : ''}
+        busy={deletingBusy}
+        onConfirm={async () => {
+          if (!deleteTarget || deletingBusy) return;
+          setDeletingBusy(true);
+          try {
+            const ok = await onDeleteClient(deleteTarget.id);
+            if (ok) setDeleteTarget(null);
+          } finally {
+            setDeletingBusy(false);
+          }
+        }}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }
@@ -556,6 +613,8 @@ export function FinanceView({
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState('General');
   const [cadence, setCadence] = useState<'' | 'monthly' | 'yearly'>('monthly');
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
 
   const summary = useMemo(() => calculateFinanceSummary(entries, monthPrefix), [entries, monthPrefix]);
   const cashflowSeries = useMemo(
@@ -784,7 +843,7 @@ export function FinanceView({
                     size="icon"
                     className="h-8 w-8 text-ink-muted hover:text-danger"
                     aria-label={`Delete ${e.title}`}
-                    onClick={() => void onDeleteEntry(e.id)}
+                    onClick={() => setDeleteTarget({ id: e.id, title: e.title })}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </Button>
@@ -833,6 +892,24 @@ export function FinanceView({
       </div>
 
       <LoadMoreBar label="finance entries" loadedCount={entries.length} pageState={pageState} onLoadMore={onLoadMore} />
+
+      <ConfirmActionDialog
+        open={Boolean(deleteTarget)}
+        title="Delete finance entry?"
+        description={deleteTarget ? `Remove "${deleteTarget.title}" permanently from Ledger?` : ''}
+        busy={deletingBusy}
+        onConfirm={async () => {
+          if (!deleteTarget || deletingBusy) return;
+          setDeletingBusy(true);
+          try {
+            const ok = await onDeleteEntry(deleteTarget.id);
+            if (ok) setDeleteTarget(null);
+          } finally {
+            setDeletingBusy(false);
+          }
+        }}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

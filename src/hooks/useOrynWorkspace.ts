@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   AgencyClient,
@@ -154,6 +154,10 @@ export function useOrynWorkspace(
   const pendingVaultTimerRef = useRef<number | null>(null);
   const pendingProfilePatchRef = useRef<Partial<UserProfileData> | null>(null);
   const pendingProfileTimerRef = useRef<number | null>(null);
+  const paginationRef = useRef<OsPaginationMap>(pagination);
+  useEffect(() => { paginationRef.current = pagination; }, [pagination]);
+  const previewSaveTimerRef = useRef<number | null>(null);
+  const pendingPreviewSnapshotRef = useRef<Parameters<typeof savePreviewOsWorkspace>[0] | null>(null);
 
   const ownerId = mode === 'cloud' && user ? user.uid : 'preview';
 
@@ -355,6 +359,19 @@ export function useOrynWorkspace(
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [pendingCount]);
 
+  useEffect(() => {
+    return () => {
+      if (pendingVaultTimerRef.current) {
+        window.clearTimeout(pendingVaultTimerRef.current);
+        pendingVaultTimerRef.current = null;
+      }
+      if (pendingProfileTimerRef.current) {
+        window.clearTimeout(pendingProfileTimerRef.current);
+        pendingProfileTimerRef.current = null;
+      }
+    };
+  }, []);
+
   // Apply theme attribute to document root
   useEffect(() => {
     const root = document.documentElement;
@@ -468,10 +485,28 @@ export function useOrynWorkspace(
     return () => unsub();
   }, [formatErr, pushToast]);
 
-  // Persist local preview changes automatically
+  // Persist local preview changes with debouncing and guaranteed flush on page hide/unload
+  const flushPreviewSnapshot = useCallback(() => {
+    if (previewSaveTimerRef.current) {
+      window.clearTimeout(previewSaveTimerRef.current);
+      previewSaveTimerRef.current = null;
+    }
+    const snap = pendingPreviewSnapshotRef.current;
+    if (!snap) return;
+    pendingPreviewSnapshotRef.current = null;
+    savePreviewOsWorkspace(snap);
+  }, []);
+
   useEffect(() => {
-    if (mode !== 'preview') return;
-    savePreviewOsWorkspace({
+    if (mode !== 'preview') {
+      if (previewSaveTimerRef.current) {
+        window.clearTimeout(previewSaveTimerRef.current);
+        previewSaveTimerRef.current = null;
+      }
+      pendingPreviewSnapshotRef.current = null;
+      return;
+    }
+    pendingPreviewSnapshotRef.current = {
       ...profile,
       ownerId: 'preview',
       tasks,
@@ -482,15 +517,42 @@ export function useOrynWorkspace(
       finance,
       vault,
       events,
-    });
-  }, [mode, profile, tasks, habits, projects, courses, clients, finance, vault, events]);
+    };
+    if (previewSaveTimerRef.current) window.clearTimeout(previewSaveTimerRef.current);
+    previewSaveTimerRef.current = window.setTimeout(() => {
+      flushPreviewSnapshot();
+    }, 300);
+    return () => {
+      if (previewSaveTimerRef.current) {
+        window.clearTimeout(previewSaveTimerRef.current);
+        previewSaveTimerRef.current = null;
+      }
+    };
+  }, [mode, profile, tasks, habits, projects, courses, clients, finance, vault, events, flushPreviewSnapshot]);
+
+  useEffect(() => {
+    if (mode !== 'preview') return;
+    const onHide = () => flushPreviewSnapshot();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushPreviewSnapshot();
+    };
+    window.addEventListener('beforeunload', onHide);
+    window.addEventListener('pagehide', onHide);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('beforeunload', onHide);
+      window.removeEventListener('pagehide', onHide);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [mode, flushPreviewSnapshot]);
 
   // Pagination helpers
   const loadMoreCollection = useCallback(
     async (col: OsCollectionName) => {
       if (mode !== 'cloud' || !user) return;
       const cursor = cursorsRef.current[col];
-      if (!cursor || !pagination[col].hasMore || pagination[col].loading) return;
+      const pageMeta = paginationRef.current[col];
+      if (!cursor || !pageMeta.hasMore || pageMeta.loading) return;
       setPagination((prev) => ({ ...prev, [col]: { ...prev[col], loading: true, error: null } }));
       try {
         const res = await fetchOsCollectionPage(user.uid, col, cursor);
@@ -512,11 +574,16 @@ export function useOrynWorkspace(
         pushToast(msg, 'danger');
       }
     },
-    [mode, user, pagination, formatErr, pushToast]
+    [mode, user, formatErr, pushToast]
   );
 
   // Auth Actions
   const enterPreview = useCallback(() => {
+    if (previewSaveTimerRef.current) {
+      window.clearTimeout(previewSaveTimerRef.current);
+      previewSaveTimerRef.current = null;
+    }
+    pendingPreviewSnapshotRef.current = null;
     const snap = loadPreviewOsWorkspace();
     setProfile(snap);
     setTasks(snap.tasks);
@@ -1732,6 +1799,11 @@ export function useOrynWorkspace(
   }, [mode, user, tasks, habits, projects, courses, clients, finance, vault, events, formatErr, pushToast]);
 
   const resetPreview = useCallback(() => {
+    if (previewSaveTimerRef.current) {
+      window.clearTimeout(previewSaveTimerRef.current);
+      previewSaveTimerRef.current = null;
+    }
+    pendingPreviewSnapshotRef.current = null;
     const fresh = resetPreviewOsWorkspace();
     setProfile(fresh);
     setTasks(fresh.tasks);
@@ -1745,74 +1817,154 @@ export function useOrynWorkspace(
     pushToast('Preview reset to clean starter workspace.', 'neutral');
   }, [pushToast]);
 
-  return {
-    authReady,
-    user,
-    mode,
-    loadingCloud,
-    signingIn,
-    authError,
-    setAuthError,
-    ownerId,
-    profile,
-    tasks,
-    habits,
-    projects,
-    courses,
-    clients,
-    finance,
-    vault,
-    events,
-    saveState,
-    pendingCount,
-    failedOps,
-    pagination,
-    pendingCleanup,
-    signOutBlockedOpen,
-    setSignOutBlockedOpen,
-    signOutErrorMsg,
-    enterPreview,
-    handleGoogleSignIn,
-    requestSignOut,
-    finishSignOut,
-    flushPendingSaves,
-    retryFailedOp,
-    dismissFailedOp,
-    loadMoreCollection,
-    updateProfilePatch,
-    changeCurrency,
-    toggleModule,
-    toggleWeeklyResetStep,
-    createTask,
-    updateTask,
-    setTaskStatus,
-    deleteTask,
-    createHabit,
-    cycleHabitDate,
-    deleteHabit,
-    createProject,
-    updateProject,
-    deleteProject,
-    createCourse,
-    updateCourse,
-    deleteCourse,
-    createClient,
-    updateClient,
-    deleteClient,
-    createFinanceEntry,
-    deleteFinanceEntry,
-    createVaultEntry,
-    updateVaultEntry,
-    deleteVaultEntry,
-    createEvent,
-    updateEvent,
-    deleteEvent,
-    scanRemoteConflicts,
-    executeImport,
-    retryStaleCleanup,
-    loadStarterData,
-    resetPreview,
-    setTheme: (theme: ThemeMode) => updateProfilePatch({ theme }),
-    setGpaScale: (gpaScale: GpaScale) => updateProfilePatch({ gpaScale }),
-  };
+  const setTheme = useCallback(
+    (theme: ThemeMode) => updateProfilePatch({ theme }),
+    [updateProfilePatch]
+  );
+
+  const setGpaScale = useCallback(
+    (gpaScale: GpaScale) => updateProfilePatch({ gpaScale }),
+    [updateProfilePatch]
+  );
+
+  return useMemo(
+    () => ({
+      authReady,
+      user,
+      mode,
+      loadingCloud,
+      signingIn,
+      authError,
+      setAuthError,
+      ownerId,
+      profile,
+      tasks,
+      habits,
+      projects,
+      courses,
+      clients,
+      finance,
+      vault,
+      events,
+      saveState,
+      pendingCount,
+      failedOps,
+      pagination,
+      pendingCleanup,
+      signOutBlockedOpen,
+      setSignOutBlockedOpen,
+      signOutErrorMsg,
+      enterPreview,
+      handleGoogleSignIn,
+      requestSignOut,
+      finishSignOut,
+      flushPendingSaves,
+      retryFailedOp,
+      dismissFailedOp,
+      loadMoreCollection,
+      updateProfilePatch,
+      changeCurrency,
+      toggleModule,
+      toggleWeeklyResetStep,
+      createTask,
+      updateTask,
+      setTaskStatus,
+      deleteTask,
+      createHabit,
+      cycleHabitDate,
+      deleteHabit,
+      createProject,
+      updateProject,
+      deleteProject,
+      createCourse,
+      updateCourse,
+      deleteCourse,
+      createClient,
+      updateClient,
+      deleteClient,
+      createFinanceEntry,
+      deleteFinanceEntry,
+      createVaultEntry,
+      updateVaultEntry,
+      deleteVaultEntry,
+      createEvent,
+      updateEvent,
+      deleteEvent,
+      scanRemoteConflicts,
+      executeImport,
+      retryStaleCleanup,
+      loadStarterData,
+      resetPreview,
+      setTheme,
+      setGpaScale,
+    }),
+    [
+      authReady,
+      user,
+      mode,
+      loadingCloud,
+      signingIn,
+      authError,
+      ownerId,
+      profile,
+      tasks,
+      habits,
+      projects,
+      courses,
+      clients,
+      finance,
+      vault,
+      events,
+      saveState,
+      pendingCount,
+      failedOps,
+      pagination,
+      pendingCleanup,
+      signOutBlockedOpen,
+      signOutErrorMsg,
+      enterPreview,
+      handleGoogleSignIn,
+      requestSignOut,
+      finishSignOut,
+      flushPendingSaves,
+      retryFailedOp,
+      dismissFailedOp,
+      loadMoreCollection,
+      updateProfilePatch,
+      changeCurrency,
+      toggleModule,
+      toggleWeeklyResetStep,
+      createTask,
+      updateTask,
+      setTaskStatus,
+      deleteTask,
+      createHabit,
+      cycleHabitDate,
+      deleteHabit,
+      createProject,
+      updateProject,
+      deleteProject,
+      createCourse,
+      updateCourse,
+      deleteCourse,
+      createClient,
+      updateClient,
+      deleteClient,
+      createFinanceEntry,
+      deleteFinanceEntry,
+      createVaultEntry,
+      updateVaultEntry,
+      deleteVaultEntry,
+      createEvent,
+      updateEvent,
+      deleteEvent,
+      scanRemoteConflicts,
+      executeImport,
+      retryStaleCleanup,
+      loadStarterData,
+      resetPreview,
+      setTheme,
+      setGpaScale,
+    ]
+  );
 }

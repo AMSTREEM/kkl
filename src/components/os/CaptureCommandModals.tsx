@@ -1,8 +1,7 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, Search, Sparkles } from 'lucide-react';
+import { ArrowRight, ChevronDown, ChevronUp, Inbox, Search, Sparkles } from 'lucide-react';
 import {
   AgencyClient,
-  CapabilityId,
   CurrencyCode,
   DomainType,
   EnvironmentConfig,
@@ -19,6 +18,13 @@ import {
 } from '../../types/os';
 import { isCapabilityEnabled } from '../../core/environment';
 import { toLocalIsoDate } from '../../core/osEngine';
+import {
+  CaptureKind,
+  getCaptureKindLabel,
+  SearchViewItem,
+  searchWorkspaceRecords,
+  suggestCaptureKind,
+} from '../../core/smartCapture';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import {
@@ -31,11 +37,11 @@ import {
 } from '../ui/dialog';
 import { cn } from '../../lib/utils';
 
-type CaptureType = 'task' | 'inbox' | 'note' | 'habit' | 'project' | 'event' | 'expense';
+type CaptureType = CaptureKind;
 
 export function UnifiedCaptureDialog({
   open,
-  initialKind = 'task',
+  initialKind = 'inbox',
   currencyCode,
   environmentConfig,
   onClose,
@@ -62,13 +68,14 @@ export function UnifiedCaptureDialog({
   const habitsEnabled = !environmentConfig || isCapabilityEnabled(environmentConfig, 'habits');
   const financeEnabled = !environmentConfig || isCapabilityEnabled(environmentConfig, 'finance');
   const availableKinds = useMemo<CaptureType[]>(() => {
-    const base: CaptureType[] = ['task', 'inbox', 'note', 'project', 'event'];
-    if (habitsEnabled) base.splice(3, 0, 'habit');
+    const base: CaptureType[] = ['inbox', 'task', 'note', 'project', 'event'];
+    if (habitsEnabled) base.splice(4, 0, 'habit');
     if (financeEnabled) base.push('expense');
     return base;
   }, [habitsEnabled, financeEnabled]);
+
   const [kind, setKind] = useState<CaptureType>(
-    availableKinds.includes(initialKind) ? initialKind : 'task'
+    availableKinds.includes(initialKind) ? initialKind : 'inbox'
   );
   const [title, setTitle] = useState('');
   const [meta, setMeta] = useState('');
@@ -76,8 +83,14 @@ export function UnifiedCaptureDialog({
   const [domain, setDomain] = useState<DomainType>('life');
   const [priority, setPriority] = useState<TaskPriority>('normal');
   const [amount, setAmount] = useState('');
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  const suggestion = useMemo(
+    () => suggestCaptureKind(title, availableKinds),
+    [title, availableKinds]
+  );
 
   const handleSave = async () => {
     const clean = title.trim();
@@ -86,90 +99,91 @@ export function UnifiedCaptureDialog({
     setSaveError(null);
     let ok = false;
     try {
-    if (kind === 'task') {
-      ok = await onCreateTask({
-        title: clean,
-        domain,
-        status: 'todo',
-        priority,
-        dueDate: date,
-        areaId: domain === 'agency' ? 'business_agency' : domain === 'student' ? 'studies' : 'personal_dev',
-        isExam: false,
-        notes: meta.trim(),
-      });
-    } else if (kind === 'inbox' || kind === 'note') {
-      const res = await onCreateVault({
-        kind: kind === 'inbox' ? 'inbox' : 'note',
-        title: clean,
-        body: meta.trim(),
-        topic: kind === 'inbox' ? 'Inbox' : 'General',
-        areaId: 'knowledge',
-        favorite: false,
-        status: kind === 'inbox' ? 'to_review' : 'active',
-        createdDate: todayIso,
-      });
-      ok = res.ok;
-    } else if (kind === 'habit') {
-      ok = await onCreateHabit({
-        title: clean,
-        category: meta.trim() || 'Personal',
-        polarity: 'good',
-        targetDaysPerMonth: 20,
-        completedDates: [],
-        missedDates: [],
-        scheduleDays: [1, 2, 3, 4, 5],
-        trackingStartDate: todayIso,
-      });
-    } else if (kind === 'project') {
-      ok = await onCreateProject({
-        kind: 'project',
-        title: clean,
-        purpose: meta.trim(),
-        domain,
-        areaId: domain === 'agency' ? 'business_agency' : domain === 'student' ? 'studies' : 'personal_dev',
-        quarter: 'Q1',
-        status: 'in_progress',
-        actionSteps: [],
-        dueDate: date,
-      });
-    } else if (kind === 'event') {
-      ok = await onCreateEvent({
-        title: clean,
-        notes: meta.trim(),
-        kind: 'event',
-        domain,
-        date,
-        allDay: true,
-        startTime: '',
-        endTime: '',
-      });
-    } else if (kind === 'expense') {
-      const val = Number(amount) || 0;
-      ok = await onCreateFinance({
-        entryType: 'transaction',
-        title: clean,
-        amount: val,
-        originalAmount: val,
-        originalCurrencyCode: currencyCode,
-        txType: 'expense',
-        category: meta.trim() || 'General',
-        accountName: 'Main',
-        date,
-        cadence: '',
-      });
-    }
-    if (!ok) {
-      setSaveError(`Could not save ${kind}. Please check your connection and retry.`);
-      return;
-    }
-    setTitle('');
-    setMeta('');
-    setAmount('');
-    setSaveError(null);
-    setDate(toLocalIsoDate());
-    onClose();
+      if (kind === 'task') {
+        ok = await onCreateTask({
+          title: clean,
+          domain,
+          status: 'todo',
+          priority,
+          dueDate: date,
+          areaId: domain === 'agency' ? 'business_agency' : domain === 'student' ? 'studies' : 'personal_dev',
+          isExam: false,
+          notes: meta.trim(),
+        });
+      } else if (kind === 'inbox' || kind === 'note') {
+        const res = await onCreateVault({
+          kind: kind === 'inbox' ? 'inbox' : 'note',
+          title: clean,
+          body: meta.trim(),
+          topic: kind === 'inbox' ? 'Inbox' : 'General',
+          areaId: 'knowledge',
+          favorite: false,
+          status: kind === 'inbox' ? 'to_review' : 'active',
+          createdDate: todayIso,
+        });
+        ok = res.ok;
+      } else if (kind === 'habit') {
+        ok = await onCreateHabit({
+          title: clean,
+          category: meta.trim() || 'Personal',
+          polarity: 'good',
+          targetDaysPerMonth: 20,
+          completedDates: [],
+          missedDates: [],
+          scheduleDays: [1, 2, 3, 4, 5],
+          trackingStartDate: todayIso,
+        });
+      } else if (kind === 'project') {
+        ok = await onCreateProject({
+          kind: 'project',
+          title: clean,
+          purpose: meta.trim(),
+          domain,
+          areaId: domain === 'agency' ? 'business_agency' : domain === 'student' ? 'studies' : 'personal_dev',
+          quarter: 'Q1',
+          status: 'in_progress',
+          actionSteps: [],
+          dueDate: date,
+        });
+      } else if (kind === 'event') {
+        ok = await onCreateEvent({
+          title: clean,
+          notes: meta.trim(),
+          kind: 'event',
+          domain,
+          date,
+          allDay: true,
+          startTime: '',
+          endTime: '',
+        });
+      } else if (kind === 'expense') {
+        const val = Number(amount) || 0;
+        ok = await onCreateFinance({
+          entryType: 'transaction',
+          title: clean,
+          amount: val,
+          originalAmount: val,
+          originalCurrencyCode: currencyCode,
+          txType: 'expense',
+          category: meta.trim() || 'General',
+          accountName: 'Main',
+          date,
+          cadence: '',
+        });
+      }
+      if (!ok) {
+        setSaveError(`Could not save ${getCaptureKindLabel(kind)}. Please check your connection and retry.`);
+        return;
+      }
+      setTitle('');
+      setMeta('');
+      setAmount('');
+      setDetailsOpen(false);
+      setSaveError(null);
+      setDate(toLocalIsoDate());
+      onClose();
     } catch {
-      setSaveError(`Could not save ${kind}. Please try again.`);
+      setSaveError(`Could not save ${getCaptureKindLabel(kind)}. Please try again.`);
     } finally {
       setSaving(false);
     }
@@ -180,7 +194,9 @@ export function UnifiedCaptureDialog({
       <DialogContent className="p-6 md:p-7">
         <DialogHeader>
           <DialogTitle>Quick Capture</DialogTitle>
-          <DialogDescription>Route anything straight into your operating environment.</DialogDescription>
+          <DialogDescription>
+            Capture a thought first — send to Inbox to sort later, or pick a specific destination.
+          </DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-wrap gap-1.5 mt-3">
@@ -190,11 +206,13 @@ export function UnifiedCaptureDialog({
               type="button"
               onClick={() => setKind(t)}
               className={cn(
-                'px-3 py-1.5 min-h-[34px] rounded-full text-xs capitalize border cursor-pointer',
-                kind === t ? 'bg-accent text-accent-ink border-accent' : 'bg-canvas text-ink-secondary border-rule'
+                'px-3 py-1.5 min-h-[34px] rounded-full text-xs border cursor-pointer transition-colors',
+                kind === t
+                  ? 'bg-accent text-accent-ink border-accent'
+                  : 'bg-canvas text-ink-secondary border-rule hover:text-ink'
               )}
             >
-              {t}
+              {t === 'event' ? 'Event' : getCaptureKindLabel(t)}
             </button>
           ))}
         </div>
@@ -204,9 +222,30 @@ export function UnifiedCaptureDialog({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && void handleSave()}
-            placeholder={`Title for new ${kind}…`}
+            placeholder={
+              kind === 'inbox'
+                ? 'Type anything on your mind and press Enter…'
+                : `Title for ${getCaptureKindLabel(kind).toLowerCase()}…`
+            }
             autoFocus
           />
+
+          {suggestion && suggestion.kind !== kind && suggestion.kind !== 'inbox' && (
+            <div className="flex items-center justify-between gap-2 rounded-2xl bg-canvas border border-rule px-3.5 py-2 text-xs">
+              <span className="text-ink-secondary truncate">
+                <strong className="font-medium text-ink">{suggestion.reason}.</strong> Save as{' '}
+                {suggestion.label}?
+              </span>
+              <button
+                type="button"
+                onClick={() => setKind(suggestion.kind)}
+                className="shrink-0 px-2.5 py-1 rounded-full bg-accent text-accent-ink text-[11px] font-medium cursor-pointer"
+              >
+                Use {suggestion.label}
+              </button>
+            </div>
+          )}
+
           {kind === 'expense' && (
             <Input
               value={amount}
@@ -216,43 +255,59 @@ export function UnifiedCaptureDialog({
               placeholder={`Amount (${currencyCode})`}
             />
           )}
-          <Input
-            value={meta}
-            onChange={(e) => setMeta(e.target.value)}
-            placeholder={
-              kind === 'habit'
-                ? 'Category (e.g., Study, Fitness)'
-                : kind === 'expense'
-                ? 'Category (e.g., Food, Software)'
-                : 'Optional note or context…'
-            }
-          />
-          {(kind === 'task' || kind === 'project' || kind === 'event' || kind === 'expense') && (
-            <div className="grid grid-cols-2 gap-2">
-              <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Date" />
-              {kind === 'task' ? (
-                <select
-                  value={priority}
-                  onChange={(e) => setPriority(e.target.value as TaskPriority)}
-                  className="h-10 rounded-full border border-input bg-surface px-3 text-xs text-ink"
-                  aria-label="Priority"
-                >
-                  <option value="now">Now</option>
-                  <option value="high">High</option>
-                  <option value="normal">Normal</option>
-                  <option value="quick">Quick</option>
-                </select>
-              ) : (
-                <select
-                  value={domain}
-                  onChange={(e) => setDomain(e.target.value as DomainType)}
-                  className="h-10 rounded-full border border-input bg-surface px-3 text-xs text-ink"
-                  aria-label="Domain"
-                >
-                  <option value="life">Life</option>
-                  <option value="student">Academics</option>
-                  <option value="agency">Agency</option>
-                </select>
+
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setDetailsOpen((v) => !v)}
+              className="inline-flex items-center gap-1.5 text-xs text-ink-muted hover:text-ink cursor-pointer"
+            >
+              {detailsOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              {detailsOpen ? 'Hide details' : 'Add details (optional)'}
+            </button>
+          </div>
+
+          {detailsOpen && (
+            <div className="space-y-2.5 pt-1">
+              <Input
+                value={meta}
+                onChange={(e) => setMeta(e.target.value)}
+                placeholder={
+                  kind === 'habit'
+                    ? 'Category (e.g., Study, Fitness)'
+                    : kind === 'expense'
+                    ? 'Category (e.g., Food, Software)'
+                    : 'Optional note or context…'
+                }
+              />
+              {(kind === 'task' || kind === 'project' || kind === 'event' || kind === 'expense') && (
+                <div className="grid grid-cols-2 gap-2">
+                  <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Date" />
+                  {kind === 'task' ? (
+                    <select
+                      value={priority}
+                      onChange={(e) => setPriority(e.target.value as TaskPriority)}
+                      className="h-10 rounded-full border border-input bg-surface px-3 text-xs text-ink"
+                      aria-label="Priority"
+                    >
+                      <option value="now">Now</option>
+                      <option value="high">High</option>
+                      <option value="normal">Normal</option>
+                      <option value="quick">Quick</option>
+                    </select>
+                  ) : (
+                    <select
+                      value={domain}
+                      onChange={(e) => setDomain(e.target.value as DomainType)}
+                      className="h-10 rounded-full border border-input bg-surface px-3 text-xs text-ink"
+                      aria-label="Domain"
+                    >
+                      <option value="life">Life</option>
+                      <option value="student">Academics</option>
+                      <option value="agency">Agency</option>
+                    </select>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -265,9 +320,11 @@ export function UnifiedCaptureDialog({
         )}
 
         <DialogFooter className="mt-5">
-          <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
           <Button onClick={() => void handleSave()} disabled={!title.trim() || saving}>
-            {saving ? 'Saving…' : `Save ${kind}`}
+            {saving ? 'Saving…' : `Save to ${getCaptureKindLabel(kind)}`}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -275,34 +332,30 @@ export function UnifiedCaptureDialog({
   );
 }
 
-const PALETTE_VIEWS: {
-  id: WorkspaceView;
-  label: string;
-  destination: string;
-  moduleId?: OptionalModuleId;
-  capability?: CapabilityId;
-}[] = [
-  { id: 'command', label: 'Overview', destination: 'Overview' },
-  { id: 'tasks', label: 'Tasks', destination: 'Organise' },
-  { id: 'projects', label: 'Projects & Goals', destination: 'Organise' },
-  { id: 'calendar', label: 'Calendar', destination: 'Organise' },
-  { id: 'agency', label: 'Agency Pipeline', destination: 'Organise', moduleId: 'agency', capability: 'agency' },
-  { id: 'finance', label: 'Finance Ledger', destination: 'Organise', moduleId: 'finance', capability: 'finance' },
-  { id: 'vault', label: 'Knowledge Vault', destination: 'Knowledge' },
-  { id: 'inbox', label: 'Inbox', destination: 'Knowledge' },
-  { id: 'contacts', label: 'People & Relationships', destination: 'Knowledge', capability: 'contacts' },
-  { id: 'student', label: 'Academics & GPA', destination: 'Knowledge', moduleId: 'academics', capability: 'academics' },
-  { id: 'create', label: 'Create Studio', destination: 'Create' },
-  { id: 'habits', label: 'Habits & Routines', destination: 'Growth', capability: 'habits' },
-  { id: 'health', label: 'Health & Training', destination: 'Growth', capability: 'health' },
-  { id: 'reset', label: 'Weekly Review', destination: 'Growth' },
-  { id: 'settings', label: 'Settings', destination: 'System' },
+const PALETTE_VIEWS: SearchViewItem[] = [
+  { id: 'command', label: 'Overview', destination: 'Overview', keywords: 'today home focus dashboard' },
+  { id: 'tasks', label: 'Tasks', destination: 'Organise', keywords: 'todo actions kanban' },
+  { id: 'projects', label: 'Projects & Goals', destination: 'Organise', keywords: 'milestones quarterly' },
+  { id: 'calendar', label: 'Calendar', destination: 'Organise', keywords: 'schedule events week month' },
+  { id: 'agency', label: 'Clients', destination: 'Organise', moduleId: 'agency', capability: 'agency', keywords: 'agency pipeline retainers' },
+  { id: 'finance', label: 'Finance Ledger', destination: 'Organise', moduleId: 'finance', capability: 'finance', keywords: 'money budget expenses income' },
+  { id: 'vault', label: 'Knowledge Vault', destination: 'Knowledge', keywords: 'notes markdown research wiki' },
+  { id: 'inbox', label: 'Inbox', destination: 'Knowledge', keywords: 'capture triage unsorted thoughts' },
+  { id: 'contacts', label: 'People & Relationships', destination: 'Knowledge', capability: 'contacts', keywords: 'crm contacts follow-up' },
+  { id: 'student', label: 'Academics & GPA', destination: 'Knowledge', moduleId: 'academics', capability: 'academics', keywords: 'courses grades exams study' },
+  { id: 'create', label: 'Create Studio', destination: 'Create', keywords: 'draft writing publish creative' },
+  { id: 'habits', label: 'Habits & Routines', destination: 'Growth', capability: 'habits', keywords: 'streaks daily check-in' },
+  { id: 'health', label: 'Health & Training', destination: 'Growth', capability: 'health', keywords: 'workout sleep recovery' },
+  { id: 'reset', label: 'Weekly Review', destination: 'Growth', keywords: 'reset reflection summary' },
+  { id: 'settings', label: 'Settings', destination: 'System', keywords: 'modules theme export backup preferences' },
 ];
 
 export function CommandPaletteDialog({
   open,
   onClose,
   onNavigate,
+  onOpenRecord,
+  onQuickCaptureInbox,
   enabledModules,
   environmentConfig,
   simpleMode = false,
@@ -310,14 +363,18 @@ export function CommandPaletteDialog({
   onOpenArchitect,
   tasks,
   projects,
+  habits = [],
   courses,
   clients,
+  finance = [],
   vault,
   events,
 }: {
   open: boolean;
   onClose: () => void;
   onNavigate: (view: WorkspaceView) => void;
+  onOpenRecord?: (view: WorkspaceView, recordId: string) => void;
+  onQuickCaptureInbox?: (title: string) => Promise<void> | void;
   enabledModules?: OptionalModuleId[];
   environmentConfig?: EnvironmentConfig;
   simpleMode?: boolean;
@@ -325,97 +382,94 @@ export function CommandPaletteDialog({
   onOpenArchitect?: () => void;
   tasks: TaskItem[];
   projects: ProjectOrGoal[];
+  habits?: HabitItem[];
   courses: StudentCourse[];
   clients: AgencyClient[];
+  finance?: FinanceEntry[];
   vault: VaultEntry[];
   events: OsCalendarEvent[];
 }) {
   const [query, setQuery] = useState('');
 
   const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const out: {
+    interface PaletteResultItem {
       id: string;
       title: string;
       subtitle: string;
       view?: WorkspaceView;
+      recordId?: string;
       action?: () => void;
       ai?: boolean;
-    }[] = [];
+    }
+
+    const q = query.trim().toLowerCase();
+    const quickActions: PaletteResultItem[] = [];
 
     if (onOpenAi && (!q || 'forma ai assistant ask help'.includes(q) || q.includes('ai'))) {
-      out.push({
+      quickActions.push({
         id: 'action-ai',
         title: 'Ask FORMA AI',
-        subtitle: 'Context-aware assistant',
+        subtitle: 'Help planning, sorting, or organising',
         action: onOpenAi,
         ai: true,
       });
     }
-    if (onOpenArchitect && (!q || 'environment architect customise personalize personalise my forma setup'.includes(q) || q.includes('arch'))) {
-      out.push({
+    if (
+      onOpenArchitect &&
+      (!q || 'environment architect customise personalize personalise my forma setup'.includes(q) || q.includes('arch'))
+    ) {
+      quickActions.push({
         id: 'action-architect',
         title: 'Personalise my FORMA',
-        subtitle: 'Tailor capabilities & Overview layout',
+        subtitle: 'Adjust areas & Overview focus',
         action: onOpenArchitect,
         ai: true,
       });
     }
 
-    const canUseCap = (cap?: CapabilityId, mod?: OptionalModuleId) => {
-      if (environmentConfig && cap) return isCapabilityEnabled(environmentConfig, cap);
-      if (mod && enabledModules) return enabledModules.includes(mod);
-      return true;
-    };
+    const searchMatches: PaletteResultItem[] = searchWorkspaceRecords({
+      query,
+      views: PALETTE_VIEWS,
+      enabledModules,
+      environmentConfig,
+      simpleMode,
+      tasks,
+      projects,
+      habits,
+      courses,
+      clients,
+      finance,
+      vault,
+      events,
+      limit: 16,
+    }).map((item) => ({
+      id: item.id,
+      title: item.title,
+      subtitle: item.subtitle,
+      view: item.view,
+      recordId: item.recordId,
+      ai: false,
+    }));
 
-    for (const v of PALETTE_VIEWS) {
-      if (!canUseCap(v.capability, v.moduleId)) continue;
-      if (simpleMode && !q && (v.id === 'inbox' || v.id === 'health' || v.id === 'contacts')) continue;
-      if (!q || v.label.toLowerCase().includes(q) || v.destination.toLowerCase().includes(q)) {
-        out.push({ id: `view-${v.id}`, title: v.label, subtitle: v.destination, view: v.id });
-      }
-    }
-    if (q) {
-      tasks.filter((t) => t.title.toLowerCase().includes(q)).slice(0, 4).forEach((t) =>
-        out.push({ id: `t-${t.id}`, title: t.title, subtitle: 'Task · Organise', view: 'tasks' })
-      );
-      projects.filter((p) => p.title.toLowerCase().includes(q)).slice(0, 3).forEach((p) =>
-        out.push({ id: `p-${p.id}`, title: p.title, subtitle: 'Project · Organise', view: 'projects' })
-      );
-      if (canUseCap('academics', 'academics')) {
-        courses.filter((c) => `${c.code} ${c.name}`.toLowerCase().includes(q)).slice(0, 3).forEach((c) =>
-          out.push({ id: `c-${c.id}`, title: `${c.code} — ${c.name}`, subtitle: 'Course · Knowledge', view: 'student' })
-        );
-      }
-      if (canUseCap('agency', 'agency')) {
-        clients.filter((cl) => `${cl.company} ${cl.name}`.toLowerCase().includes(q)).slice(0, 3).forEach((cl) =>
-          out.push({ id: `cl-${cl.id}`, title: cl.company, subtitle: 'Client · Organise', view: 'agency' })
-        );
-      }
-      vault
-        .filter((v) => (v.kind === 'contact' ? canUseCap('contacts') : true))
-        .filter((v) => (v.kind === 'health' ? canUseCap('health') : true))
-        .filter((v) => v.title.toLowerCase().includes(q))
-        .slice(0, 4)
-        .forEach((v) =>
-          out.push({
-            id: `v-${v.id}`,
-            title: v.title,
-            subtitle:
-              v.kind === 'contact'
-                ? 'Person · Knowledge'
-                : v.kind === 'health'
-                ? 'Health · Growth'
-                : 'Note · Knowledge',
-            view: v.kind === 'contact' ? 'contacts' : v.kind === 'health' ? 'health' : 'vault',
-          })
-        );
-      events.filter((e) => e.title.toLowerCase().includes(q)).slice(0, 3).forEach((e) =>
-        out.push({ id: `e-${e.id}`, title: e.title, subtitle: `Event · ${e.date}`, view: 'calendar' })
-      );
-    }
-    return out.slice(0, 14);
-  }, [query, enabledModules, environmentConfig, simpleMode, onOpenAi, onOpenArchitect, tasks, projects, courses, clients, vault, events]);
+    return [...quickActions, ...searchMatches].slice(0, 16);
+  }, [
+    query,
+    enabledModules,
+    environmentConfig,
+    simpleMode,
+    onOpenAi,
+    onOpenArchitect,
+    tasks,
+    projects,
+    habits,
+    courses,
+    clients,
+    finance,
+    vault,
+    events,
+  ]);
+
+  const trimmedQuery = query.trim();
 
   return (
     <Dialog
@@ -429,22 +483,24 @@ export function CommandPaletteDialog({
     >
       <DialogContent className="p-4 sm:p-5">
         <DialogHeader className="sr-only">
-          <DialogTitle>Command Search</DialogTitle>
-          <DialogDescription>Jump to any destination, run FORMA AI, or search saved records.</DialogDescription>
+          <DialogTitle>Search FORMA</DialogTitle>
+          <DialogDescription>Jump to any area or open any saved task, note, project, contact, or habit.</DialogDescription>
         </DialogHeader>
         <div className="flex items-center gap-2 border-b border-rule pb-3 pr-8">
           <Search className="w-4 h-4 text-ink-muted shrink-0" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to view, ask FORMA AI, or search records…"
+            placeholder="Search notes, tasks, people, events, or jump to a view…"
             className="flex-1 bg-transparent text-sm text-ink placeholder:text-ink-muted focus:outline-none focus-visible:outline-none"
             autoFocus
           />
         </div>
-        <div className="mt-2 max-h-72 overflow-y-auto forma-scroll space-y-1">
+        <div className="mt-2 max-h-80 overflow-y-auto forma-scroll space-y-1">
           {results.length === 0 ? (
-            <p className="text-xs text-ink-muted py-6 text-center">No matching results.</p>
+            <div className="py-5 text-center space-y-3">
+              <p className="text-xs text-ink-muted">No saved items match &ldquo;{trimmedQuery}&rdquo;.</p>
+            </div>
           ) : (
             results.map((r) => (
               <button
@@ -452,6 +508,7 @@ export function CommandPaletteDialog({
                 type="button"
                 onClick={() => {
                   if (r.action) r.action();
+                  else if (r.view && r.recordId && onOpenRecord) onOpenRecord(r.view, r.recordId);
                   else if (r.view) onNavigate(r.view);
                   setQuery('');
                   onClose();
@@ -462,12 +519,51 @@ export function CommandPaletteDialog({
                   {r.ai && <Sparkles className="w-3.5 h-3.5 text-ink shrink-0" />}
                   <div className="min-w-0">
                     <p className="text-xs font-medium text-ink truncate">{r.title}</p>
-                    <p className="font-mono text-[10px] uppercase text-ink-muted">{r.subtitle}</p>
+                    <p className="font-mono text-[10px] uppercase text-ink-muted truncate">{r.subtitle}</p>
                   </div>
                 </div>
                 <ArrowRight className="w-3.5 h-3.5 text-ink-muted shrink-0" />
               </button>
             ))
+          )}
+
+          {trimmedQuery.length > 0 && (onQuickCaptureInbox || onOpenAi) && (
+            <div className="pt-2 mt-2 border-t border-rule space-y-1">
+              {onQuickCaptureInbox && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void onQuickCaptureInbox(trimmedQuery);
+                    setQuery('');
+                    onClose();
+                  }}
+                  className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 min-h-[44px] rounded-2xl text-left hover:bg-canvas transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5 text-xs font-medium text-ink truncate">
+                    <Inbox className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                    Capture &ldquo;{trimmedQuery}&rdquo; to Inbox
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                </button>
+              )}
+              {onOpenAi && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenAi();
+                    setQuery('');
+                    onClose();
+                  }}
+                  className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 min-h-[44px] rounded-2xl text-left hover:bg-canvas transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5 text-xs font-medium text-ink truncate">
+                    <Sparkles className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                    Ask FORMA AI for help
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                </button>
+              )}
+            </div>
           )}
         </div>
       </DialogContent>

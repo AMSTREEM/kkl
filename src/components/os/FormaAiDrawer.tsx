@@ -70,29 +70,29 @@ interface FormaAiDrawerProps {
 
 const SUGGESTIONS_BY_DEST: Record<PrimaryDestination, string[]> = {
   overview: [
-    'What should I focus on first today?',
-    'Plan my next 3 priorities as tasks',
-    'Simplify my Overview layout',
+    'What deserves my focus first today?',
+    'Help me turn a messy thought into clear tasks',
+    'Simplify my Overview so it feels calmer',
   ],
   organise: [
-    'Break a big project into concrete tasks and a deadline',
-    'Schedule a focused planning block tomorrow morning',
-    'Turn off Finance for now without losing data',
+    'Break a big project into concrete steps and dates',
+    'Plan a focused work block tomorrow morning',
+    'Reschedule anything that does not fit this week',
   ],
   knowledge: [
-    'Draft a structured research note I can build on',
-    'Capture three quick ideas into my Inbox',
-    'Add academic course tracking for this semester',
+    'I am not sure where this belongs — help me organise it',
+    'Turn loose notes into a structured reference note',
+    'Capture a few quick ideas into my Inbox',
   ],
   create: [
-    'Create a new draft outline inside Create Studio',
-    'Turn my idea into a project with milestones',
-    'Suggest realistic next steps to finish my draft',
+    'Start a clean draft outline from a rough idea',
+    'Turn this draft into concrete next actions in Organise',
+    'Suggest realistic next steps to finish what I started',
   ],
   growth: [
-    'Suggest one realistic daily habit to track',
+    'Suggest one simple, sustainable daily habit',
     'Log today’s completed habit check-in',
-    'Give me 3 calm weekly review prompts',
+    'Give me 3 calm weekly review questions',
   ],
 };
 
