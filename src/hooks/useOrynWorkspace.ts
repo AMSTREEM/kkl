@@ -59,6 +59,7 @@ import {
   RemoteConflictReport,
   ValidatedOsImportBundle,
 } from '../core/safeImport';
+import { ConfirmedWorkspaceAction } from '../core/onboarding';
 import { ToastItem } from '../components/ToastHost';
 
 export type AppMode = 'landing' | 'preview' | 'cloud';
@@ -88,8 +89,13 @@ const EMPTY_PROFILE: UserProfileData = {
 };
 
 export function useOrynWorkspace(
-  pushToast: (msg: string, tone?: ToastItem['tone'], actionLabel?: string, onAction?: () => void) => void
+  pushToast: (msg: string, tone?: ToastItem['tone'], actionLabel?: string, onAction?: () => void) => void,
+  onConfirmedAction?: (action: ConfirmedWorkspaceAction) => void
 ) {
+  const onConfirmedActionRef = useRef(onConfirmedAction);
+  useEffect(() => {
+    onConfirmedActionRef.current = onConfirmedAction;
+  }, [onConfirmedAction]);
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [mode, setMode] = useState<AppMode>('landing');
@@ -117,6 +123,8 @@ export function useOrynWorkspace(
 
   const cursorsRef = useRef<OsCursorMap>({});
   const authGenRef = useRef(0);
+  const profileWriteGenRef = useRef(0);
+  const prevSignedInUidRef = useRef<string | null>(null);
   const retryMapRef = useRef<Map<string, RetryEntry>>(new Map());
   const inFlightRetryRef = useRef<Set<string>>(new Set());
 
@@ -217,12 +225,14 @@ export function useOrynWorkspace(
       optimistic?: () => void;
       rollback?: () => void;
       cloudCall: () => Promise<void>;
+      onConfirmed?: () => void;
       successMessage?: string;
     }): Promise<boolean> => {
       params.optimistic?.();
       if (mode !== 'cloud') {
         if (params.successMessage) pushToast(params.successMessage, 'positive');
         setSaveState('saved');
+        params.onConfirmed?.();
         return true;
       }
       setPendingCount((c) => c + 1);
@@ -232,12 +242,14 @@ export function useOrynWorkspace(
         clearFailure(params.opId);
         if (params.successMessage) pushToast(params.successMessage, 'positive');
         setSaveState(retryMapRef.current.size > 0 ? 'error' : 'saved');
+        params.onConfirmed?.();
         return true;
       } catch (err) {
         params.rollback?.();
         recordFailure(params.opId, params.label, err, async () => {
           params.optimistic?.();
           await params.cloudCall();
+          params.onConfirmed?.();
         });
         return false;
       } finally {
@@ -370,6 +382,7 @@ export function useOrynWorkspace(
       const gen = ++authGenRef.current;
       setUser(nextUser);
       if (nextUser) {
+        prevSignedInUidRef.current = nextUser.uid;
         setLoadingCloud(true);
         try {
           const data = await ensureCloudOsWorkspace(
@@ -402,6 +415,38 @@ export function useOrynWorkspace(
           }
         }
       } else {
+        // Clear any previously authenticated user's in-memory records on external sign-out/session loss
+        if (prevSignedInUidRef.current !== null) {
+          prevSignedInUidRef.current = null;
+          pendingVaultMapRef.current.clear();
+          pendingProfilePatchRef.current = null;
+          retryMapRef.current.clear();
+          setFailedOps([]);
+          setPendingCleanup([]);
+          const resetProf: UserProfileData = { ...EMPTY_PROFILE, theme: readThemePreference() };
+          profileRef.current = resetProf;
+          tasksRef.current = [];
+          habitsRef.current = [];
+          projectsRef.current = [];
+          coursesRef.current = [];
+          clientsRef.current = [];
+          financeRef.current = [];
+          vaultRef.current = [];
+          eventsRef.current = [];
+          setProfile(resetProf);
+          setTasks([]);
+          setHabits([]);
+          setProjects([]);
+          setCourses([]);
+          setClients([]);
+          setFinance([]);
+          setVault([]);
+          setEvents([]);
+          cursorsRef.current = {};
+          setPagination(emptyOsPagination());
+          setMode('landing');
+          setSaveState('saved');
+        }
         if (wantsAutostart) {
           const snap = loadPreviewOsWorkspace();
           setProfile(snap);
@@ -574,9 +619,9 @@ export function useOrynWorkspace(
     []
   );
 
-  // Profile updates (merges pending debounced patches + avoids stale closures)
+  // Profile updates (merges pending debounced patches + avoids stale rollbacks)
   const updateProfilePatch = useCallback(
-    (patch: Partial<UserProfileData>, debounced = false) => {
+    async (patch: Partial<UserProfileData>, debounced = false): Promise<boolean> => {
       const prevSnapshot = profileRef.current;
       const mergedPending = debounced
         ? patch
@@ -584,24 +629,27 @@ export function useOrynWorkspace(
       const next: UserProfileData = { ...prevSnapshot, ...mergedPending, ownerId };
       profileRef.current = next;
       setProfile((curr) => ({ ...curr, ...mergedPending, ownerId }));
-      if (mode !== 'cloud' || !user) return;
+      if (mode !== 'cloud' || !user) return true;
       if (debounced) {
         scheduleProfileSave(patch);
-        return;
+        return true;
       }
       if (pendingProfileTimerRef.current) {
         window.clearTimeout(pendingProfileTimerRef.current);
         pendingProfileTimerRef.current = null;
       }
       pendingProfilePatchRef.current = null;
+      const writeGen = ++profileWriteGenRef.current;
       const revertedFields: Partial<UserProfileData> = {};
       for (const key of Object.keys(mergedPending) as (keyof UserProfileData)[]) {
         (revertedFields as Record<string, unknown>)[key] = prevSnapshot[key];
       }
-      void runMutation({
+      return runMutation({
         opId: 'upd_profile',
         label: 'Update settings',
         rollback: () => {
+          // Only rollback if no newer profile mutation superseded this write.
+          if (profileWriteGenRef.current !== writeGen) return;
           setProfile((curr) => {
             const restored = { ...curr, ...revertedFields };
             profileRef.current = restored;
@@ -728,6 +776,7 @@ export function useOrynWorkspace(
           });
         },
         cloudCall: () => upsertOsDoc(ownerId, 'tasks', task, true),
+        onConfirmed: () => onConfirmedActionRef.current?.({ type: 'task_created', id: task.id }),
         successMessage: `Added “${task.title}”.`,
       });
     },
@@ -820,6 +869,7 @@ export function useOrynWorkspace(
           });
         },
         cloudCall: () => upsertOsDoc(ownerId, 'habits', habit, true),
+        onConfirmed: () => onConfirmedActionRef.current?.({ type: 'habit_created', id: habit.id }),
         successMessage: `Tracking “${habit.title}”.`,
       });
     },
@@ -861,6 +911,11 @@ export function useOrynWorkspace(
           });
         },
         cloudCall: () => upsertOsDoc(ownerId, 'habits', next, false),
+        onConfirmed: () => {
+          if (nextDone.includes(iso)) {
+            onConfirmedActionRef.current?.({ type: 'habit_logged', id: habitId });
+          }
+        },
       });
     },
     [ownerId, runMutation]
@@ -923,6 +978,7 @@ export function useOrynWorkspace(
           });
         },
         cloudCall: () => upsertOsDoc(ownerId, 'projects', project, true),
+        onConfirmed: () => onConfirmedActionRef.current?.({ type: 'project_created', id: project.id }),
         successMessage: `Created “${project.title}”.`,
       });
     },
@@ -1276,6 +1332,13 @@ export function useOrynWorkspace(
           });
         },
         cloudCall: () => upsertOsDoc(ownerId, 'vault', entry, true),
+        onConfirmed: () => {
+          if (entry.kind === 'inbox' || entry.status === 'to_review') {
+            onConfirmedActionRef.current?.({ type: 'vault_inbox_created', id: entry.id });
+          } else if (entry.kind !== 'contact') {
+            onConfirmedActionRef.current?.({ type: 'vault_note_created', id: entry.id });
+          }
+        },
         successMessage: `Saved “${entry.title}”.`,
       });
       return { ok, entry };
@@ -1373,6 +1436,7 @@ export function useOrynWorkspace(
           });
         },
         cloudCall: () => upsertOsDoc(ownerId, 'events', evt, true),
+        onConfirmed: () => onConfirmedActionRef.current?.({ type: 'event_created', id: evt.id }),
         successMessage: `Scheduled “${evt.title}”.`,
       });
     },

@@ -40,7 +40,7 @@ import {
   normalizeEnabledModules,
   resolveDisplayedAmount,
 } from '../core/osEngine';
-import { createStarterOsWorkspace } from '../core/osSeed';
+import { createCleanOsWorkspace, createStarterOsWorkspace } from '../core/osSeed';
 import {
   isOptionalIsoDate,
   OS_LIMITS,
@@ -119,34 +119,33 @@ export function writeThemePreference(theme: 'light' | 'dark' | 'system'): void {
 }
 
 export function loadPreviewOsWorkspace(): OsWorkspaceData {
+  const clean = createCleanOsWorkspace('preview');
   try {
     const raw = localStorage.getItem(LOCAL_PREVIEW_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<OsWorkspaceData>;
       if (parsed && Array.isArray(parsed.tasks) && Array.isArray(parsed.habits)) {
-        const starter = createStarterOsWorkspace('preview');
         return {
-          ...starter,
+          ...clean,
           ...parsed,
           ownerId: 'preview',
           enabledModules: normalizeEnabledModules(parsed.enabledModules),
           tasks: parsed.tasks,
           habits: parsed.habits,
-          projects: Array.isArray(parsed.projects) ? parsed.projects : starter.projects,
-          courses: Array.isArray(parsed.courses) ? parsed.courses : starter.courses,
-          clients: Array.isArray(parsed.clients) ? parsed.clients : starter.clients,
-          finance: Array.isArray(parsed.finance) ? parsed.finance : starter.finance,
-          vault: Array.isArray(parsed.vault) ? parsed.vault : starter.vault,
-          events: Array.isArray(parsed.events) ? parsed.events : starter.events,
+          projects: Array.isArray(parsed.projects) ? parsed.projects : [],
+          courses: Array.isArray(parsed.courses) ? parsed.courses : [],
+          clients: Array.isArray(parsed.clients) ? parsed.clients : [],
+          finance: Array.isArray(parsed.finance) ? parsed.finance : [],
+          vault: Array.isArray(parsed.vault) ? parsed.vault : [],
+          events: Array.isArray(parsed.events) ? parsed.events : [],
         };
       }
     }
   } catch {
-    // fall back to starter workspace
+    // fall back to clean workspace
   }
-  const starter = createStarterOsWorkspace('preview');
-  starter.theme = readThemePreference();
-  return starter;
+  clean.theme = readThemePreference();
+  return clean;
 }
 
 export function savePreviewOsWorkspace(data: OsWorkspaceData): void {
@@ -158,10 +157,10 @@ export function savePreviewOsWorkspace(data: OsWorkspaceData): void {
 }
 
 export function resetPreviewOsWorkspace(): OsWorkspaceData {
-  const starter = createStarterOsWorkspace('preview');
-  starter.theme = readThemePreference();
-  savePreviewOsWorkspace(starter);
-  return starter;
+  const clean = createCleanOsWorkspace('preview');
+  clean.theme = readThemePreference();
+  savePreviewOsWorkspace(clean);
+  return clean;
 }
 
 // ------------------------------------------------------------------

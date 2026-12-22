@@ -5,12 +5,13 @@ import { generateSafeId } from './core/osValidation';
 import { toLocalIsoDate } from './core/osEngine';
 import {
   buildTourSteps,
+  ConfirmedWorkspaceAction,
+  doesActionCompleteStep,
   findFeatureStepIndex,
   findStepIndexById,
+  OnboardingTrack,
   PerUserOnboardingState,
   resolveEffectiveOnboardingState,
-  STARTER_PRESETS,
-  StarterPresetId,
   writeLocalOnboardingState,
 } from './core/onboarding';
 import { useOrynWorkspace } from './hooks/useOrynWorkspace';
@@ -53,6 +54,7 @@ function FormaOrynApp() {
   const [tourOpen, setTourOpen] = useState(false);
   const [tourStep, setTourStep] = useState(0);
   const [focusStartSignal, setFocusStartSignal] = useState(0);
+  const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [showLandingOverride, setShowLandingOverride] = useState(false);
   const autoOpenedTourForOwnerRef = useRef<string | null>(null);
@@ -79,27 +81,54 @@ function FormaOrynApp() {
     []
   );
 
-  const os = useOrynWorkspace(pushToast);
+  // Ref-backed confirmed-action handler wired to useOrynWorkspace so tour completion
+  // ONLY triggers after Firestore / preview persistence genuinely succeeds.
+  const confirmedActionHandlerRef = useRef<(action: ConfirmedWorkspaceAction) => void>(() => {});
+  const dispatchConfirmedAction = useCallback((action: ConfirmedWorkspaceAction) => {
+    confirmedActionHandlerRef.current(action);
+  }, []);
+
+  const os = useOrynWorkspace(pushToast, dispatchConfirmedAction);
   const isDark = resolveIsDark(os.profile.theme);
 
   const effectiveUid = os.mode === 'cloud' && os.user?.uid ? os.user.uid : 'preview';
   const [onboarding, setOnboarding] = useState<PerUserOnboardingState>(() =>
     resolveEffectiveOnboardingState('preview', os.profile)
   );
+  const onboardingRef = useRef(onboarding);
+  useEffect(() => {
+    onboardingRef.current = onboarding;
+  }, [onboarding]);
 
   const simpleMode = onboarding.focusMode === 'simple';
 
   const tourSteps = useMemo(
-    () => buildTourSteps({ simpleMode, enabledModules: os.profile.enabledModules }),
-    [simpleMode, os.profile.enabledModules]
+    () =>
+      buildTourSteps({
+        simpleMode,
+        enabledModules: os.profile.enabledModules,
+        track: onboarding.track,
+      }),
+    [simpleMode, os.profile.enabledModules, onboarding.track]
   );
 
+  const activeTourStepId = tourOpen ? tourSteps[tourStep]?.id : null;
+  const activeTourStepIdRef = useRef<string | null>(activeTourStepId);
+  useEffect(() => {
+    activeTourStepIdRef.current = activeTourStepId;
+  }, [activeTourStepId]);
+
   const persistOnboarding = useCallback(
-    (next: PerUserOnboardingState, syncProfile = true) => {
+    (
+      updater: PerUserOnboardingState | ((prev: PerUserOnboardingState) => PerUserOnboardingState),
+      syncProfile = true
+    ) => {
+      const next = typeof updater === 'function' ? updater(onboardingRef.current) : updater;
+      onboardingRef.current = next;
       setOnboarding(next);
       writeLocalOnboardingState(effectiveUid, next);
       if (syncProfile && os.mode !== 'landing') {
-        os.updateProfilePatch(
+        void os.updateProfilePatch(
           {
             focusMode: next.focusMode,
             onboardingCompleted: next.completed,
@@ -109,6 +138,7 @@ function FormaOrynApp() {
           false
         );
       }
+      return next;
     },
     [effectiveUid, os]
   );
@@ -120,18 +150,21 @@ function FormaOrynApp() {
     if (prevOwnerRef.current !== ownerKey) {
       prevOwnerRef.current = ownerKey;
       const resolved = resolveEffectiveOnboardingState(effectiveUid, os.profile);
+      onboardingRef.current = resolved;
       setOnboarding(resolved);
       setActiveView('command');
       setTourOpen(false);
       setGuideOpen(false);
       setSearchOpen(false);
       setCaptureOpen(false);
+      setFocusTaskId(null);
       autoOpenedTourForOwnerRef.current = null;
       setTourStep(
         findStepIndexById(
           buildTourSteps({
             simpleMode: resolved.focusMode === 'simple',
             enabledModules: os.profile.enabledModules,
+            track: resolved.track,
           }),
           resolved.currentStepId
         )
@@ -146,15 +179,17 @@ function FormaOrynApp() {
 
   const handleToggleTheme = useCallback(() => {
     os.setTheme(isDark ? 'light' : 'dark');
-  }, [isDark, os]);
+    if (tourOpen && activeTourStepIdRef.current === 'global-controls') {
+      dispatchConfirmedAction({ type: 'theme_toggled' });
+    }
+  }, [isDark, os, tourOpen, dispatchConfirmedAction]);
 
   const handleSetSimpleMode = useCallback(
     (nextSimple: boolean) => {
-      const next: PerUserOnboardingState = {
-        ...onboarding,
+      persistOnboarding((prev) => ({
+        ...prev,
         focusMode: nextSimple ? 'simple' : 'full',
-      };
-      persistOnboarding(next);
+      }));
       if (nextSimple) {
         setActiveView((curr) =>
           curr === 'inbox' ||
@@ -169,106 +204,135 @@ function FormaOrynApp() {
         );
       }
     },
-    [onboarding, persistOnboarding]
-  );
-
-  const handleApplyStarterPreset = useCallback(
-    (presetId: StarterPresetId) => {
-      const preset = STARTER_PRESETS.find((p) => p.id === presetId);
-      if (!preset) return;
-      const next: PerUserOnboardingState = {
-        ...onboarding,
-        focusMode: preset.focusMode,
-      };
-      setOnboarding(next);
-      writeLocalOnboardingState(effectiveUid, next);
-      os.updateProfilePatch(
-        {
-          focusMode: preset.focusMode,
-          enabledModules: preset.enabledModules,
-          onboardingCompleted: next.completed,
-          onboardingStepId: next.currentStepId,
-          onboardingCompletedSteps: next.completedStepIds,
-        },
-        false
-      );
-    },
-    [onboarding, effectiveUid, os]
+    [persistOnboarding]
   );
 
   const markTourStepDone = useCallback(
     (stepId: string) => {
-      if (onboarding.completedStepIds.includes(stepId)) return;
-      const next: PerUserOnboardingState = {
-        ...onboarding,
-        completedStepIds: [...onboarding.completedStepIds, stepId].slice(0, 30),
-      };
-      persistOnboarding(next);
+      if (onboardingRef.current.completedStepIds.includes(stepId)) return;
+      persistOnboarding((prev) => {
+        if (prev.completedStepIds.includes(stepId)) return prev;
+        return {
+          ...prev,
+          completedStepIds: [...prev.completedStepIds, stepId].slice(0, 30),
+        };
+      });
     },
-    [onboarding, persistOnboarding]
+    [persistOnboarding]
   );
+
+  // Wire real confirmed persistence actions directly to onboarding step completion
+  useEffect(() => {
+    confirmedActionHandlerRef.current = (action) => {
+      if (!tourOpen) return;
+      const stepId = activeTourStepIdRef.current;
+      if (doesActionCompleteStep(stepId, action)) {
+        if (stepId) markTourStepDone(stepId);
+      }
+    };
+  }, [tourOpen, markTourStepDone]);
 
   const handleTourStepChange = useCallback(
     (nextIdx: number) => {
       const clamped = Math.max(0, Math.min(tourSteps.length - 1, nextIdx));
       setTourStep(clamped);
       const stepId = tourSteps[clamped]?.id || 'welcome';
-      persistOnboarding({
-        ...onboarding,
+      persistOnboarding((prev) => ({
+        ...prev,
         paused: false,
         currentStepId: stepId,
-      });
+      }));
     },
-    [tourSteps, onboarding, persistOnboarding]
+    [tourSteps, persistOnboarding]
   );
 
-  const handleOpenTourFromStart = useCallback(() => {
-    setTourStep(0);
-    setTourOpen(true);
-    persistOnboarding({
-      ...onboarding,
-      paused: false,
-      currentStepId: 'welcome',
-    });
-  }, [onboarding, persistOnboarding]);
+  const handleStartTour = useCallback(
+    (track: OnboardingTrack = 'essentials', startIndex = 0) => {
+      const stepsForTrack = buildTourSteps({
+        simpleMode: onboardingRef.current.focusMode === 'simple',
+        enabledModules: os.profile.enabledModules,
+        track,
+      });
+      const clamped = Math.max(0, Math.min(stepsForTrack.length - 1, startIndex));
+      const stepId = stepsForTrack[clamped]?.id || 'welcome';
+      setTourStep(clamped);
+      setTourOpen(true);
+      persistOnboarding((prev) => ({
+        ...prev,
+        track,
+        completed: startIndex === 0 ? false : prev.completed,
+        paused: false,
+        currentStepId: stepId,
+        completedStepIds: startIndex === 0 ? [] : prev.completedStepIds,
+      }));
+    },
+    [os.profile.enabledModules, persistOnboarding]
+  );
+
+  const handleSwitchTrack = useCallback(
+    (nextTrack: OnboardingTrack, startIndex = 0) => {
+      const stepsForTrack = buildTourSteps({
+        simpleMode: onboardingRef.current.focusMode === 'simple',
+        enabledModules: os.profile.enabledModules,
+        track: nextTrack,
+      });
+      const clamped = Math.max(0, Math.min(stepsForTrack.length - 1, startIndex));
+      const stepId = stepsForTrack[clamped]?.id || 'welcome';
+      setTourStep(clamped);
+      persistOnboarding((prev) => ({
+        ...prev,
+        track: nextTrack,
+        paused: false,
+        currentStepId: stepId,
+      }));
+    },
+    [os.profile.enabledModules, persistOnboarding]
+  );
 
   const handleResumeTour = useCallback(() => {
-    const idx = findStepIndexById(tourSteps, onboarding.currentStepId);
+    const idx = findStepIndexById(tourSteps, onboardingRef.current.currentStepId);
     setTourStep(idx);
     setTourOpen(true);
-    persistOnboarding({
-      ...onboarding,
+    persistOnboarding((prev) => ({
+      ...prev,
       paused: false,
-    });
-  }, [tourSteps, onboarding, persistOnboarding]);
+    }));
+  }, [tourSteps, persistOnboarding]);
 
   const handleStartFeatureTour = useCallback(
     (featureKey: string) => {
-      const idx = findFeatureStepIndex(tourSteps, featureKey);
-      const stepId = tourSteps[idx]?.id || 'welcome';
+      const fullSteps = buildTourSteps({
+        simpleMode: onboardingRef.current.focusMode === 'simple',
+        enabledModules: os.profile.enabledModules,
+        track: 'full',
+      });
+      const idx = findFeatureStepIndex(fullSteps, featureKey);
+      const stepId = fullSteps[idx]?.id || 'welcome';
       setTourStep(idx);
       setTourOpen(true);
-      persistOnboarding({
-        ...onboarding,
+      persistOnboarding((prev) => ({
+        ...prev,
+        track: 'full',
         paused: false,
         currentStepId: stepId,
-      });
+      }));
     },
-    [tourSteps, onboarding, persistOnboarding]
+    [os.profile.enabledModules, persistOnboarding]
   );
 
   const handleCloseTour = useCallback(
     (markCompleted: boolean) => {
       setTourOpen(false);
-      const currStepId = tourSteps[tourStep]?.id || onboarding.currentStepId;
-      persistOnboarding({
-        ...onboarding,
-        completed: markCompleted ? true : onboarding.completed,
+      const currStepId = tourSteps[tourStep]?.id || onboardingRef.current.currentStepId;
+      const doneStepId = onboardingRef.current.track === 'full' ? 'settings-ready' : 'essential-ready';
+      persistOnboarding((prev) => ({
+        ...prev,
+        completed: markCompleted ? true : prev.completed,
         paused: !markCompleted,
-        currentStepId: markCompleted ? 'settings-ready' : currStepId,
-      });
+        currentStepId: markCompleted ? doneStepId : currStepId,
+      }));
     },
-    [tourSteps, tourStep, onboarding, persistOnboarding]
+    [tourSteps, tourStep, persistOnboarding]
   );
 
   const handleOpenGuide = useCallback((tab: 'flow' | 'spotlights' | 'shortcuts' = 'flow') => {
@@ -280,7 +344,7 @@ function FormaOrynApp() {
     (mod: 'academics' | 'agency' | 'finance') => {
       const curr = os.profile.enabledModules;
       const next = curr.includes(mod) ? curr.filter((m) => m !== mod) : [...curr, mod];
-      os.updateProfilePatch({ enabledModules: next }, false);
+      void os.updateProfilePatch({ enabledModules: next }, false);
     },
     [os]
   );
@@ -390,58 +454,8 @@ function FormaOrynApp() {
     [os]
   );
 
-  // Detect live interactions performed directly inside spotlighted real UI components
-  const todayIso = toLocalIsoDate();
-  const liveCounts = useMemo(
-    () => ({
-      tasks: os.tasks.length,
-      inbox: os.vault.filter((v) => v.status === 'to_review' || v.kind === 'inbox').length,
-      projects: os.projects.length,
-      events: os.events.length,
-      habits: os.habits.length,
-      habitLogs: os.habits.reduce((sum, h) => sum + (h.completedDates.includes(todayIso) ? 1 : 0), 0),
-      notes: os.vault.filter((v) => v.kind !== 'contact' && v.kind !== 'inbox').length,
-      isDark,
-    }),
-    [os.tasks.length, os.vault, os.projects.length, os.events.length, os.habits, todayIso, isDark]
-  );
-  const liveCountsRef = useRef(liveCounts);
-  useEffect(() => {
-    liveCountsRef.current = liveCounts;
-  }, [liveCounts]);
-
-  const baselineCountsRef = useRef(liveCounts);
-  const activeTourStepId = tourOpen ? tourSteps[tourStep]?.id : null;
-
-  useEffect(() => {
-    if (!tourOpen || !activeTourStepId) return;
-    baselineCountsRef.current = liveCountsRef.current;
-  }, [tourOpen, activeTourStepId]);
-
-  useEffect(() => {
-    if (!tourOpen || !activeTourStepId) return;
-    const b = baselineCountsRef.current;
-    if ((activeTourStepId === 'overview-next' || activeTourStepId === 'work-tasks') && liveCounts.tasks > b.tasks) {
-      markTourStepDone(activeTourStepId);
-    } else if (activeTourStepId === 'overview-habits' && liveCounts.habitLogs > b.habitLogs) {
-      markTourStepDone('overview-habits');
-    } else if (activeTourStepId === 'inbox-capture' && liveCounts.inbox > b.inbox) {
-      markTourStepDone('inbox-capture');
-    } else if (activeTourStepId === 'work-projects' && liveCounts.projects > b.projects) {
-      markTourStepDone('work-projects');
-    } else if (activeTourStepId === 'work-calendar' && liveCounts.events > b.events) {
-      markTourStepDone('work-calendar');
-    } else if (
-      activeTourStepId === 'habits-matrix' &&
-      (liveCounts.habits > b.habits || liveCounts.habitLogs > b.habitLogs)
-    ) {
-      markTourStepDone('habits-matrix');
-    } else if (activeTourStepId === 'vault-workspace' && liveCounts.notes > b.notes) {
-      markTourStepDone('vault-workspace');
-    } else if (activeTourStepId === 'global-controls' && liveCounts.isDark !== b.isDark) {
-      markTourStepDone('global-controls');
-    }
-  }, [tourOpen, activeTourStepId, liveCounts, markTourStepDone]);
+  // Live completion detection is now strictly event-driven via confirmedActionHandlerRef above
+  // so failed or rolled-back optimistic writes NEVER falsely mark tutorial steps complete.
 
   // Gently open or resume the guided tour for first-time / mid-tour users (paused stays closed)
   useEffect(() => {
@@ -511,17 +525,28 @@ function FormaOrynApp() {
       } else if (key === 'd') {
         e.preventDefault();
         handleToggleTheme();
-      } else if (key === '1') handleSelectView('command');
-      else if (key === '2') handleSelectView('inbox');
-      else if (key === '3') handleSelectView('tasks');
-      else if (key === '4') handleSelectView('habits');
-      else if (key === '5') handleSelectView('vault');
-      else if (key === '6') handleSelectView('reset');
+      } else if (key === '1') {
+        handleSelectView('command');
+      } else if (key === '2') {
+        if (simpleMode) handleSelectView('tasks');
+        else handleSelectView('inbox');
+      } else if (key === '3') {
+        if (simpleMode) handleSelectView('habits');
+        else handleSelectView('tasks');
+      } else if (key === '4') {
+        if (simpleMode) handleSelectView('reset');
+        else handleSelectView('habits');
+      } else if (key === '5' && !simpleMode) {
+        handleSelectView('vault');
+      } else if (key === '6' && !simpleMode) {
+        handleSelectView('reset');
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     os.mode,
+    simpleMode,
     showLandingOverride,
     searchOpen,
     captureOpen,
@@ -621,12 +646,13 @@ function FormaOrynApp() {
             >
               {activeView === 'command' && (
                 <OverviewView
+                  ownerId={effectiveUid}
                   displayName={os.profile.displayName}
                   currencyCode={os.profile.currencyCode}
                   gpaScale={os.profile.gpaScale}
                   enabledModules={os.profile.enabledModules}
                   scratchpad={os.profile.scratchpad}
-                  onChangeScratchpad={(val) => os.updateProfilePatch({ scratchpad: val }, true)}
+                  onChangeScratchpad={(val) => void os.updateProfilePatch({ scratchpad: val }, true)}
                   tasks={os.tasks}
                   habits={os.habits}
                   projects={os.projects}
@@ -639,22 +665,24 @@ function FormaOrynApp() {
                   onNavigate={handleSelectView}
                   simpleMode={simpleMode}
                   onToggleSimpleMode={() => handleSetSimpleMode(!simpleMode)}
-                  onOpenTour={hasPausedProgress ? handleResumeTour : handleOpenTourFromStart}
+                  onOpenTour={hasPausedProgress ? handleResumeTour : () => handleStartTour('essentials', 0)}
                   onOpenGuide={() => handleOpenGuide('flow')}
                   onOpenCapture={() => setCaptureOpen(true)}
                   onQuickCreateTask={handleQuickCreateTask}
                   onLoadStarterData={os.loadStarterData}
                   tourCompleted={onboarding.completed}
+                  hideChecklist={tourOpen}
                   checklistDismissed={onboarding.dismissedChecklist}
                   onDismissChecklist={() =>
-                    persistOnboarding({ ...onboarding, dismissedChecklist: true }, false)
+                    persistOnboarding((prev) => ({ ...prev, dismissedChecklist: true }), false)
                   }
-                  onFocusStarted={() => {
-                    if (tourOpen && activeTourStepId === 'overview-focus') {
-                      markTourStepDone('overview-focus');
+                  onFocusStarted={(taskId) => {
+                    if (tourOpen) {
+                      dispatchConfirmedAction({ type: 'focus_started', taskId });
                     }
                   }}
                   focusStartSignal={focusStartSignal}
+                  preferredFocusTaskId={focusTaskId}
                 />
               )}
 
@@ -812,7 +840,8 @@ function FormaOrynApp() {
                   onResetPreview={os.resetPreview}
                   simpleMode={simpleMode}
                   onSetSimpleMode={handleSetSimpleMode}
-                  onOpenTour={handleOpenTourFromStart}
+                  onOpenTour={() => handleStartTour('essentials', 0)}
+                  onOpenFullTour={() => handleStartTour('full', 0)}
                   onOpenGuide={() => handleOpenGuide('flow')}
                 />
               )}
@@ -876,36 +905,46 @@ function FormaOrynApp() {
             hasPausedProgress={hasPausedProgress}
             pausedStepLabel={pausedStepLabel}
             onResumeTour={handleResumeTour}
-            onRestartTour={handleOpenTourFromStart}
+            onRestartTour={() => handleStartTour('essentials', 0)}
+            onStartFullTour={() => handleStartTour('full', 0)}
             onStartFeatureTour={handleStartFeatureTour}
             onNavigate={handleSelectView}
+            onSwitchToFullMode={() => handleSetSimpleMode(false)}
           />
 
           <OnboardingTour
             open={tourOpen}
+            track={onboarding.track}
             stepIndex={tourStep}
             onStepChange={handleTourStepChange}
+            onSwitchTrack={handleSwitchTrack}
             onClose={handleCloseTour}
             onNavigate={handleSelectView}
             simpleMode={simpleMode}
             onSetSimpleMode={handleSetSimpleMode}
             enabledModules={os.profile.enabledModules}
             onToggleModule={handleToggleModule}
-            onApplyStarterPreset={handleApplyStarterPreset}
             completedStepIds={onboarding.completedStepIds}
-            onMarkStepDone={markTourStepDone}
             isDark={isDark}
             onToggleTheme={handleToggleTheme}
-            onStartFocusPreview={() => setFocusStartSignal((n) => n + 1)}
+            tasks={os.tasks}
+            onStartFocusPreview={(taskId) => {
+              setFocusTaskId(taskId ?? null);
+              setFocusStartSignal((n) => n + 1);
+            }}
             onQuickCreateInbox={handleQuickCreateInbox}
             onQuickCreateProject={handleQuickCreateProject}
             onQuickCreateTask={handleQuickCreateTask}
             onQuickCreateEvent={handleQuickCreateEvent}
             onQuickCreateHabit={handleQuickCreateHabit}
             onQuickCreateNote={handleQuickCreateNote}
+            onOpenCapture={() => setCaptureOpen(true)}
             onOpenSearch={() => setSearchOpen(true)}
             isWorkspaceEmpty={
-              os.tasks.length === 0 && os.habits.length === 0 && os.projects.length === 0
+              os.tasks.length === 0 &&
+              os.habits.length === 0 &&
+              os.projects.length === 0 &&
+              os.vault.length === 0
             }
             onLoadStarterData={os.loadStarterData}
           />

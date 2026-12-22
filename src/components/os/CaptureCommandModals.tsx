@@ -59,11 +59,16 @@ export function UnifiedCaptureDialog({
   const [domain, setDomain] = useState<DomainType>('life');
   const [priority, setPriority] = useState<TaskPriority>('normal');
   const [amount, setAmount] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const handleSave = async () => {
     const clean = title.trim();
-    if (!clean) return;
+    if (!clean || saving) return;
+    setSaving(true);
+    setSaveError(null);
     let ok = false;
+    try {
     if (kind === 'task') {
       ok = await onCreateTask({
         title: clean,
@@ -136,12 +141,21 @@ export function UnifiedCaptureDialog({
         cadence: '',
       });
     }
-    if (!ok) return;
+    if (!ok) {
+      setSaveError(`Could not save ${kind}. Please check your connection and retry.`);
+      return;
+    }
     setTitle('');
     setMeta('');
     setAmount('');
+    setSaveError(null);
     setDate(toLocalIsoDate());
     onClose();
+    } catch {
+      setSaveError(`Could not save ${kind}. Please try again.`);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -227,9 +241,17 @@ export function UnifiedCaptureDialog({
           )}
         </div>
 
+        {saveError && (
+          <p role="alert" className="mt-3 text-xs text-danger">
+            {saveError}
+          </p>
+        )}
+
         <DialogFooter className="mt-5">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button onClick={() => void handleSave()} disabled={!title.trim()}>Save {kind}</Button>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button onClick={() => void handleSave()} disabled={!title.trim() || saving}>
+            {saving ? 'Saving…' : `Save ${kind}`}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

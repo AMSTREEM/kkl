@@ -1,11 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildEssentialTourSteps,
+  buildFullTourSteps,
   buildTourSteps,
+  doesActionCompleteStep,
   findFeatureStepIndex,
   findNextUncompletedStepIndex,
   findStepIndexById,
+  FORMA_COMPLETION_COPY,
   FORMA_PILLARS,
+  FORMA_WELCOME_COPY,
+  getFocusSessionsStorageKey,
   getOnboardingStorageKey,
   ONBOARDING_STORAGE_PREFIX,
   readLocalOnboardingState,
@@ -14,48 +20,82 @@ import {
   STARTER_PRESETS,
   writeLocalOnboardingState,
 } from './onboarding';
+import { createCleanOsWorkspace } from './osSeed';
 
-test('getOnboardingStorageKey isolates storage per UID and strips unsafe characters', () => {
+test('getOnboardingStorageKey and getFocusSessionsStorageKey isolate storage per UID', () => {
   assert.equal(getOnboardingStorageKey('user_alpha_1'), `${ONBOARDING_STORAGE_PREFIX}user_alpha_1`);
   assert.equal(getOnboardingStorageKey('user_beta_2'), `${ONBOARDING_STORAGE_PREFIX}user_beta_2`);
   assert.notEqual(getOnboardingStorageKey('user_alpha_1'), getOnboardingStorageKey('user_beta_2'));
   assert.equal(getOnboardingStorageKey('bad/key:with spaces'), `${ONBOARDING_STORAGE_PREFIX}badkeywithspaces`);
   assert.equal(getOnboardingStorageKey('!!!'), `${ONBOARDING_STORAGE_PREFIX}preview`);
+
+  assert.notEqual(getFocusSessionsStorageKey('user_alpha_1'), getFocusSessionsStorageKey('user_beta_2'));
+  assert.equal(getFocusSessionsStorageKey('!!!'), 'forma_focus_sessions_v2:preview');
 });
 
 test('sanitizeStepIdList removes non-strings, empties, duplicates, and caps at 30', () => {
   const many = Array.from({ length: 40 }, (_, i) => `step_${i}`);
-  const result = sanitizeStepIdList([' overview-next ', 'overview-next', '', 123, ...many]);
-  assert.equal(result[0], 'overview-next');
+  const result = sanitizeStepIdList([' essential-capture ', 'essential-capture', '', 123, ...many]);
+  assert.equal(result[0], 'essential-capture');
   assert.equal(result.length, 30);
   assert.equal(new Set(result).size, result.length);
 });
 
-test('resolveEffectiveOnboardingState merges remote profile and per-user local cache', () => {
-  const resolved = resolveEffectiveOnboardingState(
+test('resolveEffectiveOnboardingState treats authoritative cloud fields as source of truth over stale local cache', () => {
+  // Replay / reset in cloud (onboardingCompleted: false, empty steps) must NOT be overridden by stale local completed: true
+  const resetState = resolveEffectiveOnboardingState(
     'uid_123',
     {
       focusMode: 'simple',
       onboardingCompleted: false,
-      onboardingStepId: 'work-tasks',
-      onboardingCompletedSteps: ['overview-next'],
+      onboardingStepId: 'welcome',
+      onboardingCompletedSteps: [],
     },
     {
       focusMode: 'full',
-      completed: false,
+      track: 'full',
+      completed: true,
       paused: true,
-      currentStepId: 'overview-focus',
-      completedStepIds: ['overview-habits', 'overview-next'],
+      currentStepId: 'settings-ready',
+      completedStepIds: ['essential-capture', 'essential-organise'],
       dismissedChecklist: true,
     }
   );
 
-  assert.equal(resolved.focusMode, 'simple');
-  assert.equal(resolved.completed, false);
-  assert.equal(resolved.paused, true);
-  assert.equal(resolved.currentStepId, 'work-tasks');
-  assert.equal(resolved.dismissedChecklist, true);
-  assert.deepEqual(resolved.completedStepIds, ['overview-next', 'overview-habits']);
+  assert.equal(resetState.focusMode, 'simple');
+  assert.equal(resetState.completed, false);
+  assert.equal(resetState.paused, true);
+  assert.equal(resetState.currentStepId, 'welcome');
+  assert.equal(resetState.dismissedChecklist, true);
+  assert.deepEqual(resetState.completedStepIds, []);
+
+  // When cloud marks onboarding complete, paused is always cleared
+  const doneState = resolveEffectiveOnboardingState(
+    'uid_123',
+    {
+      focusMode: 'simple',
+      onboardingCompleted: true,
+      onboardingStepId: 'essential-ready',
+      onboardingCompletedSteps: ['essential-capture', 'essential-organise', 'essential-focus'],
+    },
+    {
+      focusMode: 'simple',
+      track: 'essentials',
+      completed: false,
+      paused: true,
+      currentStepId: 'essential-capture',
+      completedStepIds: [],
+      dismissedChecklist: false,
+    }
+  );
+  assert.equal(doneState.completed, true);
+  assert.equal(doneState.paused, false);
+  assert.equal(doneState.track, 'essentials');
+  assert.deepEqual(doneState.completedStepIds, [
+    'essential-capture',
+    'essential-organise',
+    'essential-focus',
+  ]);
 });
 
 test('readLocalOnboardingState and writeLocalOnboardingState isolate users in localStorage', () => {
@@ -73,14 +113,16 @@ test('readLocalOnboardingState and writeLocalOnboardingState isolate users in lo
   try {
     writeLocalOnboardingState('uid_a', {
       focusMode: 'simple',
+      track: 'essentials',
       completed: true,
       paused: false,
-      currentStepId: 'settings-ready',
-      completedStepIds: ['overview-next'],
+      currentStepId: 'essential-ready',
+      completedStepIds: ['essential-capture'],
       dismissedChecklist: true,
     });
     writeLocalOnboardingState('uid_b', {
       focusMode: 'full',
+      track: 'full',
       completed: false,
       paused: true,
       currentStepId: 'work-projects',
@@ -93,8 +135,10 @@ test('readLocalOnboardingState and writeLocalOnboardingState isolate users in lo
     assert.ok(a && b);
     assert.equal(a.completed, true);
     assert.equal(a.focusMode, 'simple');
+    assert.equal(a.track, 'essentials');
     assert.equal(b.completed, false);
     assert.equal(b.paused, true);
+    assert.equal(b.track, 'full');
     assert.equal(b.currentStepId, 'work-projects');
   } finally {
     if (prevWindow === undefined) {
@@ -105,8 +149,19 @@ test('readLocalOnboardingState and writeLocalOnboardingState isolate users in lo
   }
 });
 
-test('buildTourSteps orders sections consecutively and omits advanced/module views in simpleMode', () => {
-  const fullSteps = buildTourSteps({
+test('default essentials onboarding track is concise: Welcome -> Capture -> Organise -> Focus -> Ready', () => {
+  const steps = buildTourSteps({ simpleMode: true, enabledModules: [] });
+  assert.deepEqual(
+    steps.map((s) => s.id),
+    ['welcome', 'essential-capture', 'essential-organise', 'essential-focus', 'essential-ready']
+  );
+  assert.equal(steps[0].description, FORMA_WELCOME_COPY);
+  assert.equal(steps[steps.length - 1].description, FORMA_COMPLETION_COPY);
+  assert.deepEqual(buildEssentialTourSteps().map((s) => s.id), steps.map((s) => s.id));
+});
+
+test('optional full tour track orders sections consecutively and omits advanced/module views in simpleMode', () => {
+  const fullSteps = buildFullTourSteps({
     simpleMode: false,
     enabledModules: ['finance', 'academics', 'agency'],
   });
@@ -134,38 +189,71 @@ test('buildTourSteps orders sections consecutively and omits advanced/module vie
     ],
     fullSections
   );
-  // Module steps always keep deterministic order: academics, agency, finance
   const moduleIds = fullSteps.filter((s) => s.sectionKey === 'modules').map((s) => s.moduleId);
   assert.deepEqual(moduleIds, ['academics', 'agency', 'finance']);
 
-  const simpleSteps = buildTourSteps({
+  const simpleFullSteps = buildFullTourSteps({
     simpleMode: true,
     enabledModules: ['academics', 'agency', 'finance'],
   });
-  assert.equal(simpleSteps.some((s) => s.sectionKey === 'inbox'), false);
-  assert.equal(simpleSteps.some((s) => s.sectionKey === 'vault'), false);
-  assert.equal(simpleSteps.some((s) => s.sectionKey === 'modules'), false);
-  assert.equal(simpleSteps.some((s) => s.id === 'overview-radar'), false);
-  assert.equal(simpleSteps[0].id, 'welcome');
-  assert.equal(simpleSteps[simpleSteps.length - 1].id, 'settings-ready');
+  assert.equal(simpleFullSteps.some((s) => s.sectionKey === 'inbox'), false);
+  assert.equal(simpleFullSteps.some((s) => s.sectionKey === 'vault'), false);
+  assert.equal(simpleFullSteps.some((s) => s.sectionKey === 'modules'), false);
+  assert.equal(simpleFullSteps[0].id, 'welcome');
+  assert.equal(simpleFullSteps[simpleFullSteps.length - 1].id, 'settings-ready');
 });
 
-test('step lookup helpers resolve indices safely', () => {
-  const steps = buildTourSteps({ simpleMode: false, enabledModules: ['academics'] });
-  assert.equal(findStepIndexById(steps, 'work-tasks'), steps.findIndex((s) => s.id === 'work-tasks'));
-  assert.equal(findStepIndexById(steps, 'missing-step'), 0);
+test('doesActionCompleteStep enforces strict confirmed-action matching per step', () => {
+  // Essentials Capture
+  assert.equal(doesActionCompleteStep('essential-capture', { type: 'vault_inbox_created', id: 'v1' }), true);
+  assert.equal(doesActionCompleteStep('essential-capture', { type: 'vault_note_created', id: 'v2' }), true);
+  assert.equal(doesActionCompleteStep('essential-capture', { type: 'task_created', id: 't1' }), false);
+
+  // Essentials Organise
+  assert.equal(doesActionCompleteStep('essential-organise', { type: 'task_created', id: 't1' }), true);
+  assert.equal(doesActionCompleteStep('essential-organise', { type: 'project_created', id: 'p1' }), true);
+  assert.equal(doesActionCompleteStep('essential-organise', { type: 'vault_inbox_created', id: 'v1' }), false);
+
+  // Essentials Focus & Full Focus
+  assert.equal(doesActionCompleteStep('essential-focus', { type: 'focus_started', taskId: 't1' }), true);
+  assert.equal(doesActionCompleteStep('overview-focus', { type: 'focus_started' }), true);
+  assert.equal(doesActionCompleteStep('essential-focus', { type: 'task_created', id: 't1' }), false);
+
+  // Unrelated / null step IDs never match
+  assert.equal(doesActionCompleteStep('welcome', { type: 'task_created', id: 't1' }), false);
+  assert.equal(doesActionCompleteStep(null, { type: 'task_created', id: 't1' }), false);
+});
+
+test('createCleanOsWorkspace starts with zero fake records and Simple Focus mode', () => {
+  const clean = createCleanOsWorkspace('preview');
+  assert.equal(clean.focusMode, 'simple');
+  assert.equal(clean.onboardingCompleted, false);
+  assert.equal(clean.tasks.length, 0);
+  assert.equal(clean.habits.length, 0);
+  assert.equal(clean.projects.length, 0);
+  assert.equal(clean.vault.length, 0);
+  assert.equal(clean.events.length, 0);
+  assert.equal(clean.courses.length, 0);
+  assert.equal(clean.clients.length, 0);
+  assert.equal(clean.finance.length, 0);
+});
+
+test('step lookup helpers resolve indices safely across tracks', () => {
+  const fullSteps = buildTourSteps({ simpleMode: false, enabledModules: ['academics'], track: 'full' });
+  assert.equal(findStepIndexById(fullSteps, 'work-tasks'), fullSteps.findIndex((s) => s.id === 'work-tasks'));
+  assert.equal(findStepIndexById(fullSteps, 'missing-step'), 0);
 
   assert.equal(
-    findNextUncompletedStepIndex(steps, ['welcome', 'overview-today'], 0),
-    steps.findIndex((s) => s.id === 'overview-next')
+    findNextUncompletedStepIndex(fullSteps, ['welcome', 'overview-today'], 0),
+    fullSteps.findIndex((s) => s.id === 'overview-next')
   );
   assert.equal(
-    findFeatureStepIndex(steps, 'habits'),
-    steps.findIndex((s) => s.sectionKey === 'habits')
+    findFeatureStepIndex(fullSteps, 'habits'),
+    fullSteps.findIndex((s) => s.sectionKey === 'habits')
   );
   assert.equal(
-    findFeatureStepIndex(steps, 'global-controls'),
-    steps.findIndex((s) => s.id === 'global-controls')
+    findFeatureStepIndex(fullSteps, 'global-controls'),
+    fullSteps.findIndex((s) => s.id === 'global-controls')
   );
 });
 

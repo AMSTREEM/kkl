@@ -21,7 +21,7 @@ import {
 import { OptionalModuleId, WorkspaceView } from '../../types/os';
 import { FORMA_PILLARS } from '../../core/onboarding';
 import { SlidingPillTabs } from '../MotionPrimitives';
-import { SHORTCUT_ITEMS } from './OsPrimitives';
+import { getShortcutItems } from './OsPrimitives';
 import { Button } from '../ui/button';
 import {
   Dialog,
@@ -47,8 +47,10 @@ interface GuideDialogProps {
   pausedStepLabel?: string;
   onResumeTour: () => void;
   onRestartTour: () => void;
+  onStartFullTour?: () => void;
   onStartFeatureTour: (featureKey: string) => void;
   onNavigate: (view: WorkspaceView) => void;
+  onSwitchToFullMode?: () => void;
 }
 
 interface FeatureSpotlightCard {
@@ -184,8 +186,10 @@ export function GuideDialog({
   pausedStepLabel,
   onResumeTour,
   onRestartTour,
+  onStartFullTour,
   onStartFeatureTour,
   onNavigate,
+  onSwitchToFullMode,
 }: GuideDialogProps) {
   const [tab, setTab] = useState<GuideTab>(initialTab);
 
@@ -234,20 +238,20 @@ export function GuideDialog({
               <div className="rounded-2xl border border-rule bg-canvas p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
-                    Interactive Walkthrough
+                    Guided Walkthroughs
                   </p>
                   <p className="text-sm font-semibold text-ink mt-0.5">
                     {hasPausedProgress
                       ? `Paused at: ${pausedStepLabel || 'Walkthrough'}`
                       : tourCompleted
-                      ? 'Orientation complete — replay anytime'
-                      : 'Take a hands-on spotlight tour'}
+                      ? 'Setup complete — replay anytime'
+                      : 'Choose a quick 2-minute setup or full tour'}
                   </p>
                   <p className="text-xs text-ink-secondary mt-0.5">
-                    Every spotlight lets you click real controls or try a guided action live.
+                    Quick Start covers Capture, Organise, and Focus. The optional Full OS tour explores every module.
                   </p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   {hasPausedProgress && (
                     <Button
                       size="sm"
@@ -269,8 +273,20 @@ export function GuideDialog({
                     }}
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    {tourCompleted || hasPausedProgress ? 'Restart Tour' : 'Start Tour'}
+                    Quick Start (2 min)
                   </Button>
+                  {onStartFullTour && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        onClose();
+                        onStartFullTour();
+                      }}
+                    >
+                      Full OS Tour
+                    </Button>
+                  )}
                 </div>
               </div>
 
@@ -279,22 +295,31 @@ export function GuideDialog({
                   The 5 Pillars of FORMA
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                  {FORMA_PILLARS.map((pillar) => (
-                    <button
-                      key={pillar.id}
-                      type="button"
-                      onClick={() => {
-                        if (!simpleMode || pillar.targetView === 'projects' || pillar.targetView === 'tasks' || pillar.targetView === 'habits') {
+                  {FORMA_PILLARS.map((pillar) => {
+                    const needsFull =
+                      simpleMode &&
+                      (pillar.targetView === 'vault' || pillar.targetView === 'student');
+                    return (
+                      <button
+                        key={pillar.id}
+                        type="button"
+                        onClick={() => {
+                          if (needsFull) onSwitchToFullMode?.();
                           onNavigate(pillar.targetView);
                           onClose();
-                        }
-                      }}
-                      className="rounded-2xl border border-rule bg-surface-elevated p-3 text-left hover:border-rule-strong transition-colors cursor-pointer"
-                    >
-                      <p className="text-xs font-semibold text-ink">{pillar.label}</p>
-                      <p className="text-[11px] text-ink-secondary mt-1 leading-snug">{pillar.summary}</p>
-                    </button>
-                  ))}
+                        }}
+                        className="rounded-2xl border border-rule bg-surface-elevated p-3 text-left hover:border-rule-strong transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-semibold text-ink">{pillar.label}</p>
+                          {needsFull && (
+                            <span className="font-mono text-[9px] uppercase text-ink-muted">Full OS</span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-ink-secondary mt-1 leading-snug">{pillar.summary}</p>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -367,7 +392,7 @@ export function GuideDialog({
                 Navigate and act across FORMA without touching the mouse. Single-key shortcuts pause while typing.
               </p>
               <ul className="divide-y divide-rule rounded-2xl border border-rule bg-canvas px-4">
-                {SHORTCUT_ITEMS.map((item) => (
+                {getShortcutItems(simpleMode).map((item) => (
                   <li key={item.desc} className="py-2.5 flex items-center justify-between gap-4 text-xs">
                     <span className="text-ink-secondary">{item.desc}</span>
                     <span className="flex items-center gap-1 shrink-0">

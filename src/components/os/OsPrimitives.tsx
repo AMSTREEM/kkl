@@ -360,19 +360,31 @@ export function SyncStatusDialog({
   );
 }
 
-export const SHORTCUT_ITEMS: { keys: string[]; desc: string }[] = [
-  { keys: ['⌘', 'K'], desc: 'Open global command search' },
-  { keys: ['C'], desc: 'Quick capture task, note, habit, or event' },
-  { keys: ['D'], desc: 'Toggle light / dark monochrome theme' },
-  { keys: ['1'], desc: 'Overview & Focus Studio' },
-  { keys: ['2'], desc: 'Inbox triage' },
-  { keys: ['3'], desc: 'Work (Projects, Tasks, Calendar)' },
-  { keys: ['4'], desc: 'Habits & Health' },
-  { keys: ['5'], desc: 'Knowledge Vault & CRM' },
-  { keys: ['6'], desc: 'Weekly Review' },
-  { keys: ['?'], desc: 'Open Guide & Shortcuts reference' },
-  { keys: ['Esc'], desc: 'Close open dialogs & palettes' },
-];
+export function getShortcutItems(simpleMode = false): { keys: string[]; desc: string }[] {
+  return [
+    { keys: ['⌘', 'K'], desc: 'Open global command search' },
+    { keys: ['C'], desc: 'Quick capture task, note, habit, or event' },
+    { keys: ['D'], desc: 'Toggle light / dark monochrome theme' },
+    { keys: ['1'], desc: 'Overview & Focus Studio' },
+    ...(simpleMode
+      ? [
+          { keys: ['2'], desc: 'Work (Projects, Tasks, Calendar)' },
+          { keys: ['3'], desc: 'Habits' },
+          { keys: ['4'], desc: 'Weekly Review' },
+        ]
+      : [
+          { keys: ['2'], desc: 'Inbox triage' },
+          { keys: ['3'], desc: 'Work (Projects, Tasks, Calendar)' },
+          { keys: ['4'], desc: 'Habits & Health' },
+          { keys: ['5'], desc: 'Knowledge Vault & CRM' },
+          { keys: ['6'], desc: 'Weekly Review' },
+        ]),
+    { keys: ['?'], desc: 'Open Guide & Shortcuts reference' },
+    { keys: ['Esc'], desc: 'Close open dialogs & palettes' },
+  ];
+}
+
+export const SHORTCUT_ITEMS: { keys: string[]; desc: string }[] = getShortcutItems(false);
 
 export function ShortcutsDialog({
   open,

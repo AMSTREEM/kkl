@@ -59,6 +59,7 @@ import {
   StaggerItem,
   TACTILE_SPRING,
 } from '../MotionPrimitives';
+import { getFocusSessionsStorageKey } from '../../core/onboarding';
 import { MiniRing } from './OsPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -66,6 +67,7 @@ import { Textarea } from '../ui/textarea';
 import { cn } from '../../lib/utils';
 
 interface OverviewViewProps {
+  ownerId?: string;
   displayName: string;
   currencyCode: CurrencyCode;
   gpaScale: GpaScale;
@@ -89,11 +91,13 @@ interface OverviewViewProps {
   onQuickCreateTask?: (title: string) => Promise<boolean>;
   onLoadStarterData?: () => Promise<void>;
   tourCompleted?: boolean;
+  hideChecklist?: boolean;
   checklistDismissed?: boolean;
   onDismissChecklist?: () => void;
   onOpenGuide?: () => void;
-  onFocusStarted?: () => void;
+  onFocusStarted?: (taskId?: string | null) => void;
   focusStartSignal?: number;
+  preferredFocusTaskId?: string | null;
 }
 
 type FocusMode = 'focus' | 'short' | 'long';
@@ -104,17 +108,15 @@ const FOCUS_MODES: Record<FocusMode, { label: string; seconds: number }> = {
   long: { label: 'Long', seconds: 15 * 60 },
 };
 
-const FOCUS_LOG_KEY = 'forma_focus_sessions_v1';
-
 interface FocusLogRecord {
   date: string;
   sessions: number;
   minutes: number;
 }
 
-function readFocusLog(todayIso: string): FocusLogRecord {
+function readFocusLog(ownerId: string, todayIso: string): FocusLogRecord {
   try {
-    const raw = window.localStorage.getItem(FOCUS_LOG_KEY);
+    const raw = window.localStorage.getItem(getFocusSessionsStorageKey(ownerId));
     if (!raw) return { date: todayIso, sessions: 0, minutes: 0 };
     const parsed = JSON.parse(raw) as Partial<FocusLogRecord>;
     if (parsed.date !== todayIso) return { date: todayIso, sessions: 0, minutes: 0 };
@@ -162,6 +164,7 @@ const TOOLTIP_STYLE = {
 };
 
 export function OverviewView({
+  ownerId = 'preview',
   displayName,
   currencyCode,
   gpaScale,
@@ -185,37 +188,54 @@ export function OverviewView({
   onQuickCreateTask,
   onLoadStarterData,
   tourCompleted = false,
+  hideChecklist = false,
   checklistDismissed: controlledChecklistDismissed,
   onDismissChecklist,
   onOpenGuide,
   onFocusStarted,
   focusStartSignal = 0,
+  preferredFocusTaskId = null,
 }: OverviewViewProps) {
   const todayIso = toLocalIsoDate();
   const monthPrefix = todayIso.slice(0, 7);
 
-  // Enhanced Focus Studio state (purely local client-side, zero Firestore schema impact)
+  // Per-user Focus Studio state (isolated by ownerId in localStorage)
   const [focusMode, setFocusMode] = useState<FocusMode>('focus');
   const [focusDuration, setFocusDuration] = useState(25 * 60);
   const [secondsLeft, setSecondsLeft] = useState(25 * 60);
   const [timerRunning, setTimerRunning] = useState(false);
   const [chimeEnabled, setChimeEnabled] = useState(true);
   const [linkedTaskId, setLinkedTaskId] = useState<string>('');
-  const [focusLog, setFocusLog] = useState<FocusLogRecord>(() => readFocusLog(todayIso));
+  const [focusLogState, setFocusLogState] = useState<{ key: string; record: FocusLogRecord }>(() => ({
+    key: `${ownerId}:${todayIso}`,
+    record: readFocusLog(ownerId, todayIso),
+  }));
+  const focusLogKey = `${ownerId}:${todayIso}`;
+  const focusLog =
+    focusLogState.key === focusLogKey ? focusLogState.record : readFocusLog(ownerId, todayIso);
   const [quickTaskDraft, setQuickTaskDraft] = useState('');
+  const [quickTaskSaving, setQuickTaskSaving] = useState(false);
   const [localChecklistDismissed, setLocalChecklistDismissed] = useState(false);
   const [greetingHour] = useState(() => new Date().getHours());
   const chimeRef = useRef(chimeEnabled);
+  const onFocusStartedRef = useRef(onFocusStarted);
 
   useEffect(() => {
     chimeRef.current = chimeEnabled;
   }, [chimeEnabled]);
 
   useEffect(() => {
+    onFocusStartedRef.current = onFocusStarted;
+  }, [onFocusStarted]);
+
+  useEffect(() => {
     if (focusStartSignal <= 0) return;
-    const t = window.setTimeout(() => setTimerRunning(true), 40);
+    const t = window.setTimeout(() => {
+      setTimerRunning(true);
+      onFocusStartedRef.current?.(preferredFocusTaskId || linkedTaskId || null);
+    }, 40);
     return () => window.clearTimeout(t);
-  }, [focusStartSignal]);
+  }, [focusStartSignal, preferredFocusTaskId, linkedTaskId]);
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -225,18 +245,22 @@ export function OverviewView({
           setTimerRunning(false);
           if (chimeRef.current) playGentleChime();
           if (focusMode === 'focus') {
-            setFocusLog((prev) => {
+            setFocusLogState((prev) => {
+              const base =
+                prev.key === focusLogKey ? prev.record : readFocusLog(ownerId, todayIso);
               const next: FocusLogRecord = {
                 date: todayIso,
-                sessions: (prev.date === todayIso ? prev.sessions : 0) + 1,
-                minutes: (prev.date === todayIso ? prev.minutes : 0) + Math.max(1, Math.round(focusDuration / 60)),
+                sessions: (base.date === todayIso ? base.sessions : 0) + 1,
+                minutes:
+                  (base.date === todayIso ? base.minutes : 0) +
+                  Math.max(1, Math.round(focusDuration / 60)),
               };
               try {
-                window.localStorage.setItem(FOCUS_LOG_KEY, JSON.stringify(next));
+                window.localStorage.setItem(getFocusSessionsStorageKey(ownerId), JSON.stringify(next));
               } catch {
                 // Ignore storage quota errors
               }
-              return next;
+              return { key: focusLogKey, record: next };
             });
           }
           return 0;
@@ -245,7 +269,7 @@ export function OverviewView({
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [timerRunning, focusMode, focusDuration, todayIso]);
+  }, [timerRunning, focusMode, focusDuration, ownerId, todayIso, focusLogKey]);
 
   const handleSelectMode = (nextMode: FocusMode) => {
     setTimerRunning(false);
@@ -282,10 +306,10 @@ export function OverviewView({
     [openTasks]
   );
 
-  const activeLinkedTask = useMemo(
-    () => openTasks.find((t) => t.id === linkedTaskId) ?? nextActions[0] ?? null,
-    [openTasks, linkedTaskId, nextActions]
-  );
+  const activeLinkedTask = useMemo(() => {
+    const targetId = linkedTaskId || preferredFocusTaskId || '';
+    return openTasks.find((t) => t.id === targetId) ?? nextActions[0] ?? null;
+  }, [openTasks, linkedTaskId, preferredFocusTaskId, nextActions]);
 
   const upcomingSchedule = useMemo(() => {
     const evtRows = events
@@ -322,10 +346,15 @@ export function OverviewView({
   const handleInlineQuickTask = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const clean = quickTaskDraft.trim();
-    if (!clean || !onQuickCreateTask) return;
-    const ok = await onQuickCreateTask(clean);
-    if (!ok) return;
-    setQuickTaskDraft('');
+    if (!clean || !onQuickCreateTask || quickTaskSaving) return;
+    setQuickTaskSaving(true);
+    try {
+      const ok = await onQuickCreateTask(clean);
+      if (!ok) return;
+      setQuickTaskDraft('');
+    } finally {
+      setQuickTaskSaving(false);
+    }
   };
 
   const checklistDismissed = controlledChecklistDismissed ?? localChecklistDismissed;
@@ -337,10 +366,44 @@ export function OverviewView({
   const checklistSteps = [
     { id: 'task', label: 'Add your first task', done: tasks.length > 0, action: () => (onOpenCapture ? onOpenCapture() : onNavigate('tasks')) },
     { id: 'habit', label: 'Track one daily habit', done: habits.length > 0, action: () => onNavigate('habits') },
-    { id: 'tour', label: 'Take the spotlight guide', done: tourCompleted, action: () => onOpenTour?.() },
+    { id: 'tour', label: 'Run the 2-minute setup', done: tourCompleted, action: () => onOpenTour?.() },
   ];
   const checklistDoneCount = checklistSteps.filter((s) => s.done).length;
-  const showChecklist = !checklistDismissed && checklistDoneCount < checklistSteps.length && tasks.length <= 1 && habits.length === 0;
+  const showChecklist =
+    !hideChecklist &&
+    !checklistDismissed &&
+    checklistDoneCount < checklistSteps.length &&
+    tasks.length <= 1 &&
+    habits.length === 0;
+
+  // Dynamic balanced KPI tiles for the hero card (never drops Academics silently)
+  const heroKpis: Array<{
+    id: string;
+    label: string;
+    value: string | number;
+    numeric?: boolean;
+    view: WorkspaceView;
+  }> = simpleMode
+    ? [
+        { id: 'open-tasks', label: 'Open Tasks', value: openTasks.length, numeric: true, view: 'tasks' as WorkspaceView },
+        { id: 'habits-today', label: 'Habits Today', value: `${daily.habitsCompletedToday}/${daily.habitsTotal}`, view: 'habits' as WorkspaceView },
+      ]
+    : [
+        { id: 'open-tasks', label: 'Open Tasks', value: openTasks.length, numeric: true, view: 'tasks' as WorkspaceView },
+        { id: 'active-goals', label: 'Active Goals', value: projects.filter((p) => p.status !== 'completed').length, numeric: true, view: 'projects' as WorkspaceView },
+        ...(showAgency
+          ? [{ id: 'mrr', label: 'Monthly MRR', value: formatCurrency(agencyMetrics.monthlyRecurringRevenue, currencyCode, { compact: true }), view: 'agency' as WorkspaceView }]
+          : []),
+        ...(showFinance
+          ? [{ id: 'cashflow', label: 'Net Cashflow', value: formatCurrency(finSummary.monthlyNet, currencyCode, { compact: true, signed: true }), view: 'finance' as WorkspaceView }]
+          : []),
+        ...(showAcademics
+          ? [{ id: 'gpa', label: `GPA (${gpaScale})`, value: gpaSummary.gpa.toFixed(2), view: 'student' as WorkspaceView }]
+          : []),
+      ].slice(0, 4);
+
+  const hasSecondaryActivity =
+    areaBalance.some((d) => d.score > 0) || activeProjects.length > 0 || scratchpad.trim().length > 0;
 
   return (
     <StaggerGrid className="space-y-5" stagger={0.05}>
@@ -485,90 +548,35 @@ export function OverviewView({
                 barClassName="bg-invert-ink"
               />
 
-              <div className={cn('grid gap-3 pt-1', simpleMode ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4')}>
-                <motion.button
-                  type="button"
-                  whileHover={{ y: -2 }}
-                  whileTap={{ scale: 0.97 }}
-                  onClick={() => onNavigate('tasks')}
-                  className="rounded-2xl bg-invert-chip px-4 py-3 text-left cursor-pointer transition-colors hover:bg-invert-rule"
-                >
-                  <p className="font-mono text-[10px] uppercase text-invert-muted">Open Tasks</p>
-                  <p className="mt-1 font-display text-2xl font-semibold text-invert-ink tabular-nums">
-                    <AnimatedCounter value={openTasks.length} />
-                  </p>
-                </motion.button>
-                {simpleMode ? (
+              <div
+                className={cn(
+                  'grid gap-3 pt-1',
+                  heroKpis.length <= 2
+                    ? 'grid-cols-2'
+                    : heroKpis.length === 3
+                    ? 'grid-cols-2 sm:grid-cols-3'
+                    : 'grid-cols-2 sm:grid-cols-4'
+                )}
+              >
+                {heroKpis.map((kpi) => (
                   <motion.button
+                    key={kpi.id}
                     type="button"
                     whileHover={{ y: -2 }}
                     whileTap={{ scale: 0.97 }}
-                    onClick={() => onNavigate('habits')}
+                    onClick={() => onNavigate(kpi.view)}
                     className="rounded-2xl bg-invert-chip px-4 py-3 text-left cursor-pointer transition-colors hover:bg-invert-rule"
                   >
-                    <p className="font-mono text-[10px] uppercase text-invert-muted">Habits Today</p>
-                    <p className="mt-1 font-display text-2xl font-semibold text-invert-ink tabular-nums">
-                      {daily.habitsCompletedToday}/{daily.habitsTotal}
+                    <p className="font-mono text-[10px] uppercase text-invert-muted">{kpi.label}</p>
+                    <p className="mt-1 font-display text-2xl font-semibold text-invert-ink tabular-nums truncate">
+                      {kpi.numeric && typeof kpi.value === 'number' ? (
+                        <AnimatedCounter value={kpi.value} />
+                      ) : (
+                        kpi.value
+                      )}
                     </p>
                   </motion.button>
-                ) : (
-                  <>
-                    <motion.button
-                      type="button"
-                      whileHover={{ y: -2 }}
-                      whileTap={{ scale: 0.97 }}
-                      onClick={() => onNavigate('projects')}
-                      className="rounded-2xl bg-invert-chip px-4 py-3 text-left cursor-pointer transition-colors hover:bg-invert-rule"
-                    >
-                      <p className="font-mono text-[10px] uppercase text-invert-muted">Active Goals</p>
-                      <p className="mt-1 font-display text-2xl font-semibold text-invert-ink tabular-nums">
-                        <AnimatedCounter value={projects.filter((p) => p.status !== 'completed').length} />
-                      </p>
-                    </motion.button>
-                    {showAgency && (
-                      <motion.button
-                        type="button"
-                        whileHover={{ y: -2 }}
-                        whileTap={{ scale: 0.97 }}
-                        onClick={() => onNavigate('agency')}
-                        className="rounded-2xl bg-invert-chip px-4 py-3 text-left cursor-pointer transition-colors hover:bg-invert-rule"
-                      >
-                        <p className="font-mono text-[10px] uppercase text-invert-muted">Monthly MRR</p>
-                        <p className="mt-1 font-display text-2xl font-semibold text-invert-ink tabular-nums truncate">
-                          {formatCurrency(agencyMetrics.monthlyRecurringRevenue, currencyCode, { compact: true })}
-                        </p>
-                      </motion.button>
-                    )}
-                    {showFinance && (
-                      <motion.button
-                        type="button"
-                        whileHover={{ y: -2 }}
-                        whileTap={{ scale: 0.97 }}
-                        onClick={() => onNavigate('finance')}
-                        className="rounded-2xl bg-invert-chip px-4 py-3 text-left cursor-pointer transition-colors hover:bg-invert-rule"
-                      >
-                        <p className="font-mono text-[10px] uppercase text-invert-muted">Net Cashflow</p>
-                        <p className="mt-1 font-display text-2xl font-semibold text-invert-ink tabular-nums truncate">
-                          {formatCurrency(finSummary.monthlyNet, currencyCode, { compact: true, signed: true })}
-                        </p>
-                      </motion.button>
-                    )}
-                    {!showAgency && showAcademics && (
-                      <motion.button
-                        type="button"
-                        whileHover={{ y: -2 }}
-                        whileTap={{ scale: 0.97 }}
-                        onClick={() => onNavigate('student')}
-                        className="rounded-2xl bg-invert-chip px-4 py-3 text-left cursor-pointer transition-colors hover:bg-invert-rule"
-                      >
-                        <p className="font-mono text-[10px] uppercase text-invert-muted">GPA ({gpaScale})</p>
-                        <p className="mt-1 font-display text-2xl font-semibold text-invert-ink tabular-nums">
-                          {gpaSummary.gpa.toFixed(2)}
-                        </p>
-                      </motion.button>
-                    )}
-                  </>
-                )}
+                ))}
               </div>
             </div>
           </SpotlightCard>
@@ -705,7 +713,7 @@ export function OverviewView({
                       onClick={() => {
                         setTimerRunning((v) => {
                           const next = !v;
-                          if (next) onFocusStarted?.();
+                          if (next) onFocusStarted?.(activeLinkedTask?.id ?? null);
                           return next;
                         });
                       }}
@@ -763,7 +771,7 @@ export function OverviewView({
                   <Button
                     type="submit"
                     size="icon"
-                    disabled={!quickTaskDraft.trim()}
+                    disabled={!quickTaskDraft.trim() || quickTaskSaving}
                     aria-label="Save quick task"
                     className="h-9 w-9 shrink-0 rounded-full"
                   >
@@ -943,117 +951,168 @@ export function OverviewView({
         )}
       </div>
 
-      {/* Row 3: 8-Area Life Radar + Active Projects + Persistent Scratchpad (Full mode) */}
+      {/* Row 3: Secondary Insights (Calm compact layout until user has data) */}
       {!simpleMode && (
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <StaggerItem className="lg:col-span-4">
-          <div data-tour="life-radar" className="h-full">
-            <SpotlightCard hoverLift className="h-full p-6">
-            <div className="flex items-center justify-between mb-2">
-              <h2 className="font-display text-lg font-semibold text-ink">Life Balance</h2>
-              <span className="font-mono text-[10px] uppercase text-ink-muted">8 Domains</span>
-            </div>
-            <div className="w-full h-[230px]" data-testid="overview-area-radar">
-              {areaBalance.every((d) => d.score === 0) ? (
-                <div className="h-full rounded-2xl border border-dashed border-rule-strong bg-canvas flex flex-col items-center justify-center p-5 text-center space-y-2.5">
-                  <p className="text-xs font-medium text-ink">Balance radar waiting for activity</p>
-                  <p className="text-[11px] text-ink-muted max-w-[26ch]">
-                    Tasks, projects, and scheduled events populate all 8 life domains here.
-                  </p>
-                  <Button variant="outline" size="sm" onClick={() => onNavigate('tasks')}>
-                    Add first action
-                  </Button>
-                </div>
-              ) : (
-                <ResponsiveContainer width="100%" height="100%">
-                  <RadarChart data={areaBalance} outerRadius="68%">
-                    <PolarGrid stroke="var(--forma-rule-strong)" strokeDasharray="3 3" />
-                    <PolarAngleAxis
-                      dataKey="area"
-                      tick={{ fontSize: 10, fill: 'var(--forma-ink-secondary)', fontFamily: 'var(--font-sans)' }}
-                    />
-                    <Tooltip contentStyle={TOOLTIP_STYLE} />
-                    <Radar
-                      name="Score"
-                      dataKey="score"
-                      stroke="var(--forma-chart-1)"
-                      strokeWidth={2}
-                      fill="var(--forma-chart-1)"
-                      fillOpacity={0.22}
-                    />
-                  </RadarChart>
-                </ResponsiveContainer>
-              )}
-            </div>
-            </SpotlightCard>
-          </div>
-        </StaggerItem>
-
-        <StaggerItem className="lg:col-span-4">
-          <SpotlightCard hoverLift className="h-full p-6">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="font-display text-lg font-semibold text-ink">Active Projects</h2>
-              <button
-                type="button"
-                onClick={() => onNavigate('projects')}
-                className="inline-flex items-center gap-1 text-xs font-mono text-ink-muted hover:text-ink cursor-pointer"
-              >
-                Manage <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            {activeProjects.length === 0 ? (
-              <div className="py-8 text-center space-y-2.5">
-                <p className="text-xs text-ink-muted">No active projects yet. Group multi-step work under one goal.</p>
-                <Button variant="outline" size="sm" onClick={() => onNavigate('projects')}>
-                  <Plus className="w-3.5 h-3.5" />
-                  New Project
-                </Button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {activeProjects.map((p) => {
-                  const prog = calculateProjectProgress(p, tasks) ?? 0;
-                  return (
-                    <motion.div
-                      key={p.id}
-                      whileHover={{ y: -1 }}
-                      onClick={() => onNavigate('projects')}
-                      className="rounded-2xl border border-rule bg-canvas p-3.5 cursor-pointer hover:border-rule-strong transition-colors"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-semibold text-ink truncate">{p.title}</p>
-                        <span className="font-mono text-[10px] text-ink-muted shrink-0 tabular-nums">{prog}%</span>
+        hasSecondaryActivity ? (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <StaggerItem className="lg:col-span-4">
+              <div data-tour="life-radar" className="h-full">
+                <SpotlightCard hoverLift className="h-full p-6">
+                  <div className="flex items-center justify-between mb-2">
+                    <h2 className="font-display text-lg font-semibold text-ink">Life Balance</h2>
+                    <span className="font-mono text-[10px] uppercase text-ink-muted">8 Domains</span>
+                  </div>
+                  <div className="w-full h-[230px]" data-testid="overview-area-radar">
+                    {areaBalance.every((d) => d.score === 0) ? (
+                      <div className="h-full rounded-2xl border border-dashed border-rule-strong bg-canvas flex flex-col items-center justify-center p-5 text-center space-y-2">
+                        <p className="text-xs font-medium text-ink">Waiting for activity</p>
+                        <p className="text-[11px] text-ink-muted max-w-[26ch]">
+                          Tasks, projects, and events populate your 8 life domains here.
+                        </p>
                       </div>
-                      <SpringProgressBar percent={prog} className="mt-2" />
-                      <p className="mt-1.5 font-mono text-[10px] uppercase text-ink-muted">
-                        {p.kind} · {p.quarter} {p.dueDate ? `· Due ${p.dueDate}` : ''}
-                      </p>
-                    </motion.div>
-                  );
-                })}
+                    ) : (
+                      <ResponsiveContainer width="100%" height="100%">
+                        <RadarChart data={areaBalance} outerRadius="68%">
+                          <PolarGrid stroke="var(--forma-rule-strong)" strokeDasharray="3 3" />
+                          <PolarAngleAxis
+                            dataKey="area"
+                            tick={{ fontSize: 10, fill: 'var(--forma-ink-secondary)', fontFamily: 'var(--font-sans)' }}
+                          />
+                          <Tooltip contentStyle={TOOLTIP_STYLE} />
+                          <Radar
+                            name="Score"
+                            dataKey="score"
+                            stroke="var(--forma-chart-1)"
+                            strokeWidth={2}
+                            fill="var(--forma-chart-1)"
+                            fillOpacity={0.22}
+                          />
+                        </RadarChart>
+                      </ResponsiveContainer>
+                    )}
+                  </div>
+                </SpotlightCard>
               </div>
-            )}
-          </SpotlightCard>
-        </StaggerItem>
+            </StaggerItem>
 
-        <StaggerItem className="lg:col-span-4">
-          <div data-tour="scratchpad" className="h-full">
-            <SpotlightCard className="h-full p-6 flex flex-col">
-              <div className="flex items-center justify-between mb-3">
-                <h2 className="font-display text-lg font-semibold text-ink">Scratchpad</h2>
-                <span className="font-mono text-[10px] uppercase text-ink-muted">Autosaved</span>
+            <StaggerItem className="lg:col-span-4">
+              <SpotlightCard hoverLift className="h-full p-6">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="font-display text-lg font-semibold text-ink">Active Projects</h2>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('projects')}
+                    className="inline-flex items-center gap-1 text-xs font-mono text-ink-muted hover:text-ink cursor-pointer"
+                  >
+                    Manage <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                {activeProjects.length === 0 ? (
+                  <div className="py-8 text-center space-y-2.5">
+                    <p className="text-xs text-ink-muted">No active projects yet.</p>
+                    <Button variant="outline" size="sm" onClick={() => onNavigate('projects')}>
+                      <Plus className="w-3.5 h-3.5" />
+                      New Project
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {activeProjects.map((p) => {
+                      const prog = calculateProjectProgress(p, tasks) ?? 0;
+                      return (
+                        <motion.div
+                          key={p.id}
+                          whileHover={{ y: -1 }}
+                          onClick={() => onNavigate('projects')}
+                          className="rounded-2xl border border-rule bg-canvas p-3.5 cursor-pointer hover:border-rule-strong transition-colors"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-semibold text-ink truncate">{p.title}</p>
+                            <span className="font-mono text-[10px] text-ink-muted shrink-0 tabular-nums">{prog}%</span>
+                          </div>
+                          <SpringProgressBar percent={prog} className="mt-2" />
+                          <p className="mt-1.5 font-mono text-[10px] uppercase text-ink-muted">
+                            {p.kind} · {p.quarter} {p.dueDate ? `· Due ${p.dueDate}` : ''}
+                          </p>
+                        </motion.div>
+                      );
+                    })}
+                  </div>
+                )}
+              </SpotlightCard>
+            </StaggerItem>
+
+            <StaggerItem className="lg:col-span-4">
+              <div data-tour="scratchpad" className="h-full">
+                <SpotlightCard className="h-full p-6 flex flex-col">
+                  <div className="flex items-center justify-between mb-3">
+                    <h2 className="font-display text-lg font-semibold text-ink">Scratchpad</h2>
+                    <span className="font-mono text-[10px] uppercase text-ink-muted">Autosaved</span>
+                  </div>
+                  <Textarea
+                    value={scratchpad}
+                    onChange={(e) => onChangeScratchpad(e.target.value)}
+                    placeholder="Jot rapid thoughts, meeting cues, or daily intentions…"
+                    className="flex-1 min-h-[190px] rounded-2xl bg-canvas resize-none font-mono text-xs leading-relaxed"
+                    aria-label="Workspace scratchpad"
+                  />
+                </SpotlightCard>
               </div>
-              <Textarea
-                value={scratchpad}
-                onChange={(e) => onChangeScratchpad(e.target.value)}
-                placeholder="Jot rapid thoughts, meeting cues, or daily intentions…"
-                className="flex-1 min-h-[190px] rounded-2xl bg-canvas resize-none font-mono text-xs leading-relaxed"
-                aria-label="Workspace scratchpad"
-              />
-            </SpotlightCard>
+            </StaggerItem>
           </div>
-        </StaggerItem>
-      </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <StaggerItem className="lg:col-span-7">
+              <div data-tour="life-radar" className="h-full">
+                <SpotlightCard className="h-full p-6 flex flex-col justify-between gap-4">
+                  <div>
+                    <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
+                      Discover at your own pace
+                    </p>
+                    <h2 className="mt-1 font-display text-lg font-semibold text-ink">
+                      Your workspace grows as you use it
+                    </h2>
+                    <p className="mt-1 text-xs text-ink-secondary leading-relaxed max-w-md">
+                      As you add projects, events, and tasks, your Life Balance radar and active project trackers appear right here — never empty clutter.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button variant="outline" size="sm" onClick={() => onNavigate('projects')}>
+                      <Plus className="w-3.5 h-3.5" />
+                      Create a Project
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => onNavigate('vault')}>
+                      Open Vault
+                    </Button>
+                    {onLoadStarterData && (
+                      <Button variant="ghost" size="sm" onClick={() => void onLoadStarterData()}>
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Load example data (optional)
+                      </Button>
+                    )}
+                  </div>
+                </SpotlightCard>
+              </div>
+            </StaggerItem>
+            <StaggerItem className="lg:col-span-5">
+              <div data-tour="scratchpad" className="h-full">
+                <SpotlightCard className="h-full p-6 flex flex-col">
+                  <div className="flex items-center justify-between mb-3">
+                    <h2 className="font-display text-lg font-semibold text-ink">Scratchpad</h2>
+                    <span className="font-mono text-[10px] uppercase text-ink-muted">Autosaved</span>
+                  </div>
+                  <Textarea
+                    value={scratchpad}
+                    onChange={(e) => onChangeScratchpad(e.target.value)}
+                    placeholder="Jot rapid thoughts, meeting cues, or daily intentions…"
+                    className="flex-1 min-h-[120px] rounded-2xl bg-canvas resize-none font-mono text-xs leading-relaxed"
+                    aria-label="Workspace scratchpad"
+                  />
+                </SpotlightCard>
+              </div>
+            </StaggerItem>
+          </div>
+        )
       )}
     </StaggerGrid>
   );

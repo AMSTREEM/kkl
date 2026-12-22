@@ -79,6 +79,7 @@ interface OsSettingsViewProps {
   simpleMode?: boolean;
   onSetSimpleMode?: (simple: boolean) => void;
   onOpenTour?: () => void;
+  onOpenFullTour?: () => void;
   onOpenGuide?: () => void;
 }
 
@@ -117,6 +118,7 @@ export function OsSettingsView({
   simpleMode = false,
   onSetSimpleMode,
   onOpenTour,
+  onOpenFullTour,
   onOpenGuide,
 }: OsSettingsViewProps) {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -256,7 +258,12 @@ export function OsSettingsView({
             {onOpenTour && (
               <Button variant="outline" size="sm" onClick={onOpenTour}>
                 <Compass className="w-3.5 h-3.5" />
-                Restart Walkthrough
+                Replay Quick Start
+              </Button>
+            )}
+            {onOpenFullTour && (
+              <Button variant="ghost" size="sm" onClick={onOpenFullTour}>
+                Full OS Walkthrough
               </Button>
             )}
           </div>
@@ -546,7 +553,7 @@ export function OsSettingsView({
         <div className="pt-4 border-t border-rule flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={() => void onLoadStarterData()}>
             <Sparkles className="w-3.5 h-3.5" />
-            Add Starter Examples (Idempotent)
+            Load Example Workspace (Optional)
           </Button>
           {mode === 'preview' && (
             <Button variant="destructiveOutline" onClick={onResetPreview}>

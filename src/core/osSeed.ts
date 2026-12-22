@@ -1,6 +1,35 @@
 import { OsWorkspaceData } from '../types/os';
 import { addDaysIso, DEFAULT_ENABLED_MODULES, toLocalIsoDate } from './osEngine';
 
+export function createCleanOsWorkspace(ownerId = 'preview'): OsWorkspaceData {
+  return {
+    ownerId,
+    displayName: 'Workspace Member',
+    theme: 'light',
+    editorFont: 'sans',
+    readingWidth: 'standard',
+    currencyCode: 'USD',
+    gpaScale: '4.0',
+    studyStreak: 0,
+    weeklyResetDoneIds: [],
+    enabledModules: [...DEFAULT_ENABLED_MODULES],
+    scratchpad: '',
+    weeklyReflection: '',
+    focusMode: 'simple',
+    onboardingCompleted: false,
+    onboardingStepId: 'welcome',
+    onboardingCompletedSteps: [],
+    tasks: [],
+    habits: [],
+    projects: [],
+    courses: [],
+    clients: [],
+    finance: [],
+    vault: [],
+    events: [],
+  };
+}
+
 export function createStarterOsWorkspace(ownerId = 'preview', anchorIso: string = toLocalIsoDate()): OsWorkspaceData {
   const yesterday = addDaysIso(anchorIso, -1);
   const twoDaysAgo = addDaysIso(anchorIso, -2);

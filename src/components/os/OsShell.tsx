@@ -93,14 +93,17 @@ export function OsShell({
   const modulesRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!moreOpen) return;
+    if (!moreOpen && !mobileOpen) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (modulesRef.current && !modulesRef.current.contains(e.target as Node)) {
+      if (moreOpen && modulesRef.current && !modulesRef.current.contains(e.target as Node)) {
         setMoreOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMoreOpen(false);
+      if (e.key === 'Escape') {
+        setMoreOpen(false);
+        setMobileOpen(false);
+      }
     };
     document.addEventListener('mousedown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
@@ -108,7 +111,7 @@ export function OsShell({
       document.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [moreOpen]);
+  }, [moreOpen, mobileOpen]);
 
   const allPrimaryNav: NavGroupItem[] = [
     { id: 'command', label: 'Overview', icon: LayoutGrid },
@@ -136,29 +139,57 @@ export function OsShell({
     ? []
     : rawModuleNav.filter((m) => !m.moduleId || enabledModules.includes(m.moduleId));
 
-  const allMobileNav: NavGroupItem[] = simpleMode
+  const mobileGroups: { label: string; items: NavGroupItem[] }[] = simpleMode
     ? [
-        { id: 'command', label: 'Overview', icon: LayoutGrid },
-        { id: 'projects', label: 'Projects & Goals', icon: FolderKanban },
-        { id: 'tasks', label: 'Tasks', icon: CheckSquare },
-        { id: 'calendar', label: 'Calendar', icon: Calendar },
-        { id: 'habits', label: 'Habits', icon: Activity },
-        { id: 'reset', label: 'Weekly Review', icon: RefreshCcw },
-        { id: 'settings', label: 'Settings', icon: Settings },
+        {
+          label: 'Focus Workspace',
+          items: [
+            { id: 'command', label: 'Overview', icon: LayoutGrid },
+            { id: 'tasks', label: 'Tasks', icon: CheckSquare },
+            { id: 'projects', label: 'Projects', icon: FolderKanban },
+            { id: 'calendar', label: 'Calendar', icon: Calendar },
+          ],
+        },
+        {
+          label: 'Growth & System',
+          items: [
+            { id: 'habits', label: 'Habits', icon: Activity },
+            { id: 'reset', label: 'Weekly Review', icon: RefreshCcw },
+            { id: 'settings', label: 'Settings & Modes', icon: Settings },
+          ],
+        },
       ]
     : [
-        { id: 'command', label: 'Overview', icon: LayoutGrid },
-        { id: 'inbox', label: 'Inbox', icon: Inbox, badge: inboxCount },
-        { id: 'projects', label: 'Projects & Goals', icon: FolderKanban },
-        { id: 'tasks', label: 'Tasks', icon: CheckSquare },
-        { id: 'calendar', label: 'Calendar', icon: Calendar },
-        { id: 'habits', label: 'Habits', icon: Activity },
-        { id: 'health', label: 'Health & Fitness', icon: Activity },
-        { id: 'vault', label: 'Knowledge Vault', icon: BookOpen },
-        { id: 'contacts', label: 'Personal CRM', icon: Users },
-        ...moduleNav,
-        { id: 'reset', label: 'Weekly Review', icon: RefreshCcw },
-        { id: 'settings', label: 'Settings', icon: Settings },
+        {
+          label: 'Core',
+          items: [
+            { id: 'command', label: 'Overview', icon: LayoutGrid },
+            { id: 'inbox', label: 'Inbox', icon: Inbox, badge: inboxCount },
+            { id: 'reset', label: 'Weekly Review', icon: RefreshCcw },
+          ],
+        },
+        {
+          label: 'Work & Habits',
+          items: [
+            { id: 'projects', label: 'Projects & Goals', icon: FolderKanban },
+            { id: 'tasks', label: 'Tasks', icon: CheckSquare },
+            { id: 'calendar', label: 'Calendar', icon: Calendar },
+            { id: 'habits', label: 'Habits', icon: Activity },
+            { id: 'health', label: 'Health & Fitness', icon: Activity },
+          ],
+        },
+        {
+          label: 'Knowledge & Modules',
+          items: [
+            { id: 'vault', label: 'Knowledge Vault', icon: BookOpen },
+            { id: 'contacts', label: 'Personal CRM', icon: Users },
+            ...moduleNav,
+          ],
+        },
+        {
+          label: 'System',
+          items: [{ id: 'settings', label: 'Settings', icon: Settings }],
+        },
       ];
 
   const isPrimaryActive = (id: WorkspaceView) => {
@@ -238,7 +269,7 @@ export function OsShell({
               );
             })}
 
-            {moduleNav.length > 0 && (
+            {(moduleNav.length > 0 || simpleMode) && (
               <div className="relative" ref={modulesRef}>
                 <button
                   type="button"
@@ -252,7 +283,9 @@ export function OsShell({
                   )}
                 >
                   <span>
-                    {isModuleActive
+                    {simpleMode
+                      ? 'Explore'
+                      : isModuleActive
                       ? moduleNav.find((m) => m.id === activeView)?.label
                       : 'Modules'}
                   </span>
@@ -265,31 +298,75 @@ export function OsShell({
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: 4, scale: 0.96 }}
                       transition={{ duration: 0.14 }}
-                      className="absolute right-0 top-11 min-w-[180px] p-1.5 rounded-2xl bg-surface border border-rule-strong forma-float-shadow z-40"
+                      className="absolute right-0 top-11 min-w-[210px] p-1.5 rounded-2xl bg-surface border border-rule-strong forma-float-shadow z-40"
                     >
-                      {moduleNav.map((m) => {
-                        const Icon = m.icon;
-                        const active = activeView === m.id;
-                        return (
+                      {simpleMode ? (
+                        <div className="space-y-1">
                           <button
-                            key={m.id}
                             type="button"
                             onClick={() => {
-                              onSelectView(m.id);
+                              onSelectView('inbox');
                               setMoreOpen(false);
                             }}
-                            className={cn(
-                              'w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer text-left',
-                              active
-                                ? 'bg-accent text-accent-ink'
-                                : 'text-ink-secondary hover:bg-canvas hover:text-ink'
-                            )}
+                            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium text-ink-secondary hover:bg-canvas hover:text-ink transition-colors cursor-pointer text-left"
                           >
-                            <Icon className="w-3.5 h-3.5" />
-                            <span>{m.label}</span>
+                            <span className="flex items-center gap-2">
+                              <Inbox className="w-3.5 h-3.5" />
+                              Inbox
+                            </span>
+                            {inboxCount > 0 && (
+                              <span className="font-mono text-[10px] tabular-nums text-ink-muted">{inboxCount}</span>
+                            )}
                           </button>
-                        );
-                      })}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectView('vault');
+                              setMoreOpen(false);
+                            }}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-ink-secondary hover:bg-canvas hover:text-ink transition-colors cursor-pointer text-left"
+                          >
+                            <BookOpen className="w-3.5 h-3.5" />
+                            <span>Knowledge Vault</span>
+                          </button>
+                          <div className="my-1 border-t border-rule" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectView('settings');
+                              setMoreOpen(false);
+                            }}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer text-left"
+                          >
+                            <Settings className="w-3.5 h-3.5" />
+                            <span>Modules &amp; Full OS</span>
+                          </button>
+                        </div>
+                      ) : (
+                        moduleNav.map((m) => {
+                          const Icon = m.icon;
+                          const active = activeView === m.id;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => {
+                                onSelectView(m.id);
+                                setMoreOpen(false);
+                              }}
+                              className={cn(
+                                'w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer text-left',
+                                active
+                                  ? 'bg-accent text-accent-ink'
+                                  : 'text-ink-secondary hover:bg-canvas hover:text-ink'
+                              )}
+                            >
+                              <Icon className="w-3.5 h-3.5" />
+                              <span>{m.label}</span>
+                            </button>
+                          );
+                        })
+                      )}
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -389,7 +466,7 @@ export function OsShell({
           </div>
         </div>
 
-        {/* Mobile Drawer Navigation */}
+        {/* Grouped Mobile Drawer Navigation */}
         <AnimatePresence>
           {mobileOpen && (
             <motion.nav
@@ -398,48 +475,55 @@ export function OsShell({
               exit={{ opacity: 0, y: -10, scale: 0.98 }}
               transition={MOTION_SPRING}
               aria-label="Mobile workspace navigation"
-              className="pointer-events-auto lg:hidden mt-3 p-3 rounded-[26px] bg-surface border border-rule-strong forma-float-shadow grid grid-cols-2 gap-1.5 max-h-[75vh] overflow-y-auto forma-scroll"
+              className="pointer-events-auto lg:hidden mt-3 p-4 rounded-[26px] bg-surface border border-rule-strong forma-float-shadow space-y-4 max-h-[75vh] overflow-y-auto forma-scroll"
             >
-              {allMobileNav.map((item) => {
-                const Icon = item.icon;
-                const active = activeView === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectView(item.id);
-                      setMobileOpen(false);
-                    }}
-                    className={cn(
-                      'flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl text-xs font-medium text-left transition-colors cursor-pointer',
-                      active
-                        ? 'bg-accent text-accent-ink'
-                        : 'bg-canvas text-ink-secondary hover:text-ink'
-                    )}
-                  >
-                    <span className="flex items-center gap-2 truncate">
-                      <Icon className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                    {item.badge !== undefined && item.badge > 0 && (
-                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-full bg-surface text-ink">
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+              {mobileGroups.map((group) => (
+                <div key={group.label} className="space-y-1.5">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted px-1">
+                    {group.label}
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {group.items.map((item) => {
+                      const Icon = item.icon;
+                      const active = activeView === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            onSelectView(item.id);
+                            setMobileOpen(false);
+                          }}
+                          className={cn(
+                            'flex items-center justify-between gap-2 px-3 py-2.5 rounded-2xl text-xs font-medium text-left transition-colors cursor-pointer',
+                            active
+                              ? 'bg-accent text-accent-ink'
+                              : 'bg-canvas text-ink-secondary hover:text-ink'
+                          )}
+                        >
+                          <span className="flex items-center gap-2 truncate">
+                            <Icon className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{item.label}</span>
+                          </span>
+                          {item.badge !== undefined && item.badge > 0 && (
+                            <span className="font-mono text-[10px] tabular-nums">{item.badge}</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
               <button
                 type="button"
                 onClick={() => {
                   setMobileOpen(false);
                   onOpenGuide();
                 }}
-                className="col-span-2 flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-2xl border border-rule bg-surface text-xs font-medium text-ink hover:border-rule-strong transition-colors cursor-pointer"
+                className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-2xl border border-rule bg-surface text-xs font-medium text-ink hover:border-rule-strong transition-colors cursor-pointer"
               >
                 <Compass className="w-3.5 h-3.5 shrink-0" />
-                <span>Guide &amp; Feature Spotlights</span>
+                <span>Guide &amp; Quick Start</span>
               </button>
             </motion.nav>
           )}
