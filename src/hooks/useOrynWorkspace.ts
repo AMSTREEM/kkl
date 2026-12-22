@@ -776,7 +776,8 @@ export function useOrynWorkspace(
           });
         },
         cloudCall: () => upsertOsDoc(ownerId, 'tasks', task, true),
-        onConfirmed: () => onConfirmedActionRef.current?.({ type: 'task_created', id: task.id }),
+        onConfirmed: () =>
+          onConfirmedActionRef.current?.({ type: 'task_created', id: task.id, title: task.title }),
         successMessage: `Added “${task.title}”.`,
       });
     },
@@ -869,7 +870,8 @@ export function useOrynWorkspace(
           });
         },
         cloudCall: () => upsertOsDoc(ownerId, 'habits', habit, true),
-        onConfirmed: () => onConfirmedActionRef.current?.({ type: 'habit_created', id: habit.id }),
+        onConfirmed: () =>
+          onConfirmedActionRef.current?.({ type: 'habit_created', id: habit.id, title: habit.title }),
         successMessage: `Tracking “${habit.title}”.`,
       });
     },
@@ -978,7 +980,12 @@ export function useOrynWorkspace(
           });
         },
         cloudCall: () => upsertOsDoc(ownerId, 'projects', project, true),
-        onConfirmed: () => onConfirmedActionRef.current?.({ type: 'project_created', id: project.id }),
+        onConfirmed: () =>
+          onConfirmedActionRef.current?.({
+            type: 'project_created',
+            id: project.id,
+            title: project.title,
+          }),
         successMessage: `Created “${project.title}”.`,
       });
     },
@@ -1334,9 +1341,17 @@ export function useOrynWorkspace(
         cloudCall: () => upsertOsDoc(ownerId, 'vault', entry, true),
         onConfirmed: () => {
           if (entry.kind === 'inbox' || entry.status === 'to_review') {
-            onConfirmedActionRef.current?.({ type: 'vault_inbox_created', id: entry.id });
+            onConfirmedActionRef.current?.({
+              type: 'vault_inbox_created',
+              id: entry.id,
+              title: entry.title,
+            });
           } else if (entry.kind !== 'contact') {
-            onConfirmedActionRef.current?.({ type: 'vault_note_created', id: entry.id });
+            onConfirmedActionRef.current?.({
+              type: 'vault_note_created',
+              id: entry.id,
+              title: entry.title,
+            });
           }
         },
         successMessage: `Saved “${entry.title}”.`,
@@ -1436,7 +1451,8 @@ export function useOrynWorkspace(
           });
         },
         cloudCall: () => upsertOsDoc(ownerId, 'events', evt, true),
-        onConfirmed: () => onConfirmedActionRef.current?.({ type: 'event_created', id: evt.id }),
+        onConfirmed: () =>
+          onConfirmedActionRef.current?.({ type: 'event_created', id: evt.id, title: evt.title }),
         successMessage: `Scheduled “${evt.title}”.`,
       });
     },

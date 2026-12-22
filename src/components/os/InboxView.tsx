@@ -31,6 +31,8 @@ export function InboxView({
 }: InboxViewProps) {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
 
   const items = useMemo(
     () => vault.filter((v) => v.status === 'to_review' || v.kind === 'inbox'),
@@ -39,20 +41,25 @@ export function InboxView({
 
   const handleQuickAdd = async () => {
     const clean = title.trim();
-    if (!clean) return;
-    const res = await onCreateInbox({
-      kind: 'inbox',
-      title: clean,
-      body: body.trim(),
-      topic: 'Inbox',
-      areaId: 'knowledge',
-      favorite: false,
-      status: 'to_review',
-      createdDate: toLocalIsoDate(),
-    });
-    if (!res.ok) return;
-    setTitle('');
-    setBody('');
+    if (!clean || adding) return;
+    setAdding(true);
+    try {
+      const res = await onCreateInbox({
+        kind: 'inbox',
+        title: clean,
+        body: body.trim(),
+        topic: 'Inbox',
+        areaId: 'knowledge',
+        favorite: false,
+        status: 'to_review',
+        createdDate: toLocalIsoDate(),
+      });
+      if (!res.ok) return;
+      setTitle('');
+      setBody('');
+    } finally {
+      setAdding(false);
+    }
   };
 
   return (
@@ -79,9 +86,9 @@ export function InboxView({
               className="flex-1"
               aria-label="New inbox item title"
             />
-            <Button onClick={() => void handleQuickAdd()} disabled={!title.trim()}>
+            <Button onClick={() => void handleQuickAdd()} disabled={!title.trim() || adding}>
               <Plus className="w-3.5 h-3.5" />
-              Add to Inbox
+              {adding ? 'Saving…' : 'Add to Inbox'}
             </Button>
           </div>
           <Input
@@ -96,8 +103,8 @@ export function InboxView({
 
       {items.length === 0 ? (
         <EmptyState
-          title="Inbox zero"
-          description="Every captured item has been processed. Capture a thought above or press C anywhere to drop ideas here later."
+          title="Your Inbox is clear"
+          description="Use Inbox to unload thoughts, ideas, and reminders before deciding where they belong. Drop something above or press C anywhere, then turn it into a task, project, or Vault note later."
         />
       ) : (
         <div className="space-y-3">
@@ -137,19 +144,26 @@ export function InboxView({
                       <Button
                         variant="outline"
                         size="sm"
+                        disabled={busyId === item.id}
                         onClick={async () => {
-                          const ok = await onPromoteToTask({
-                            title: item.title,
-                            domain: item.areaId === 'business_agency' ? 'agency' : item.areaId === 'studies' ? 'student' : 'life',
-                            status: 'todo',
-                            priority: 'normal',
-                            dueDate: '',
-                            areaId: item.areaId || 'personal_dev',
-                            isExam: false,
-                            notes: item.body,
-                          });
-                          if (!ok) return;
-                          onUpdateVault({ ...item, status: 'archived', kind: 'note' });
+                          if (busyId === item.id) return;
+                          setBusyId(item.id);
+                          try {
+                            const ok = await onPromoteToTask({
+                              title: item.title,
+                              domain: item.areaId === 'business_agency' ? 'agency' : item.areaId === 'studies' ? 'student' : 'life',
+                              status: 'todo',
+                              priority: 'normal',
+                              dueDate: '',
+                              areaId: item.areaId || 'personal_dev',
+                              isExam: false,
+                              notes: item.body,
+                            });
+                            if (!ok) return;
+                            onUpdateVault({ ...item, status: 'archived', kind: 'note' });
+                          } finally {
+                            setBusyId(null);
+                          }
                         }}
                       >
                         <ArrowRight className="w-3 h-3" />
@@ -158,21 +172,28 @@ export function InboxView({
                       <Button
                         variant="outline"
                         size="sm"
+                        disabled={busyId === item.id}
                         onClick={async () => {
-                          const ok = await onPromoteToProject({
-                            kind: 'project',
-                            title: item.title,
-                            purpose: item.body,
-                            successCriteria: '',
-                            domain: item.areaId === 'business_agency' ? 'agency' : item.areaId === 'studies' ? 'student' : 'life',
-                            areaId: item.areaId || 'personal_dev',
-                            quarter: 'Q1',
-                            status: 'in_progress',
-                            actionSteps: ['Define scope'],
-                            dueDate: '',
-                          });
-                          if (!ok) return;
-                          onUpdateVault({ ...item, status: 'archived', kind: 'note' });
+                          if (busyId === item.id) return;
+                          setBusyId(item.id);
+                          try {
+                            const ok = await onPromoteToProject({
+                              kind: 'project',
+                              title: item.title,
+                              purpose: item.body,
+                              successCriteria: '',
+                              domain: item.areaId === 'business_agency' ? 'agency' : item.areaId === 'studies' ? 'student' : 'life',
+                              areaId: item.areaId || 'personal_dev',
+                              quarter: 'Q1',
+                              status: 'in_progress',
+                              actionSteps: ['Define scope'],
+                              dueDate: '',
+                            });
+                            if (!ok) return;
+                            onUpdateVault({ ...item, status: 'archived', kind: 'note' });
+                          } finally {
+                            setBusyId(null);
+                          }
                         }}
                       >
                         <FolderKanban className="w-3 h-3" />
@@ -181,6 +202,7 @@ export function InboxView({
                       <Button
                         variant="outline"
                         size="sm"
+                        disabled={busyId === item.id}
                         onClick={() => onUpdateVault({ ...item, kind: 'note', status: 'active' })}
                       >
                         <BookOpen className="w-3 h-3" />

@@ -480,7 +480,7 @@ export function WorkView({
             {filteredProjects.length === 0 ? (
               <EmptyState
                 title="No projects in this view"
-                description="Create a project, goal, or milestone with concrete action steps to track progress automatically."
+                description="Projects group multi-step outcomes, goals, and milestones so you can see real progress as linked tasks are completed."
                 action={<Button onClick={() => setProjectModalOpen(true)}>Create Project</Button>}
               />
             ) : (
@@ -807,7 +807,7 @@ export function WorkView({
                   {filteredTasks.length === 0 ? (
                     <EmptyState
                       title="No matching tasks"
-                      description="Adjust your filters or add a new next action above."
+                      description="Tasks are concrete next actions you can finish or schedule. Clear your filters or add a task above to give your work a clear next step."
                     />
                   ) : (
                     <SpotlightCard className="divide-y divide-rule overflow-hidden">

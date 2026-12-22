@@ -32,6 +32,7 @@ type CaptureType = 'task' | 'inbox' | 'note' | 'habit' | 'project' | 'event' | '
 
 export function UnifiedCaptureDialog({
   open,
+  initialKind = 'task',
   currencyCode,
   onClose,
   onCreateTask,
@@ -42,6 +43,7 @@ export function UnifiedCaptureDialog({
   onCreateFinance,
 }: {
   open: boolean;
+  initialKind?: CaptureType;
   currencyCode: CurrencyCode;
   onClose: () => void;
   onCreateTask: (input: Omit<TaskItem, 'id' | 'ownerId'>) => Promise<boolean>;
@@ -52,7 +54,7 @@ export function UnifiedCaptureDialog({
   onCreateFinance: (input: Omit<FinanceEntry, 'id' | 'ownerId'>) => Promise<boolean>;
 }) {
   const todayIso = toLocalIsoDate();
-  const [kind, setKind] = useState<CaptureType>('task');
+  const [kind, setKind] = useState<CaptureType>(initialKind);
   const [title, setTitle] = useState('');
   const [meta, setMeta] = useState('');
   const [date, setDate] = useState(todayIso);

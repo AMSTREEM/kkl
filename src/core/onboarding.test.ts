@@ -13,9 +13,11 @@ import {
   FORMA_WELCOME_COPY,
   getFocusSessionsStorageKey,
   getOnboardingStorageKey,
+  getReflectionGuidance,
   ONBOARDING_STORAGE_PREFIX,
   readLocalOnboardingState,
   resolveEffectiveOnboardingState,
+  sanitizeReflection,
   sanitizeStepIdList,
   STARTER_PRESETS,
   writeLocalOnboardingState,
@@ -119,6 +121,7 @@ test('readLocalOnboardingState and writeLocalOnboardingState isolate users in lo
       currentStepId: 'essential-ready',
       completedStepIds: ['essential-capture'],
       dismissedChecklist: true,
+      reflection: { organisedLevel: 'overwhelmed', topFocus: 'planning' },
     });
     writeLocalOnboardingState('uid_b', {
       focusMode: 'full',
@@ -136,10 +139,12 @@ test('readLocalOnboardingState and writeLocalOnboardingState isolate users in lo
     assert.equal(a.completed, true);
     assert.equal(a.focusMode, 'simple');
     assert.equal(a.track, 'essentials');
+    assert.deepEqual(a.reflection, { organisedLevel: 'overwhelmed', topFocus: 'planning' });
     assert.equal(b.completed, false);
     assert.equal(b.paused, true);
     assert.equal(b.track, 'full');
     assert.equal(b.currentStepId, 'work-projects');
+    assert.equal(b.reflection, undefined);
   } finally {
     if (prevWindow === undefined) {
       delete (globalThis as { window?: unknown }).window;
@@ -149,11 +154,20 @@ test('readLocalOnboardingState and writeLocalOnboardingState isolate users in lo
   }
 });
 
-test('default essentials onboarding track is concise: Welcome -> Capture -> Organise -> Focus -> Ready', () => {
+test('default essentials onboarding track guides Welcome -> Reflection -> Capture -> Organise -> Plan -> Focus -> Discover -> Ready', () => {
   const steps = buildTourSteps({ simpleMode: true, enabledModules: [] });
   assert.deepEqual(
     steps.map((s) => s.id),
-    ['welcome', 'essential-capture', 'essential-organise', 'essential-focus', 'essential-ready']
+    [
+      'welcome',
+      'reflection',
+      'essential-capture',
+      'essential-organise',
+      'essential-plan',
+      'essential-focus',
+      'essential-discover',
+      'essential-ready',
+    ]
   );
   assert.equal(steps[0].description, FORMA_WELCOME_COPY);
   assert.equal(steps[steps.length - 1].description, FORMA_COMPLETION_COPY);
@@ -214,6 +228,10 @@ test('doesActionCompleteStep enforces strict confirmed-action matching per step'
   assert.equal(doesActionCompleteStep('essential-organise', { type: 'project_created', id: 'p1' }), true);
   assert.equal(doesActionCompleteStep('essential-organise', { type: 'vault_inbox_created', id: 'v1' }), false);
 
+  // Essentials Plan
+  assert.equal(doesActionCompleteStep('essential-plan', { type: 'event_created', id: 'e1', title: 'Focus block' }), true);
+  assert.equal(doesActionCompleteStep('essential-plan', { type: 'task_created', id: 't1' }), false);
+
   // Essentials Focus & Full Focus
   assert.equal(doesActionCompleteStep('essential-focus', { type: 'focus_started', taskId: 't1' }), true);
   assert.equal(doesActionCompleteStep('overview-focus', { type: 'focus_started' }), true);
@@ -221,7 +239,37 @@ test('doesActionCompleteStep enforces strict confirmed-action matching per step'
 
   // Unrelated / null step IDs never match
   assert.equal(doesActionCompleteStep('welcome', { type: 'task_created', id: 't1' }), false);
+  assert.equal(doesActionCompleteStep('reflection', { type: 'task_created', id: 't1' }), false);
   assert.equal(doesActionCompleteStep(null, { type: 'task_created', id: 't1' }), false);
+});
+
+test('sanitizeReflection validates allowed values and getReflectionGuidance stays calm and constructive', () => {
+  assert.equal(sanitizeReflection(null), undefined);
+  assert.equal(sanitizeReflection({ organisedLevel: 'invalid', topFocus: 'bad' }), undefined);
+  assert.deepEqual(
+    sanitizeReflection({
+      organisedLevel: 'mixed',
+      ideasPlace: 'scattered',
+      goalsConnected: 'somewhat',
+      postponedFrequency: 'sometimes',
+      topFocus: 'ideas',
+      skipped: false,
+      extra: 'ignored',
+    }),
+    {
+      organisedLevel: 'mixed',
+      ideasPlace: 'scattered',
+      goalsConnected: 'somewhat',
+      postponedFrequency: 'sometimes',
+      topFocus: 'ideas',
+      skipped: false,
+    }
+  );
+
+  assert.equal(getReflectionGuidance({ skipped: true }), null);
+  assert.ok(getReflectionGuidance({ topFocus: 'planning' })?.includes('Calendar'));
+  assert.ok(getReflectionGuidance({ organisedLevel: 'overwhelmed' })?.includes('Start Simple'));
+  assert.ok(getReflectionGuidance({ organisedLevel: 'mostly', ideasPlace: 'one_place' })?.includes('Explore Everything'));
 });
 
 test('createCleanOsWorkspace starts with zero fake records and Simple Focus mode', () => {

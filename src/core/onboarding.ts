@@ -4,15 +4,32 @@ export type OnboardingFocusMode = 'simple' | 'full';
 export type OnboardingTrack = 'essentials' | 'full';
 export type StarterPresetId = 'daily' | 'student' | 'builder';
 
+export interface OnboardingReflection {
+  organisedLevel?: 'overwhelmed' | 'mixed' | 'mostly';
+  ideasPlace?: 'nowhere' | 'scattered' | 'one_place';
+  goalsConnected?: 'not_really' | 'somewhat' | 'yes';
+  postponedFrequency?: 'often' | 'sometimes' | 'rarely';
+  topFocus?: 'tasks' | 'habits' | 'ideas' | 'projects' | 'planning';
+  skipped?: boolean;
+}
+
+export interface OnboardingArtifacts {
+  capturedTitle?: string;
+  organisedTitle?: string;
+  organisedKind?: 'task' | 'project';
+  plannedTitle?: string;
+  focusedTitle?: string;
+}
+
 export type ConfirmedWorkspaceAction =
-  | { type: 'vault_inbox_created'; id: string }
-  | { type: 'vault_note_created'; id: string }
-  | { type: 'task_created'; id: string }
-  | { type: 'project_created'; id: string }
-  | { type: 'habit_created'; id: string }
+  | { type: 'vault_inbox_created'; id: string; title?: string }
+  | { type: 'vault_note_created'; id: string; title?: string }
+  | { type: 'task_created'; id: string; title?: string }
+  | { type: 'project_created'; id: string; title?: string }
+  | { type: 'habit_created'; id: string; title?: string }
   | { type: 'habit_logged'; id: string }
-  | { type: 'event_created'; id: string }
-  | { type: 'focus_started'; taskId?: string | null }
+  | { type: 'event_created'; id: string; title?: string }
+  | { type: 'focus_started'; taskId?: string | null; title?: string }
   | { type: 'theme_toggled' };
 
 export interface PerUserOnboardingState {
@@ -23,6 +40,7 @@ export interface PerUserOnboardingState {
   currentStepId: string;
   completedStepIds: string[];
   dismissedChecklist: boolean;
+  reflection?: OnboardingReflection;
 }
 
 export interface OnboardingPillar {
@@ -30,43 +48,128 @@ export interface OnboardingPillar {
   label: string;
   summary: string;
   targetView: WorkspaceView;
+  requiresFullMode?: boolean;
 }
 
 export const FORMA_WELCOME_COPY =
   'FORMA is your personal environment for thinking, learning, creating, organising and developing. Start with what matters today. Discover the rest as you need it.';
 
+export const FORMA_REFLECTION_TRANSITION_COPY =
+  "You don't have to organise everything today. Start by giving the things that matter a place.";
+
 export const FORMA_COMPLETION_COPY =
   "You're ready. Start with what matters. FORMA will be here as your plans develop.";
+
+export const REFLECTION_QUESTIONS: Array<{
+  key: keyof Omit<OnboardingReflection, 'skipped'>;
+  prompt: string;
+  options: Array<{ value: string; label: string }>;
+}> = [
+  {
+    key: 'organisedLevel',
+    prompt: 'When you think about everything you need to manage, how organised do you currently feel?',
+    options: [
+      { value: 'overwhelmed', label: 'Carrying too much in my head' },
+      { value: 'mixed', label: 'Some structure, still scattered' },
+      { value: 'mostly', label: 'Mostly organised, refining' },
+    ],
+  },
+  {
+    key: 'ideasPlace',
+    prompt: 'Do you have a reliable place for your ideas, responsibilities and plans?',
+    options: [
+      { value: 'nowhere', label: 'Mostly in my head' },
+      { value: 'scattered', label: 'Split across several apps' },
+      { value: 'one_place', label: 'Mostly in one system' },
+    ],
+  },
+  {
+    key: 'goalsConnected',
+    prompt: 'Are the goals that matter to you connected to actual actions?',
+    options: [
+      { value: 'not_really', label: 'Not really yet' },
+      { value: 'somewhat', label: 'A few are' },
+      { value: 'yes', label: 'Usually yes' },
+    ],
+  },
+  {
+    key: 'postponedFrequency',
+    prompt: 'How often do things you intended to do get forgotten or postponed?',
+    options: [
+      { value: 'often', label: 'More often than I want' },
+      { value: 'sometimes', label: 'Every now and then' },
+      { value: 'rarely', label: 'Rarely' },
+    ],
+  },
+  {
+    key: 'topFocus',
+    prompt: 'What would you most like to improve about the way you manage your life?',
+    options: [
+      { value: 'tasks', label: 'Clear next actions' },
+      { value: 'planning', label: 'Intentional scheduling' },
+      { value: 'habits', label: 'Daily consistency' },
+      { value: 'ideas', label: 'Keeping ideas together' },
+      { value: 'projects', label: 'Finishing projects' },
+    ],
+  },
+];
+
+export function getReflectionGuidance(reflection?: OnboardingReflection): string | null {
+  if (!reflection || reflection.skipped) return null;
+  switch (reflection.topFocus) {
+    case 'ideas':
+      return 'We will start by giving one loose thought a reliable home, then turn it into action.';
+    case 'projects':
+      return 'We will move from capture straight into a concrete task or project with clear momentum.';
+    case 'planning':
+      return 'We will capture one item, give it direction, and place it directly onto your Calendar.';
+    case 'habits':
+      return 'We will start with simple daily clarity first, then show you where habits and Weekly Review live.';
+    case 'tasks':
+      return 'We will turn what is sitting in your head into a single clear next action.';
+    default:
+      break;
+  }
+  if (reflection.organisedLevel === 'overwhelmed' || reflection.ideasPlace === 'nowhere') {
+    return 'Start Simple is a calm place to begin — one thought, one action, one focus block.';
+  }
+  if (reflection.organisedLevel === 'mostly' && reflection.ideasPlace === 'one_place') {
+    return 'If you prefer seeing everything immediately, Explore Everything opens the full workspace right away.';
+  }
+  return null;
+}
 
 export const FORMA_PILLARS: OnboardingPillar[] = [
   {
     id: 'thinking',
     label: 'Thinking',
-    summary: 'Unload thoughts in Inbox & link evergreen ideas in Vault.',
+    summary: 'Unload thoughts in Inbox and develop connected ideas in the Knowledge Vault.',
     targetView: 'vault',
+    requiresFullMode: true,
   },
   {
     id: 'learning',
     label: 'Learning',
-    summary: 'Track courses, reading notes, and exam prep without panic.',
+    summary: 'Keep study resources, courses, and reading notes connected to real work.',
     targetView: 'student',
+    requiresFullMode: true,
   },
   {
     id: 'creating',
     label: 'Creating',
-    summary: 'Protect deep focus blocks with Focus Studio & Projects.',
+    summary: 'Turn ideas into projects, quarterly goals, and focused work sessions.',
     targetView: 'projects',
   },
   {
     id: 'organising',
     label: 'Organising',
-    summary: 'Route daily next actions, tasks, and calendar blocks in one place.',
+    summary: 'Bring tasks, commitments, deadlines, and calendar blocks into one schedule.',
     targetView: 'tasks',
   },
   {
     id: 'developing',
     label: 'Developing',
-    summary: 'Build daily habit streaks and calibrate in Weekly Review.',
+    summary: 'Build habits, maintain steady routines, and calibrate in Weekly Review.',
     targetView: 'habits',
   },
 ];
@@ -109,13 +212,27 @@ export interface OnboardingStepMeta {
   eyebrow: string;
   title: string;
   description: string;
+  lookingAt?: string;
+  whatToClick?: string;
+  whyItMatters?: string;
   tip: string;
   interactiveHint?: string;
   view?: WorkspaceView;
   target?: string;
   centered?: boolean;
   moduleId?: OptionalModuleId;
-  requiredAction?: 'capture' | 'organise' | 'focus' | 'task' | 'project' | 'event' | 'habit' | 'note' | 'inbox' | 'theme';
+  requiredAction?:
+    | 'capture'
+    | 'organise'
+    | 'plan'
+    | 'focus'
+    | 'task'
+    | 'project'
+    | 'event'
+    | 'habit'
+    | 'note'
+    | 'inbox'
+    | 'theme';
 }
 
 export const ONBOARDING_STORAGE_PREFIX = 'forma_onboarding_v2:';
@@ -138,6 +255,35 @@ export function sanitizeStepIdList(ids: unknown): string[] {
     if (out.length >= 30) break;
   }
   return out;
+}
+
+export function sanitizeReflection(raw: unknown): OnboardingReflection | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: OnboardingReflection = {};
+  if (obj.organisedLevel === 'overwhelmed' || obj.organisedLevel === 'mixed' || obj.organisedLevel === 'mostly') {
+    out.organisedLevel = obj.organisedLevel;
+  }
+  if (obj.ideasPlace === 'nowhere' || obj.ideasPlace === 'scattered' || obj.ideasPlace === 'one_place') {
+    out.ideasPlace = obj.ideasPlace;
+  }
+  if (obj.goalsConnected === 'not_really' || obj.goalsConnected === 'somewhat' || obj.goalsConnected === 'yes') {
+    out.goalsConnected = obj.goalsConnected;
+  }
+  if (obj.postponedFrequency === 'often' || obj.postponedFrequency === 'sometimes' || obj.postponedFrequency === 'rarely') {
+    out.postponedFrequency = obj.postponedFrequency;
+  }
+  if (
+    obj.topFocus === 'tasks' ||
+    obj.topFocus === 'habits' ||
+    obj.topFocus === 'ideas' ||
+    obj.topFocus === 'projects' ||
+    obj.topFocus === 'planning'
+  ) {
+    out.topFocus = obj.topFocus;
+  }
+  if (typeof obj.skipped === 'boolean') out.skipped = obj.skipped;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export function defaultPerUserOnboardingState(): PerUserOnboardingState {
@@ -170,6 +316,7 @@ export function readLocalOnboardingState(uid: string): PerUserOnboardingState | 
           : 'welcome',
       completedStepIds: sanitizeStepIdList(parsed.completedStepIds),
       dismissedChecklist: Boolean(parsed.dismissedChecklist),
+      reflection: sanitizeReflection(parsed.reflection),
     };
   } catch {
     return null;
@@ -179,6 +326,7 @@ export function readLocalOnboardingState(uid: string): PerUserOnboardingState | 
 export function writeLocalOnboardingState(uid: string, state: PerUserOnboardingState): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
+    const cleanReflection = sanitizeReflection(state.reflection);
     window.localStorage.setItem(
       getOnboardingStorageKey(uid),
       JSON.stringify({
@@ -189,6 +337,7 @@ export function writeLocalOnboardingState(uid: string, state: PerUserOnboardingS
         currentStepId: (state.currentStepId || 'welcome').slice(0, 64),
         completedStepIds: sanitizeStepIdList(state.completedStepIds),
         dismissedChecklist: Boolean(state.dismissedChecklist),
+        ...(cleanReflection ? { reflection: cleanReflection } : {}),
       })
     );
   } catch {
@@ -230,6 +379,7 @@ export function resolveEffectiveOnboardingState(
   const inferredTrack: OnboardingTrack =
     local?.track === 'full' ||
     (rawStepId !== 'welcome' &&
+      rawStepId !== 'reflection' &&
       !rawStepId.startsWith('essential-'))
       ? 'full'
       : 'essentials';
@@ -242,11 +392,13 @@ export function resolveEffectiveOnboardingState(
     currentStepId: rawStepId,
     completedStepIds,
     dismissedChecklist: Boolean(local?.dismissedChecklist),
+    reflection: sanitizeReflection(local?.reflection),
   };
 }
 
 /**
- * Concise default ~2-minute onboarding: Welcome -> Capture -> Organise -> Focus -> Ready.
+ * Default hands-on onboarding journey:
+ * Welcome -> Reflection & Path -> Capture -> Organise -> Plan -> Focus -> Discover -> Ready.
  */
 export function buildEssentialTourSteps(): OnboardingStepMeta[] {
   return [
@@ -255,10 +407,23 @@ export function buildEssentialTourSteps(): OnboardingStepMeta[] {
       track: 'essentials',
       sectionKey: 'welcome',
       sectionLabel: 'Welcome',
-      eyebrow: 'Welcome · ~2 min',
-      title: 'Welcome to FORMA.',
+      eyebrow: 'Welcome to FORMA',
+      title: 'One calm place for the life you are building.',
       description: FORMA_WELCOME_COPY,
-      tip: 'Choose a starting pace below. You can switch between Start Simple and Explore Everything anytime without losing data.',
+      tip: 'This short hands-on walkthrough takes about 2–3 minutes. Pause or skip anytime.',
+      view: 'command',
+      centered: true,
+    },
+    {
+      id: 'reflection',
+      track: 'essentials',
+      sectionKey: 'reflection',
+      sectionLabel: 'Starting point',
+      eyebrow: 'A brief pause · Optional',
+      title: 'Where are you starting from?',
+      description:
+        'How many things that genuinely matter to you are still waiting for structure? Answer only what resonates — or skip straight ahead.',
+      tip: FORMA_REFLECTION_TRANSITION_COPY,
       view: 'command',
       centered: true,
     },
@@ -267,12 +432,15 @@ export function buildEssentialTourSteps(): OnboardingStepMeta[] {
       track: 'essentials',
       sectionKey: 'capture',
       sectionLabel: 'Capture',
-      eyebrow: 'Step 1 of 3 · Capture',
-      title: 'Capture what is on your mind',
+      eyebrow: 'Stage 1 of 5 · Capture',
+      title: 'Give one thought somewhere to go',
       description:
-        'Start by getting one thought, idea, or reminder out of your head. Saving it creates a real entry inside your workspace Inbox.',
-      tip: 'Use the Capture button in the top bar anytime (or press C). This step completes once your entry is confirmed saved.',
-      interactiveHint: 'Save 1 idea',
+        'Think of one thing you have been meaning to do, an idea you have been carrying, or something you do not want to forget.',
+      lookingAt: 'The Capture control in your top bar and your Inbox.',
+      whatToClick: 'Save one thought below, or click Capture in the top bar (set to Inbox).',
+      whyItMatters: 'You stop relying on memory to hold open loops.',
+      tip: 'This step advances to confirmed complete only after your entry is genuinely saved.',
+      interactiveHint: 'Save 1 thought',
       view: 'command',
       target: '[data-tour="capture-btn"]',
       requiredAction: 'capture',
@@ -282,40 +450,77 @@ export function buildEssentialTourSteps(): OnboardingStepMeta[] {
       track: 'essentials',
       sectionKey: 'organise',
       sectionLabel: 'Organise',
-      eyebrow: 'Step 2 of 3 · Organise',
-      title: 'Turn intent into a clear next action',
+      eyebrow: 'Stage 2 of 5 · Organise',
+      title: 'Turn that thought into direction',
       description:
-        'Add one real task or project you care about today. Only what matters now sits in Next Actions on Overview.',
-      tip: 'Add it directly in the highlighted Next Actions card or use the form below. It only marks complete after saving succeeds.',
-      interactiveHint: 'Add 1 task or project',
+        'Capturing something is the first step. Now turn it into a concrete task or project with a clear next action.',
+      lookingAt: 'Your Next Actions card on Overview.',
+      whatToClick: 'Choose Task or Project below and save it (or add directly in Next Actions).',
+      whyItMatters: 'Tasks hold concrete next steps; Projects group outcomes that take multiple steps.',
+      tip: 'Only your highest-priority next actions appear here so home stays calm.',
+      interactiveHint: 'Create 1 task or project',
       view: 'command',
       target: '[data-tour="next-actions"]',
       requiredAction: 'organise',
+    },
+    {
+      id: 'essential-plan',
+      track: 'essentials',
+      sectionKey: 'plan',
+      sectionLabel: 'Plan',
+      eyebrow: 'Stage 3 of 5 · Plan',
+      title: 'Give important work a place in your time',
+      description:
+        'Intentions without a time slot are easy to postpone. Block a short window today on your real Calendar.',
+      lookingAt: 'Your Calendar inside Work (Month, Week, Day, and Agenda views).',
+      whatToClick: 'Schedule a real time block below, or use the New Event button on the Calendar.',
+      whyItMatters: 'Events, deadlines, and tasks stay connected inside one schedule.',
+      tip: 'You can edit or remove this block anytime right on the Calendar.',
+      interactiveHint: 'Schedule 1 block',
+      view: 'calendar',
+      target: '[data-tour="work-calendar"]',
+      requiredAction: 'plan',
     },
     {
       id: 'essential-focus',
       track: 'essentials',
       sectionKey: 'focus',
       sectionLabel: 'Focus',
-      eyebrow: 'Step 3 of 3 · Focus',
-      title: 'Step into calm, uninterrupted focus',
+      eyebrow: 'Stage 4 of 5 · Focus',
+      title: 'Move from planning into calm action',
       description:
-        'Start a real focus timer right inside Focus Studio or pick a task you already saved to work on next.',
-      tip: 'A 15-minute session is often enough to build momentum. Skip anytime if you prefer to explore first.',
-      interactiveHint: 'Start a session',
+        'When everything is organised, the only question left is what deserves your attention next.',
+      lookingAt: 'Focus Studio right next to Today on Overview.',
+      whatToClick: 'Pick your task (optional) and press Start Focus Session.',
+      whyItMatters: 'A short timed session removes friction when getting started feels hard.',
+      tip: 'You can pause, reset, or adjust durations (15, 25, 45, 60 min) anytime.',
+      interactiveHint: 'Start 1 focus session',
       view: 'command',
       target: '[data-tour="focus-studio"]',
       requiredAction: 'focus',
+    },
+    {
+      id: 'essential-discover',
+      track: 'essentials',
+      sectionKey: 'discover',
+      sectionLabel: 'Explore',
+      eyebrow: 'Stage 5 of 5 · Five Pillars',
+      title: 'Where everything else lives',
+      description:
+        'You do not need to learn every corner today. Each pillar connects back into the same workspace when you are ready.',
+      tip: 'Simple Focus keeps navigation quiet while preserving full access through Explore and Settings.',
+      view: 'command',
+      centered: true,
     },
     {
       id: 'essential-ready',
       track: 'essentials',
       sectionKey: 'ready',
       sectionLabel: 'Ready',
-      eyebrow: 'All set',
-      title: "You're ready.",
+      eyebrow: 'First steps complete',
+      title: "You've already taken the first steps.",
       description: FORMA_COMPLETION_COPY,
-      tip: 'Open Guide anytime for the optional Full OS walkthrough, feature spotlights, keyboard shortcuts, or to replay this setup.',
+      tip: 'Open Guide anytime for the optional Full OS walkthrough, feature spotlights, or keyboard shortcuts.',
       view: 'command',
       centered: true,
     },
@@ -641,6 +846,9 @@ export function doesActionCompleteStep(
       return action.type === 'vault_inbox_created' || action.type === 'vault_note_created';
     case 'essential-organise':
       return action.type === 'task_created' || action.type === 'project_created';
+    case 'essential-plan':
+    case 'work-calendar':
+      return action.type === 'event_created';
     case 'essential-focus':
     case 'overview-focus':
       return action.type === 'focus_started';
@@ -653,8 +861,6 @@ export function doesActionCompleteStep(
       return action.type === 'vault_inbox_created';
     case 'work-projects':
       return action.type === 'project_created';
-    case 'work-calendar':
-      return action.type === 'event_created';
     case 'habits-matrix':
       return action.type === 'habit_created' || action.type === 'habit_logged';
     case 'vault-workspace':

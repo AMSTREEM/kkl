@@ -9,6 +9,8 @@ import {
   doesActionCompleteStep,
   findFeatureStepIndex,
   findStepIndexById,
+  OnboardingArtifacts,
+  OnboardingReflection,
   OnboardingTrack,
   PerUserOnboardingState,
   resolveEffectiveOnboardingState,
@@ -48,11 +50,13 @@ function FormaOrynApp() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
+  const [captureInitialKind, setCaptureInitialKind] = useState<'task' | 'inbox'>('task');
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideTab, setGuideTab] = useState<'flow' | 'spotlights' | 'shortcuts'>('flow');
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [tourStep, setTourStep] = useState(0);
+  const [tourArtifacts, setTourArtifacts] = useState<OnboardingArtifacts>({});
   const [focusStartSignal, setFocusStartSignal] = useState(0);
   const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -157,6 +161,8 @@ function FormaOrynApp() {
       setGuideOpen(false);
       setSearchOpen(false);
       setCaptureOpen(false);
+      setCaptureInitialKind('task');
+      setTourArtifacts({});
       setFocusTaskId(null);
       autoOpenedTourForOwnerRef.current = null;
       setTourStep(
@@ -225,12 +231,54 @@ function FormaOrynApp() {
   useEffect(() => {
     confirmedActionHandlerRef.current = (action) => {
       if (!tourOpen) return;
+      if (action.type === 'vault_inbox_created' || action.type === 'vault_note_created') {
+        if (action.title) {
+          setTourArtifacts((prev) => ({ ...prev, capturedTitle: action.title }));
+        }
+      } else if (action.type === 'task_created') {
+        if (action.title) {
+          setTourArtifacts((prev) => ({
+            ...prev,
+            organisedTitle: action.title,
+            organisedKind: 'task',
+          }));
+        }
+      } else if (action.type === 'project_created') {
+        if (action.title) {
+          setTourArtifacts((prev) => ({
+            ...prev,
+            organisedTitle: action.title,
+            organisedKind: 'project',
+          }));
+        }
+      } else if (action.type === 'event_created') {
+        if (action.title) {
+          setTourArtifacts((prev) => ({ ...prev, plannedTitle: action.title }));
+        }
+      } else if (action.type === 'focus_started') {
+        if (action.title) {
+          setTourArtifacts((prev) => ({ ...prev, focusedTitle: action.title }));
+        }
+      }
       const stepId = activeTourStepIdRef.current;
       if (doesActionCompleteStep(stepId, action)) {
         if (stepId) markTourStepDone(stepId);
       }
     };
   }, [tourOpen, markTourStepDone]);
+
+  const handleUpdateReflection = useCallback(
+    (patch: OnboardingReflection) => {
+      persistOnboarding(
+        (prev) => ({
+          ...prev,
+          reflection: patch.skipped ? { skipped: true } : { ...prev.reflection, ...patch, skipped: false },
+        }),
+        false
+      );
+    },
+    [persistOnboarding]
+  );
 
   const handleTourStepChange = useCallback(
     (nextIdx: number) => {
@@ -257,6 +305,7 @@ function FormaOrynApp() {
       const stepId = stepsForTrack[clamped]?.id || 'welcome';
       setTourStep(clamped);
       setTourOpen(true);
+      if (startIndex === 0) setTourArtifacts({});
       persistOnboarding((prev) => ({
         ...prev,
         track,
@@ -521,6 +570,7 @@ function FormaOrynApp() {
         handleOpenGuide('shortcuts');
       } else if (key === 'c') {
         e.preventDefault();
+        setCaptureInitialKind('task');
         setCaptureOpen(true);
       } else if (key === 'd') {
         e.preventDefault();
@@ -620,7 +670,10 @@ function FormaOrynApp() {
           isDark={isDark}
           onToggleTheme={handleToggleTheme}
           onOpenSearch={() => setSearchOpen(true)}
-          onOpenCapture={() => setCaptureOpen(true)}
+          onOpenCapture={() => {
+            setCaptureInitialKind('task');
+            setCaptureOpen(true);
+          }}
           onOpenGuide={() => handleOpenGuide('flow')}
           showResumeTour={hasPausedProgress && !tourOpen}
           onResumeTour={handleResumeTour}
@@ -667,7 +720,10 @@ function FormaOrynApp() {
                   onToggleSimpleMode={() => handleSetSimpleMode(!simpleMode)}
                   onOpenTour={hasPausedProgress ? handleResumeTour : () => handleStartTour('essentials', 0)}
                   onOpenGuide={() => handleOpenGuide('flow')}
-                  onOpenCapture={() => setCaptureOpen(true)}
+                  onOpenCapture={() => {
+                    setCaptureInitialKind('task');
+                    setCaptureOpen(true);
+                  }}
                   onQuickCreateTask={handleQuickCreateTask}
                   onLoadStarterData={os.loadStarterData}
                   tourCompleted={onboarding.completed}
@@ -678,7 +734,10 @@ function FormaOrynApp() {
                   }
                   onFocusStarted={(taskId) => {
                     if (tourOpen) {
-                      dispatchConfirmedAction({ type: 'focus_started', taskId });
+                      const taskTitle = taskId
+                        ? os.tasks.find((t) => t.id === taskId)?.title
+                        : undefined;
+                      dispatchConfirmedAction({ type: 'focus_started', taskId, title: taskTitle });
                     }
                   }}
                   focusStartSignal={focusStartSignal}
@@ -849,7 +908,9 @@ function FormaOrynApp() {
           </AnimatePresence>
 
           <UnifiedCaptureDialog
+            key={captureOpen ? `cap-${captureInitialKind}` : 'cap-closed'}
             open={captureOpen}
+            initialKind={captureInitialKind}
             currencyCode={os.profile.currencyCode}
             onClose={() => setCaptureOpen(false)}
             onCreateTask={os.createTask}
@@ -925,6 +986,9 @@ function FormaOrynApp() {
             enabledModules={os.profile.enabledModules}
             onToggleModule={handleToggleModule}
             completedStepIds={onboarding.completedStepIds}
+            reflection={onboarding.reflection}
+            onUpdateReflection={handleUpdateReflection}
+            artifacts={tourArtifacts}
             isDark={isDark}
             onToggleTheme={handleToggleTheme}
             tasks={os.tasks}
@@ -938,7 +1002,10 @@ function FormaOrynApp() {
             onQuickCreateEvent={handleQuickCreateEvent}
             onQuickCreateHabit={handleQuickCreateHabit}
             onQuickCreateNote={handleQuickCreateNote}
-            onOpenCapture={() => setCaptureOpen(true)}
+            onOpenCapture={(kind) => {
+              setCaptureInitialKind(kind ?? 'task');
+              setCaptureOpen(true);
+            }}
             onOpenSearch={() => setSearchOpen(true)}
             isWorkspaceEmpty={
               os.tasks.length === 0 &&

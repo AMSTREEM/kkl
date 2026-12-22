@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Calendar,
   Check,
   CheckCircle2,
   Compass,
@@ -21,8 +22,13 @@ import {
 import { OptionalModuleId, ProjectQuarter, TaskItem, TaskPriority, WorkspaceView } from '../../types/os';
 import {
   buildTourSteps,
+  FORMA_PILLARS,
+  getReflectionGuidance,
+  OnboardingArtifacts,
+  OnboardingReflection,
   OnboardingStepMeta,
   OnboardingTrack,
+  REFLECTION_QUESTIONS,
 } from '../../core/onboarding';
 import { MOTION_EASE, MOTION_SPRING } from '../MotionPrimitives';
 import { Button } from '../ui/button';
@@ -49,6 +55,9 @@ interface OnboardingTourProps {
   enabledModules: OptionalModuleId[];
   onToggleModule: (mod: OptionalModuleId) => void;
   completedStepIds: string[];
+  reflection?: OnboardingReflection;
+  onUpdateReflection: (patch: OnboardingReflection) => void;
+  artifacts?: OnboardingArtifacts;
   isDark: boolean;
   onToggleTheme: () => void;
   tasks: TaskItem[];
@@ -59,7 +68,7 @@ interface OnboardingTourProps {
   onQuickCreateEvent: (title: string, startTime: string) => Promise<boolean>;
   onQuickCreateHabit: (title: string, cue?: string) => Promise<boolean>;
   onQuickCreateNote: (title: string, body: string) => Promise<boolean>;
-  onOpenCapture: () => void;
+  onOpenCapture: (kind?: 'task' | 'inbox') => void;
   onOpenSearch: () => void;
   isWorkspaceEmpty: boolean;
   onLoadStarterData: () => Promise<void>;
@@ -86,6 +95,9 @@ export function OnboardingTour({
   enabledModules,
   onToggleModule,
   completedStepIds,
+  reflection,
+  onUpdateReflection,
+  artifacts,
   isDark,
   onToggleTheme,
   tasks,
@@ -113,46 +125,66 @@ export function OnboardingTour({
   const completedSet = useMemo(() => new Set(completedStepIds), [completedStepIds]);
   const isStepDone = completedSet.has(step.id);
 
+  // Pre-fill suggestions from real artifacts saved in earlier stages
+  const defaultDraft = useMemo(() => {
+    if (step.id === 'essential-organise' && artifacts?.capturedTitle) return artifacts.capturedTitle;
+    if (step.id === 'essential-plan' && artifacts?.organisedTitle) return `Focus: ${artifacts.organisedTitle}`;
+    return '';
+  }, [step.id, artifacts]);
+
   // Interactive form state keyed by step so inputs cleanly reset without setState-in-effect
   const formKey = `${track}:${step.id}`;
-  const [formState, setFormState] = useState<{ key: string; draft: string; error: string | null; canRetry: boolean }>({
+  const [formState, setFormState] = useState<{
+    key: string;
+    draft: string;
+    touched: boolean;
+    error: string | null;
+    canRetry: boolean;
+  }>({
     key: formKey,
     draft: '',
+    touched: false,
     error: null,
     canRetry: false,
   });
-  const draft = formState.key === formKey ? formState.draft : '';
+  const draft = formState.key === formKey && formState.touched ? formState.draft : defaultDraft;
   const actionError = formState.key === formKey ? formState.error : null;
   const canRetry = formState.key === formKey ? formState.canRetry : false;
+
   const setDraft = (val: string) =>
     setFormState((prev) => ({
       key: formKey,
       draft: val,
+      touched: true,
       error: prev.key === formKey ? prev.error : null,
       canRetry: prev.key === formKey ? prev.canRetry : false,
     }));
+
   const setActionError = (err: string | null, retryable = false) =>
     setFormState((prev) => ({
       key: formKey,
-      draft: prev.key === formKey ? prev.draft : '',
+      draft: prev.key === formKey && prev.touched ? prev.draft : defaultDraft,
+      touched: prev.key === formKey ? prev.touched : false,
       error: err,
       canRetry: retryable,
     }));
 
   const [organiseKind, setOrganiseKind] = useState<'task' | 'project'>('task');
+  const [planTime, setPlanTime] = useState('14:00');
   const [selectedFocusTaskId, setSelectedFocusTaskId] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
   const [loadingExamples, setLoadingExamples] = useState(false);
 
   const [rect, setRect] = useState<SpotlightRect | null>(null);
   const [viewport, setViewport] = useState({ w: 1280, h: 800 });
-  const [cardH, setCardH] = useState(340);
+  const [cardH, setCardH] = useState(360);
   const cardRef = useRef<HTMLDivElement>(null);
   const navPillRef = useRef<HTMLDivElement>(null);
   const scrolledForStepRef = useRef<string | null>(null);
   const lastRetryRef = useRef<{ fn: () => Promise<boolean>; emptyMsg: string; retryLabel: string } | null>(null);
 
-  const openTasks = useMemo(() => tasks.filter((t) => t.status !== 'done').slice(0, 4), [tasks]);
+  const openTasks = useMemo(() => tasks.filter((t) => t.status !== 'done').slice(0, 6), [tasks]);
+  const reflectionGuidance = useMemo(() => getReflectionGuidance(reflection), [reflection]);
 
   // Navigate to the step's target view when active
   useEffect(() => {
@@ -166,7 +198,7 @@ export function OnboardingTour({
     const container = navPillRef.current;
     const activeBtn = container?.querySelector<HTMLElement>('[data-active-step="true"]');
     activeBtn?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-  }, [open]);
+  }, [open, step.id]);
 
   // Viewport + card height observer
   useLayoutEffect(() => {
@@ -182,13 +214,13 @@ export function OnboardingTour({
   useLayoutEffect(() => {
     if (!open || !cardRef.current) return;
     const el = cardRef.current;
-    const measure = () => setCardH(el.getBoundingClientRect().height || 340);
+    const measure = () => setCardH(el.getBoundingClientRect().height || 360);
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [open]);
+  }, [open, step.id]);
 
   // Measure target element & keep spotlight locked
   const measureTarget = useCallback(() => {
@@ -282,7 +314,7 @@ export function OnboardingTour({
         return;
       }
       lastRetryRef.current = null;
-      setFormState({ key: formKey, draft: '', error: null, canRetry: false });
+      setFormState({ key: formKey, draft: '', touched: true, error: null, canRetry: false });
     } catch (err) {
       setActionError(
         err instanceof Error && err.message
@@ -316,7 +348,8 @@ export function OnboardingTour({
 
   // Compute safe popover card position (bottom sheet on mobile, anchored near spotlight on desktop)
   const isMobile = viewport.w < 640;
-  const cardWidth = Math.min(step.centered ? 560 : 420, viewport.w - 24);
+  const isWideCentered = step.id === 'reflection' || step.id === 'essential-discover' || step.id === 'welcome';
+  const cardWidth = Math.min(step.centered ? (isWideCentered ? 620 : 560) : 430, viewport.w - 24);
   const clampedRect = rect
     ? {
         top: Math.max(8, rect.top - PAD),
@@ -334,7 +367,7 @@ export function OnboardingTour({
       top: '50%',
       transform: 'translate(-50%, -50%)',
       width: cardWidth,
-      maxHeight: Math.min(viewport.h - 24, 680),
+      maxHeight: Math.min(viewport.h - 24, 720),
     };
   } else if (isMobile || !clampedRect) {
     cardStyle = {
@@ -342,7 +375,7 @@ export function OnboardingTour({
       left: 12,
       right: 12,
       bottom: 12,
-      maxHeight: Math.min(viewport.h * 0.62, 480),
+      maxHeight: Math.min(viewport.h * 0.64, 520),
     };
   } else {
     const spaceBelow = viewport.h - (clampedRect.top + clampedRect.height);
@@ -356,6 +389,7 @@ export function OnboardingTour({
         top: Math.min(viewport.h - cardH - 16, clampedRect.top + clampedRect.height + 14),
         left: Math.max(16, Math.min(viewport.w - cardWidth - 16, clampedRect.left)),
         width: cardWidth,
+        maxHeight: viewport.h - 32,
       };
     } else if (spaceAbove >= cardH + 20) {
       cardStyle = {
@@ -363,6 +397,7 @@ export function OnboardingTour({
         top: Math.max(16, clampedRect.top - cardH - 14),
         left: Math.max(16, Math.min(viewport.w - cardWidth - 16, clampedRect.left)),
         width: cardWidth,
+        maxHeight: viewport.h - 32,
       };
     } else if (spaceRight >= cardWidth + 24) {
       cardStyle = {
@@ -370,6 +405,7 @@ export function OnboardingTour({
         top: Math.max(16, Math.min(viewport.h - cardH - 16, clampedRect.top)),
         left: clampedRect.left + clampedRect.width + 16,
         width: cardWidth,
+        maxHeight: viewport.h - 32,
       };
     } else if (spaceLeft >= cardWidth + 24) {
       cardStyle = {
@@ -377,6 +413,7 @@ export function OnboardingTour({
         top: Math.max(16, Math.min(viewport.h - cardH - 16, clampedRect.top)),
         left: Math.max(16, clampedRect.left - cardWidth - 16),
         width: cardWidth,
+        maxHeight: viewport.h - 32,
       };
     } else {
       cardStyle = {
@@ -384,16 +421,66 @@ export function OnboardingTour({
         left: Math.max(12, Math.min(viewport.w - cardWidth - 12, viewport.w / 2 - cardWidth / 2)),
         bottom: 16,
         width: cardWidth,
-        maxHeight: Math.min(viewport.h * 0.56, 460),
+        maxHeight: Math.min(viewport.h * 0.58, 480),
       };
     }
   }
+
+  // Real completed summary for the completion screen (zero fabricated metrics)
+  const accomplishedItems = useMemo(() => {
+    const out: string[] = [];
+    if (completedSet.has('essential-capture')) {
+      out.push(
+        artifacts?.capturedTitle
+          ? `Captured “${artifacts.capturedTitle}” into your Inbox`
+          : 'Captured a thought into your Inbox'
+      );
+    }
+    if (completedSet.has('essential-organise')) {
+      out.push(
+        artifacts?.organisedTitle
+          ? `Created ${artifacts.organisedKind === 'project' ? 'project' : 'task'} “${artifacts.organisedTitle}”`
+          : 'Turned intent into a task or project'
+      );
+    }
+    if (completedSet.has('essential-plan')) {
+      out.push(
+        artifacts?.plannedTitle
+          ? `Scheduled “${artifacts.plannedTitle}” on your Calendar`
+          : 'Blocked time on your Calendar'
+      );
+    }
+    if (completedSet.has('essential-focus')) {
+      out.push(
+        artifacts?.focusedTitle
+          ? `Started a focus session on “${artifacts.focusedTitle}”`
+          : 'Started a focus session in Focus Studio'
+      );
+    }
+    return out;
+  }, [completedSet, artifacts]);
+
+  const renderDoneBanner = (msg: string) =>
+    isStepDone ? (
+      <div className="mt-3 rounded-xl border border-rule-strong bg-surface-elevated px-3.5 py-2.5 flex items-center gap-2 text-xs text-ink">
+        <CheckCircle2 className="w-4 h-4 shrink-0" />
+        <span>{msg}</span>
+      </div>
+    ) : null;
 
   const renderInteractiveControls = () => {
     // WELCOME
     if (step.id === 'welcome') {
       return (
-        <div className="mt-4 space-y-3">
+        <div className="mt-4 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 border-y border-rule py-3.5">
+            {FORMA_PILLARS.map((pillar) => (
+              <div key={pillar.id} className="space-y-0.5">
+                <p className="text-xs font-semibold text-ink">{pillar.label}</p>
+                <p className="text-[11px] text-ink-muted leading-snug">{pillar.summary}</p>
+              </div>
+            ))}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
               type="button"
@@ -407,22 +494,12 @@ export function OnboardingTour({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-semibold">Start Simple</span>
-                <span
-                  className={cn(
-                    'font-mono text-[10px] uppercase tracking-[0.06em]',
-                    simpleMode ? 'opacity-80' : 'text-ink-muted'
-                  )}
-                >
+                <span className={cn('font-mono text-[10px] uppercase tracking-[0.06em]', simpleMode ? 'opacity-80' : 'text-ink-muted')}>
                   Recommended
                 </span>
               </div>
-              <p
-                className={cn(
-                  'mt-1 text-xs leading-relaxed',
-                  simpleMode ? 'opacity-85' : 'text-ink-secondary'
-                )}
-              >
-                Overview, Work, Habits and Review. Calm and focused with room to grow.
+              <p className={cn('mt-1 text-xs leading-relaxed', simpleMode ? 'opacity-85' : 'text-ink-secondary')}>
+                A calm starting layout covering Overview, Work, Habits and Review. Everything else stays one click away.
               </p>
             </button>
 
@@ -438,26 +515,15 @@ export function OnboardingTour({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-semibold">Explore Everything</span>
-                <span
-                  className={cn(
-                    'font-mono text-[10px] uppercase tracking-[0.06em]',
-                    !simpleMode ? 'opacity-80' : 'text-ink-muted'
-                  )}
-                >
+                <span className={cn('font-mono text-[10px] uppercase tracking-[0.06em]', !simpleMode ? 'opacity-80' : 'text-ink-muted')}>
                   Full OS
                 </span>
               </div>
-              <p
-                className={cn(
-                  'mt-1 text-xs leading-relaxed',
-                  !simpleMode ? 'opacity-85' : 'text-ink-secondary'
-                )}
-              >
-                Unlocks Inbox, Knowledge Vault, Contacts and optional specialist modules.
+              <p className={cn('mt-1 text-xs leading-relaxed', !simpleMode ? 'opacity-85' : 'text-ink-secondary')}>
+                Open Inbox, Knowledge Vault, Personal CRM and optional specialist modules immediately.
               </p>
             </button>
           </div>
-
           {!simpleMode && (
             <div className="rounded-2xl border border-rule bg-surface-elevated p-3">
               <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-ink-muted mb-2">
@@ -490,10 +556,149 @@ export function OnboardingTour({
       );
     }
 
+    // REFLECTION & STARTING POINT
+    if (step.id === 'reflection') {
+      return (
+        <div className="mt-4 space-y-4">
+          <div className="space-y-3.5">
+            {REFLECTION_QUESTIONS.map((q, qIdx) => {
+              const selected = reflection?.[q.key];
+              return (
+                <div key={q.key} className="space-y-1.5">
+                  <p className="text-xs font-medium text-ink">
+                    <span className="font-mono text-[10px] text-ink-muted mr-2 tabular-nums">
+                      0{qIdx + 1}
+                    </span>
+                    {q.prompt}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {q.options.map((opt) => {
+                      const active = selected === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() =>
+                            onUpdateReflection({
+                              ...(reflection ?? {}),
+                              [q.key]: opt.value,
+                              skipped: false,
+                            })
+                          }
+                          className={cn(
+                            'px-3 py-1.5 rounded-full border text-xs transition-colors cursor-pointer',
+                            active
+                              ? 'bg-accent text-accent-ink border-accent'
+                              : 'bg-canvas text-ink-secondary border-rule hover:border-rule-strong hover:text-ink'
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {reflectionGuidance && (
+            <div className="rounded-2xl border border-rule-strong bg-surface-elevated px-3.5 py-2.5 text-xs text-ink-secondary leading-relaxed">
+              {reflectionGuidance}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                onUpdateReflection({ ...(reflection ?? {}), skipped: true });
+                onStepChange(clampedIndex + 1);
+              }}
+              className="text-xs text-ink-muted hover:text-ink underline underline-offset-4 cursor-pointer"
+            >
+              Skip reflection
+            </button>
+            <span className="font-mono text-[10px] text-ink-muted">
+              Saved privately on this device
+            </span>
+          </div>
+        </div>
+      );
+    }
+
+    // DISCOVER THE REST
+    if (step.id === 'essential-discover') {
+      return (
+        <div className="mt-4 space-y-3">
+          <div className="divide-y divide-rule rounded-2xl border border-rule bg-canvas px-4">
+            {FORMA_PILLARS.map((pillar) => {
+              const needsFull = simpleMode && Boolean(pillar.requiresFullMode);
+              return (
+                <div
+                  key={pillar.id}
+                  className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-ink">
+                      {pillar.label}
+                      {needsFull && (
+                        <span className="ml-2 font-mono text-[10px] font-normal text-ink-muted">
+                          Full OS
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-[11px] text-ink-secondary leading-snug">{pillar.summary}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (needsFull) onSetSimpleMode(false);
+                      onNavigate(pillar.targetView);
+                    }}
+                    className="text-[11px] font-medium text-ink hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-center"
+                  >
+                    Preview view
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={() => onSwitchTrack('full', 1)}
+            className="w-full rounded-2xl border border-rule bg-surface-elevated px-3.5 py-2.5 text-xs text-ink-secondary hover:text-ink hover:border-rule-strong transition-colors flex items-center justify-between cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Compass className="w-3.5 h-3.5" />
+              Optional: walk through the complete Full OS tour
+            </span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      );
+    }
+
     // READY / COMPLETION
     if (step.id === 'essential-ready' || step.id === 'settings-ready') {
       return (
         <div className="mt-4 space-y-3">
+          {accomplishedItems.length > 0 && (
+            <div className="rounded-2xl border border-rule bg-canvas p-4 space-y-2">
+              <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+                What you created during setup
+              </p>
+              <ul className="space-y-1.5">
+                {accomplishedItems.map((line) => (
+                  <li key={line} className="flex items-start gap-2 text-xs text-ink">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {isWorkspaceEmpty && (
             <div className="rounded-2xl border border-rule bg-canvas p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="min-w-0">
@@ -514,12 +719,11 @@ export function OnboardingTour({
               </Button>
             </div>
           )}
+
           {step.id === 'essential-ready' && (
             <button
               type="button"
-              onClick={() => {
-                onSwitchTrack('full', 1);
-              }}
+              onClick={() => onSwitchTrack('full', 1)}
               className="w-full rounded-2xl border border-rule bg-surface-elevated px-3.5 py-2.5 text-xs text-ink-secondary hover:text-ink hover:border-rule-strong transition-colors flex items-center justify-between cursor-pointer"
             >
               <span className="inline-flex items-center gap-2">
@@ -533,15 +737,7 @@ export function OnboardingTour({
       );
     }
 
-    // Completed confirmation
-    const doneBanner = isStepDone ? (
-      <div className="mt-3 rounded-xl border border-rule-strong bg-surface-elevated px-3 py-2 flex items-center gap-2 text-xs text-ink">
-        <CheckCircle2 className="w-4 h-4 shrink-0" />
-        <span>Confirmed saved. Ready to continue.</span>
-      </div>
-    ) : null;
-
-    // ESSENTIALS 1: CAPTURE
+    // STAGE 1: CAPTURE
     if (step.id === 'essential-capture' || step.id === 'inbox-capture') {
       return (
         <div className="mt-3 space-y-2.5">
@@ -561,7 +757,7 @@ export function OnboardingTour({
                   );
                 }
               }}
-              placeholder="Write a thought or idea to capture…"
+              placeholder="e.g., Plan my week before Sunday evening"
               aria-label="Capture thought"
               className="flex-1 h-9 text-xs"
             />
@@ -583,21 +779,26 @@ export function OnboardingTour({
           {step.id === 'essential-capture' && (
             <button
               type="button"
-              onClick={onOpenCapture}
+              onClick={() => onOpenCapture('inbox')}
               className="text-[11px] text-ink-secondary hover:text-ink underline underline-offset-4 cursor-pointer"
             >
-              Or open the Capture dialog directly
+              Or open the Capture dialog (set to Inbox)
             </button>
           )}
-          {doneBanner}
+          {renderDoneBanner('Saved to your Inbox. That thought now has a reliable place.')}
         </div>
       );
     }
 
-    // ESSENTIALS 2: ORGANISE (real Task or Project)
+    // STAGE 2: ORGANISE (real Task or Project, pre-filled from Capture!)
     if (step.id === 'essential-organise') {
       return (
         <div className="mt-3 space-y-2.5">
+          {artifacts?.capturedTitle && !isStepDone && (
+            <p className="text-[11px] text-ink-secondary">
+              Pre-filled from your capture: <span className="font-medium text-ink">“{artifacts.capturedTitle}”</span>
+            </p>
+          )}
           <div className="inline-flex rounded-full border border-rule bg-canvas p-0.5 text-[11px]">
             <button
               type="button"
@@ -642,7 +843,7 @@ export function OnboardingTour({
               placeholder={
                 organiseKind === 'task'
                   ? 'e.g., Draft outline for Friday review'
-                  : 'e.g., Q1 Portfolio Refresh'
+                  : 'e.g., Portfolio Refresh'
               }
               aria-label={organiseKind === 'task' ? 'New task title' : 'New project title'}
               className="flex-1 h-9 text-xs"
@@ -662,30 +863,81 @@ export function OnboardingTour({
               }
             >
               {organiseKind === 'project' ? <FolderKanban className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-              {submitting ? 'Saving…' : 'Add'}
+              {submitting ? 'Saving…' : organiseKind === 'project' ? 'Create' : 'Add'}
             </Button>
           </div>
-          {doneBanner}
+          {renderDoneBanner('Saved. That is the difference between remembering something and giving it a clear next action.')}
         </div>
       );
     }
 
-    // ESSENTIALS 3 & FULL FOCUS
+    // STAGE 3: PLAN (real Calendar event)
+    if (step.id === 'essential-plan' || step.id === 'work-calendar') {
+      return (
+        <div className="mt-3 space-y-2.5">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <Input
+              value={draft}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                if (actionError) setActionError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && draft.trim()) {
+                  void runAction(
+                    () => onQuickCreateEvent(draft.trim(), planTime),
+                    'Could not save calendar block. Please retry.',
+                    'event'
+                  );
+                }
+              }}
+              placeholder="Title a focus block for today…"
+              aria-label="New event title"
+              className="flex-1 h-9 text-xs"
+            />
+            <input
+              type="time"
+              value={planTime}
+              onChange={(e) => setPlanTime(e.target.value || '14:00')}
+              aria-label="Start time"
+              className="h-9 rounded-full border border-input bg-surface px-3 text-xs font-mono text-ink shrink-0"
+            />
+          </div>
+          <Button
+            size="sm"
+            className="w-full justify-center"
+            disabled={!draft.trim() || submitting}
+            onClick={() =>
+              void runAction(
+                () => onQuickCreateEvent(draft.trim(), planTime),
+                'Could not save calendar block. Please retry.',
+                'event'
+              )
+            }
+          >
+            <Calendar className="w-3.5 h-3.5" />
+            {submitting ? 'Scheduling…' : `Schedule today at ${planTime}`}
+          </Button>
+          {renderDoneBanner('Scheduled on your real Calendar. Events, deadlines, and tasks now live together.')}
+        </div>
+      );
+    }
+
+    // STAGE 4: FOCUS
     if (step.id === 'essential-focus' || step.id === 'overview-focus') {
       return (
         <div className="mt-3 space-y-2.5">
           {openTasks.length > 0 && (
             <div className="space-y-1">
               <label htmlFor="tour-focus-task" className="text-[11px] text-ink-muted block">
-                Focus on an existing task (optional)
+                Link a task to focus on (optional)
               </label>
               <select
                 id="tour-focus-task"
-                value={selectedFocusTaskId}
+                value={selectedFocusTaskId || openTasks[0]?.id || ''}
                 onChange={(e) => setSelectedFocusTaskId(e.target.value)}
                 className="w-full h-9 rounded-full border border-input bg-surface px-3 text-xs text-ink"
               >
-                <option value="">Open Focus Studio</option>
                 {openTasks.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.title}
@@ -700,9 +952,9 @@ export function OnboardingTour({
             onClick={() => onStartFocusPreview(selectedFocusTaskId || openTasks[0]?.id || null)}
           >
             <Play className="w-3.5 h-3.5" />
-            {isStepDone ? 'Focus session active' : 'Start Focus Session'}
+            {isStepDone ? 'Focus session started' : 'Start Focus Session'}
           </Button>
-          {doneBanner}
+          {renderDoneBanner('Session started in Focus Studio. You moved from thought to real action.')}
         </div>
       );
     }
@@ -742,7 +994,7 @@ export function OnboardingTour({
               {submitting ? 'Saving…' : 'Add'}
             </Button>
           </div>
-          {doneBanner}
+          {renderDoneBanner('Confirmed saved. Ready to continue.')}
         </div>
       );
     }
@@ -773,38 +1025,7 @@ export function OnboardingTour({
               {submitting ? 'Saving…' : 'Add'}
             </Button>
           </div>
-          {doneBanner}
-        </div>
-      );
-    }
-
-    // FULL TOUR: Calendar event
-    if (step.id === 'work-calendar') {
-      return (
-        <div className="mt-3 space-y-2.5">
-          <div className="flex gap-2">
-            <Input
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder="Title a focus block for today…"
-              aria-label="New event title"
-              className="flex-1 h-9 text-xs"
-            />
-            <Button
-              size="sm"
-              disabled={!draft.trim() || submitting}
-              onClick={() =>
-                void runAction(
-                  () => onQuickCreateEvent(draft.trim(), '14:00'),
-                  'Could not save event. Please retry.',
-                  'event'
-                )
-              }
-            >
-              {submitting ? 'Saving…' : 'Block'}
-            </Button>
-          </div>
-          {doneBanner}
+          {renderDoneBanner('Confirmed saved. Ready to continue.')}
         </div>
       );
     }
@@ -835,7 +1056,7 @@ export function OnboardingTour({
               {submitting ? 'Saving…' : 'Add'}
             </Button>
           </div>
-          {doneBanner}
+          {renderDoneBanner('Confirmed saved. Ready to continue.')}
         </div>
       );
     }
@@ -866,7 +1087,7 @@ export function OnboardingTour({
               {submitting ? 'Saving…' : 'Save'}
             </Button>
           </div>
-          {doneBanner}
+          {renderDoneBanner('Confirmed saved. Ready to continue.')}
         </div>
       );
     }
@@ -889,7 +1110,7 @@ export function OnboardingTour({
               'Enable module'
             )}
           </Button>
-          <span className="text-[11px] text-ink-muted">You can change this anytime in Settings.</span>
+          <span className="text-[11px] text-ink-muted">Change anytime in Settings.</span>
         </div>
       );
     }
@@ -908,12 +1129,12 @@ export function OnboardingTour({
               {isDark ? 'Light mode' : 'Dark mode'}
             </Button>
           </div>
-          {doneBanner}
+          {renderDoneBanner('Confirmed. Theme preference updated.')}
         </div>
       );
     }
 
-    return doneBanner;
+    return renderDoneBanner('Confirmed saved. Ready to continue.');
   };
 
   return (
@@ -930,12 +1151,12 @@ export function OnboardingTour({
             <>
               <div
                 aria-hidden="true"
-                className="fixed inset-x-0 top-0 bg-black/48 pointer-events-auto"
+                className="fixed inset-x-0 top-0 bg-black/50 pointer-events-auto"
                 style={{ height: clampedRect.top }}
               />
               <div
                 aria-hidden="true"
-                className="fixed left-0 bg-black/48 pointer-events-auto"
+                className="fixed left-0 bg-black/50 pointer-events-auto"
                 style={{
                   top: clampedRect.top,
                   width: clampedRect.left,
@@ -944,7 +1165,7 @@ export function OnboardingTour({
               />
               <div
                 aria-hidden="true"
-                className="fixed right-0 bg-black/48 pointer-events-auto"
+                className="fixed right-0 bg-black/50 pointer-events-auto"
                 style={{
                   top: clampedRect.top,
                   left: clampedRect.left + clampedRect.width,
@@ -953,7 +1174,7 @@ export function OnboardingTour({
               />
               <div
                 aria-hidden="true"
-                className="fixed inset-x-0 bottom-0 bg-black/48 pointer-events-auto"
+                className="fixed inset-x-0 bottom-0 bg-black/50 pointer-events-auto"
                 style={{ top: clampedRect.top + clampedRect.height }}
               />
               <motion.div
@@ -966,7 +1187,7 @@ export function OnboardingTour({
                   height: clampedRect.height,
                 }}
                 transition={{ duration: 0.24, ease: MOTION_EASE }}
-                className="fixed rounded-[22px] ring-2 ring-white/90 pointer-events-none"
+                className="fixed rounded-[22px] ring-2 ring-white/95 shadow-[0_0_0_4px_rgba(0,0,0,0.35)] pointer-events-none"
               />
             </>
           ) : (
@@ -974,7 +1195,7 @@ export function OnboardingTour({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="fixed inset-0 bg-black/48 backdrop-blur-[2px] pointer-events-auto"
+              className="fixed inset-0 bg-black/52 backdrop-blur-[2px] pointer-events-auto"
               onClick={() => onClose(false)}
             />
           )}
@@ -1034,13 +1255,36 @@ export function OnboardingTour({
               </p>
               <h2
                 id="forma-tour-title"
-                className="mt-1 font-display text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-ink leading-tight"
+                className="mt-1 font-display text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-ink leading-tight text-balance"
               >
                 {step.title}
               </h2>
               <p className="mt-2 text-sm text-ink-secondary leading-relaxed">
                 {step.description}
               </p>
+
+              {(step.lookingAt || step.whatToClick || step.whyItMatters) && (
+                <dl className="mt-3 grid grid-cols-1 gap-1.5 rounded-2xl border border-rule bg-surface-elevated px-3.5 py-2.5 text-[11px] leading-snug">
+                  {step.lookingAt && (
+                    <div>
+                      <dt className="inline font-medium text-ink">Where: </dt>
+                      <dd className="inline text-ink-secondary">{step.lookingAt}</dd>
+                    </div>
+                  )}
+                  {step.whatToClick && (
+                    <div>
+                      <dt className="inline font-medium text-ink">Next action: </dt>
+                      <dd className="inline text-ink-secondary">{step.whatToClick}</dd>
+                    </div>
+                  )}
+                  {step.whyItMatters && (
+                    <div>
+                      <dt className="inline font-medium text-ink">Why: </dt>
+                      <dd className="inline text-ink-secondary">{step.whyItMatters}</dd>
+                    </div>
+                  )}
+                </dl>
+              )}
 
               {renderInteractiveControls()}
 
@@ -1106,7 +1350,7 @@ export function OnboardingTour({
               </div>
 
               <div className="flex items-center gap-2">
-                {!isFirst && !isLast && !isStepDone && (
+                {!isFirst && !isLast && !isStepDone && step.requiredAction && (
                   <Button
                     variant="outline"
                     size="sm"
@@ -1120,7 +1364,15 @@ export function OnboardingTour({
                     size="sm"
                     onClick={() => onStepChange(1)}
                   >
-                    {track === 'essentials' ? 'Start 2-min setup' : 'Begin tour'}
+                    Continue
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Button>
+                ) : step.id === 'reflection' ? (
+                  <Button
+                    size="sm"
+                    onClick={() => onStepChange(clampedIndex + 1)}
+                  >
+                    {track === 'essentials' ? 'Begin hands-on setup' : 'Continue'}
                     <ArrowRight className="w-3.5 h-3.5" />
                   </Button>
                 ) : isLast ? (

@@ -781,10 +781,10 @@ export function OverviewView({
               )}
             {nextActions.length === 0 ? (
               <div className="py-6 text-center space-y-2.5">
-                <p className="text-xs text-ink-muted">
+                <p className="text-xs text-ink-muted leading-relaxed max-w-[34ch] mx-auto">
                   {tasks.length === 0
-                    ? 'No tasks yet — add one small action to get started.'
-                    : 'All caught up! No open tasks right now.'}
+                    ? 'No commitments here yet. Capture something you need to do and turn it into your first task.'
+                    : 'All caught up. Add another next action whenever something new needs your attention.'}
                 </p>
                 <Button variant="outline" size="sm" onClick={() => (onOpenCapture ? onOpenCapture() : onNavigate('tasks'))}>
                   <Plus className="w-3.5 h-3.5" />
@@ -853,7 +853,9 @@ export function OverviewView({
             </div>
             {goodHabits.length === 0 ? (
               <div className="py-6 text-center space-y-2.5">
-                <p className="text-xs text-ink-muted">No habits tracked yet.</p>
+                <p className="text-xs text-ink-muted leading-relaxed max-w-[30ch] mx-auto">
+                  Small daily actions build consistency over time. Start with one simple habit you want to keep.
+                </p>
                 <Button variant="outline" size="sm" onClick={() => onNavigate('habits')}>
                   <Plus className="w-3.5 h-3.5" />
                   Track a habit
@@ -916,7 +918,9 @@ export function OverviewView({
               </div>
               {upcomingSchedule.length === 0 ? (
                 <div className="py-6 text-center space-y-2.5">
-                  <p className="text-xs text-ink-muted">Nothing scheduled ahead.</p>
+                  <p className="text-xs text-ink-muted leading-relaxed max-w-[32ch] mx-auto">
+                    Your schedule is clear. Add a focus block or deadline on the Calendar to give important work a place in your time.
+                  </p>
                   <Button variant="outline" size="sm" onClick={() => onNavigate('calendar')}>
                     Open Calendar
                   </Button>
@@ -1009,7 +1013,9 @@ export function OverviewView({
                 </div>
                 {activeProjects.length === 0 ? (
                   <div className="py-8 text-center space-y-2.5">
-                    <p className="text-xs text-ink-muted">No active projects yet.</p>
+                    <p className="text-xs text-ink-muted leading-relaxed max-w-[32ch] mx-auto">
+                      Projects hold multi-step work and quarterly goals so progress stays linked to real tasks.
+                    </p>
                     <Button variant="outline" size="sm" onClick={() => onNavigate('projects')}>
                       <Plus className="w-3.5 h-3.5" />
                       New Project
