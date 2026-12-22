@@ -77,6 +77,7 @@ service cloud.firestore {
           'currencyCode', 'gpaScale', 'studyStreak', 'weeklyResetDoneIds',
           'enabledModules', 'scratchpad', 'weeklyReflection',
           'focusMode', 'onboardingCompleted', 'onboardingStepId', 'onboardingCompletedSteps',
+          'environmentConfigJson',
           'createdAt', 'updatedAt'
         ])
         && data.ownerId == userId && isValidId(data.ownerId)
@@ -96,6 +97,7 @@ service cloud.firestore {
         && (!('onboardingCompleted' in data) || data.onboardingCompleted is bool)
         && isValidOptionalString(data, 'onboardingStepId', 64)
         && (!('onboardingCompletedSteps' in data) || isValidStringList(data.onboardingCompletedSteps, 30, 64))
+        && isValidOptionalString(data, 'environmentConfigJson', 4000)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }

@@ -195,6 +195,9 @@ function buildProfilePayload(uid: string, profile: Partial<UserProfileData>, isC
     ...(Array.isArray(profile.onboardingCompletedSteps)
       ? { onboardingCompletedSteps: sanitizeStringArray(profile.onboardingCompletedSteps, 30, 64) }
       : {}),
+    ...(typeof profile.environmentConfigJson === 'string' && profile.environmentConfigJson.length <= 4000
+      ? { environmentConfigJson: profile.environmentConfigJson }
+      : {}),
     updatedAt: serverTimestamp(),
   };
   if (isCreate) {
@@ -483,6 +486,9 @@ export async function ensureCloudOsWorkspace(
         onboardingCompleted: Boolean(d.onboardingCompleted),
         onboardingStepId: typeof d.onboardingStepId === 'string' ? sanitizeText(d.onboardingStepId, 64) : 'welcome',
         onboardingCompletedSteps: sanitizeStringArray(d.onboardingCompletedSteps, 30, 64),
+        ...(typeof d.environmentConfigJson === 'string' && d.environmentConfigJson.length <= 4000
+          ? { environmentConfigJson: d.environmentConfigJson }
+          : {}),
       };
     } else {
       profile = {
@@ -555,9 +561,21 @@ export async function ensureCloudOsWorkspace(
 }
 
 export async function updateCloudProfile(uid: string, next: UserProfileData): Promise<void> {
+  const userRef = doc(db, 'users', uid);
   try {
-    await updateDoc(doc(db, 'users', uid), buildProfilePayload(uid, next, false));
+    await updateDoc(userRef, buildProfilePayload(uid, next, false));
   } catch (error) {
+    const code = (error as { code?: string } | null)?.code || '';
+    if (next.environmentConfigJson && code === 'permission-denied') {
+      try {
+        const withoutEnv = { ...next };
+        delete withoutEnv.environmentConfigJson;
+        await updateDoc(userRef, buildProfilePayload(uid, withoutEnv, false));
+        return;
+      } catch (retryError) {
+        handleFirestoreError(retryError, OperationType.UPDATE, `users/${uid}`);
+      }
+    }
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
 }

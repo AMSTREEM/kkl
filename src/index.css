@@ -223,6 +223,35 @@ body {
   will-change: transform, opacity;
 }
 
+@keyframes forma-orbit-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.forma-orbit-slow {
+  animation: forma-orbit-slow 64s linear infinite;
+  transform-origin: center;
+}
+
+.forma-orbit-reverse {
+  animation: forma-orbit-slow 88s linear infinite reverse;
+  transform-origin: center;
+}
+
+/* Gentle proximity snapping on landing page only — never mandatory/trapping */
+html.forma-landing-snap {
+  scroll-snap-type: y proximity;
+}
+
+.forma-snap-section {
+  scroll-snap-align: start;
+  scroll-margin-top: 76px;
+}
+
 :focus-visible {
   outline: 2px solid var(--forma-accent);
   outline-offset: 2px;
@@ -249,10 +278,15 @@ body {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+  html.forma-landing-snap {
+    scroll-snap-type: none !important;
+  }
   .forma-marquee-track,
   .forma-breathe-ring,
   .forma-ambient-sheen,
-  .forma-tour-pulse {
+  .forma-tour-pulse,
+  .forma-orbit-slow,
+  .forma-orbit-reverse {
     animation: none !important;
   }
 }

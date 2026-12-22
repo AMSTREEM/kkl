@@ -4,13 +4,20 @@ import {
   AlertTriangle,
   ArrowRight,
   Check,
+  History,
   Loader2,
+  Maximize2,
+  Minimize2,
+  RotateCcw,
   Send,
+  ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react';
 import {
+  AiAuditEntry,
+  AiDiscoveryTurn,
   AiProposedAction,
   EnvironmentConfig,
   PrimaryDestination,
@@ -22,12 +29,24 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { cn } from '../../lib/utils';
 
+export interface AiActionExecutionResult {
+  ok: boolean;
+  error?: string;
+  undo?: () => Promise<boolean>;
+}
+
+type StepStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped';
+
 interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  planSummary?: string;
   actions?: AiProposedAction[];
-  appliedIndices?: number[];
+  stepStatuses?: Record<number, StepStatus>;
+  stepErrors?: Record<number, string>;
+  undoMap?: Record<number, () => Promise<boolean>>;
+  undoneIndices?: number[];
   error?: boolean;
 }
 
@@ -38,34 +57,37 @@ interface FormaAiDrawerProps {
   activeView: WorkspaceView;
   config: EnvironmentConfig;
   contextSummary: string;
+  auditLog: AiAuditEntry[];
+  onUndoAuditEntry: (id: string) => Promise<void>;
   onOpenArchitect: () => void;
-  onExecuteAction: (action: AiProposedAction) => Promise<boolean>;
+  onStartTour?: () => void;
+  onExecuteAction: (action: AiProposedAction) => Promise<AiActionExecutionResult>;
 }
 
 const SUGGESTIONS_BY_DEST: Record<PrimaryDestination, string[]> = {
   overview: [
     'What should I focus on first today?',
-    'Help me simplify my Overview',
-    'Turn my loose thoughts into a clear plan',
+    'Plan my next 3 priorities as tasks',
+    'Simplify my Overview layout',
   ],
   organise: [
-    'Break a big goal into 3 next actions',
-    'I don’t need Finance right now',
-    'Suggest a realistic plan for this week',
+    'Break a big project into concrete tasks and a deadline',
+    'Schedule a focused planning block tomorrow morning',
+    'Turn off Finance for now without losing data',
   ],
   knowledge: [
-    'How should I organise my research notes?',
-    'Add academic organisation for my courses',
-    'Draft a note outline for a topic I am learning',
+    'Draft a structured research note I can build on',
+    'Capture three quick ideas into my Inbox',
+    'Add academic course tracking for this semester',
   ],
   create: [
-    'Help me outline a creative project draft',
-    'Turn an idea into a project with milestones',
-    'Suggest next steps to finish my current draft',
+    'Create a new draft outline inside Create Studio',
+    'Turn my idea into a project with milestones',
+    'Suggest realistic next steps to finish my draft',
   ],
   growth: [
-    'Suggest one realistic daily habit to build',
-    'I want to track my training and recovery',
+    'Suggest one realistic daily habit to track',
+    'Log today’s completed habit check-in',
     'Give me 3 calm weekly review prompts',
   ],
 };
@@ -74,19 +96,56 @@ function actionLabel(action: AiProposedAction): string {
   switch (action.type) {
     case 'create_task':
       return `Add task: ${action.title}`;
+    case 'complete_task':
+      return `Complete task: ${action.title}`;
+    case 'update_task':
+      return `Update task: ${action.title}`;
+    case 'delete_task':
+      return `Delete task: ${action.title}`;
+    case 'create_event':
+      return `Schedule event: ${action.title} (${action.date})`;
     case 'create_inbox':
       return `Capture to Inbox: ${action.title}`;
+    case 'create_note':
+      return `Create note: ${action.title}`;
+    case 'update_note':
+      return `Append to note: ${action.title}`;
+    case 'delete_note':
+      return `Delete note: ${action.title}`;
+    case 'create_draft':
+      return `Start draft: ${action.title}`;
     case 'create_project':
       return `Create ${action.kind || 'project'}: ${action.title}`;
-    case 'create_note':
-      return `Save note: ${action.title}`;
+    case 'update_project_status':
+      return `Set project status (${action.status.replace('_', ' ')}): ${action.title}`;
     case 'create_habit':
       return `Track habit: ${action.title}`;
+    case 'toggle_habit_today':
+      return `Toggle habit today: ${action.title}`;
+    case 'delete_habit':
+      return `Delete habit: ${action.title}`;
+    case 'create_course':
+      return `Add course: ${action.code} — ${action.name}`;
+    case 'create_client':
+      return `Add client: ${action.company} (${action.name})`;
+    case 'create_finance_entry':
+      return `Log ${action.txType}: ${action.title} (${action.amount})`;
     case 'update_environment':
       return action.summary;
     case 'navigate':
       return action.label ? `Open ${action.label}` : `Go to ${action.view}`;
   }
+}
+
+function isConsequential(action: AiProposedAction): boolean {
+  if (action.risk === 'consequential') return true;
+  return (
+    action.type === 'delete_task' ||
+    action.type === 'delete_note' ||
+    action.type === 'delete_habit' ||
+    action.type === 'create_finance_entry' ||
+    action.type === 'update_environment'
+  );
 }
 
 export function FormaAiDrawer({
@@ -96,23 +155,35 @@ export function FormaAiDrawer({
   activeView,
   config,
   contextSummary,
+  auditLog,
+  onUndoAuditEntry,
   onOpenArchitect,
+  onStartTour,
   onExecuteAction,
 }: FormaAiDrawerProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
-  const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [activeTab, setActiveTab] = useState<'chat' | 'activity'>('chat');
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const sendMessage = async (textInput?: string) => {
     const clean = (textInput ?? draft).trim();
     if (!clean || sending) return;
     setDraft('');
+    setActiveTab('chat');
+
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
       role: 'user',
       text: clean,
     };
+    const historyPayload: AiDiscoveryTurn[] = [...messages, userMsg]
+      .filter((m) => !m.error)
+      .slice(-6)
+      .map((m) => ({ role: m.role, content: m.text }));
+
     setMessages((prev) => [...prev, userMsg]);
     setSending(true);
     try {
@@ -122,6 +193,7 @@ export function FormaAiDrawer({
         activeView,
         enabledCapabilities: config.enabledCapabilities,
         contextSummary,
+        history: historyPayload,
       });
       setMessages((prev) => [
         ...prev,
@@ -129,8 +201,12 @@ export function FormaAiDrawer({
           id: `a-${Date.now()}`,
           role: 'assistant',
           text: res.reply,
+          planSummary: res.planSummary,
           actions: res.actions,
-          appliedIndices: [],
+          stepStatuses: {},
+          stepErrors: {},
+          undoMap: {},
+          undoneIndices: [],
         },
       ]);
     } catch (err) {
@@ -148,23 +224,91 @@ export function FormaAiDrawer({
     }
   };
 
-  const handleApplyAction = async (msgId: string, actionIdx: number, action: AiProposedAction) => {
-    const key = `${msgId}:${actionIdx}`;
-    if (busyActionKey) return;
-    setBusyActionKey(key);
+  const applySingleStep = async (msgId: string, idx: number, action: AiProposedAction) => {
+    const key = `${msgId}:${idx}`;
+    setBusyKey(key);
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId
+          ? { ...m, stepStatuses: { ...(m.stepStatuses || {}), [idx]: 'running' } }
+          : m
+      )
+    );
     try {
-      const ok = await onExecuteAction(action);
+      const res = await onExecuteAction(action);
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== msgId) return m;
+          const nextUndo = { ...(m.undoMap || {}) };
+          if (res.ok && res.undo) nextUndo[idx] = res.undo;
+          return {
+            ...m,
+            stepStatuses: { ...(m.stepStatuses || {}), [idx]: res.ok ? 'done' : 'failed' },
+            stepErrors: {
+              ...(m.stepErrors || {}),
+              ...(res.ok ? {} : { [idx]: res.error || 'Could not complete this step.' }),
+            },
+            undoMap: nextUndo,
+          };
+        })
+      );
+    } catch (err) {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId
+            ? {
+                ...m,
+                stepStatuses: { ...(m.stepStatuses || {}), [idx]: 'failed' },
+                stepErrors: {
+                  ...(m.stepErrors || {}),
+                  [idx]: err instanceof Error ? err.message : 'Execution failed.',
+                },
+              }
+            : m
+        )
+      );
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const applyLowRiskBatch = async (msg: ChatMessage) => {
+    if (!msg.actions || busyKey) return;
+    for (let idx = 0; idx < msg.actions.length; idx += 1) {
+      const act = msg.actions[idx];
+      const st = msg.stepStatuses?.[idx] || 'pending';
+      if (st === 'pending' && !isConsequential(act)) {
+        await applySingleStep(msg.id, idx, act);
+      }
+    }
+  };
+
+  const skipStep = (msgId: string, idx: number) => {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId
+          ? { ...m, stepStatuses: { ...(m.stepStatuses || {}), [idx]: 'skipped' } }
+          : m
+      )
+    );
+  };
+
+  const undoStep = async (msgId: string, idx: number, undoFn: () => Promise<boolean>) => {
+    if (busyKey) return;
+    setBusyKey(`${msgId}:undo:${idx}`);
+    try {
+      const ok = await undoFn();
       if (ok) {
         setMessages((prev) =>
           prev.map((m) =>
             m.id === msgId
-              ? { ...m, appliedIndices: [...(m.appliedIndices ?? []), actionIdx] }
+              ? { ...m, undoneIndices: [...(m.undoneIndices || []), idx] }
               : m
           )
         );
       }
     } finally {
-      setBusyActionKey(null);
+      setBusyKey(null);
     }
   };
 
@@ -184,22 +328,25 @@ export function FormaAiDrawer({
           />
           <motion.aside
             role="dialog"
-            aria-label="FORMA AI assistant"
-            initial={{ y: '100%', opacity: 0.9 }}
+            aria-label="FORMA AI workspace"
+            initial={{ y: '100%', opacity: 0.92 }}
             animate={{ y: 0, opacity: 1 }}
-            exit={{ y: '100%', opacity: 0.9 }}
+            exit={{ y: '100%', opacity: 0.92 }}
             transition={MOTION_SPRING}
-            className="fixed inset-x-0 bottom-0 sm:inset-x-auto sm:right-4 sm:bottom-4 sm:top-4 z-50 sm:w-[400px] max-h-[86svh] sm:max-h-none rounded-t-[28px] sm:rounded-[28px] bg-surface border border-rule-strong forma-float-shadow flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]"
+            className={cn(
+              'fixed inset-0 sm:inset-auto sm:right-4 sm:bottom-4 sm:top-4 z-50 sm:rounded-[28px] bg-surface border border-rule-strong forma-float-shadow flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)] transition-[width] duration-300',
+              expanded ? 'sm:w-[min(860px,92vw)]' : 'sm:w-[440px]'
+            )}
           >
             {/* Header */}
-            <div className="px-5 py-4 border-b border-rule flex items-center justify-between gap-3 shrink-0">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-rule flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
                 <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted flex items-center gap-1.5">
                   <Sparkles className="w-3 h-3" />
                   FORMA AI · {destination}
                 </p>
                 <p className="font-display text-base font-semibold text-ink truncate">
-                  Context assistant
+                  Operational assistant
                 </p>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -209,33 +356,131 @@ export function FormaAiDrawer({
                     onClose();
                     onOpenArchitect();
                   }}
-                  title="Open Environment Architect"
-                  aria-label="Open Environment Architect"
-                  className="h-9 px-3 rounded-full bg-canvas border border-rule text-[11px] font-medium text-ink-secondary hover:text-ink inline-flex items-center gap-1.5 cursor-pointer"
+                  className="h-8 px-3 rounded-full bg-canvas border border-rule text-[11px] font-medium text-ink-secondary hover:text-ink hover:border-rule-strong inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <SlidersHorizontal className="w-3 h-3" />
-                  <span>Architect</span>
+                  <span className="hidden sm:inline">Personalise my FORMA</span>
+                  <span className="sm:hidden">Personalise</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExpanded((v) => !v)}
+                  aria-label={expanded ? 'Compact AI panel' : 'Expand AI workspace'}
+                  className="hidden sm:inline-flex h-8 w-8 rounded-full hover:bg-canvas text-ink-muted hover:text-ink items-center justify-center cursor-pointer"
+                >
+                  {expanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
                   aria-label="Close FORMA AI"
-                  className="h-9 w-9 rounded-full hover:bg-canvas text-ink-muted hover:text-ink inline-flex items-center justify-center cursor-pointer"
+                  className="h-8 w-8 rounded-full hover:bg-canvas text-ink-muted hover:text-ink inline-flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            {/* Messages */}
-            <div className="flex-1 overflow-y-auto forma-scroll p-5 space-y-4">
-              {messages.length === 0 ? (
-                <div className="space-y-4">
-                  <p className="text-xs text-ink-secondary leading-relaxed">
-                    Ask FORMA AI to help organise work, develop a draft, plan your day, or adapt
-                    your workspace. Every proposed action waits for your confirmation.
-                  </p>
-                  <div className="space-y-1.5">
+            {/* Mode tabs */}
+            <div className="px-4 sm:px-5 pt-2.5 pb-2 border-b border-rule/70 flex items-center justify-between gap-2 shrink-0 bg-canvas/40">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('chat')}
+                  className={cn(
+                    'px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer',
+                    activeTab === 'chat'
+                      ? 'bg-accent text-accent-ink'
+                      : 'text-ink-secondary hover:text-ink'
+                  )}
+                >
+                  Assistant
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('activity')}
+                  className={cn(
+                    'px-3 py-1 rounded-full text-xs font-medium transition-colors inline-flex items-center gap-1.5 cursor-pointer',
+                    activeTab === 'activity'
+                      ? 'bg-accent text-accent-ink'
+                      : 'text-ink-secondary hover:text-ink'
+                  )}
+                >
+                  <History className="w-3 h-3" />
+                  Activity ({auditLog.length})
+                </button>
+              </div>
+              {onStartTour && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onStartTour();
+                  }}
+                  className="text-[11px] text-ink-muted hover:text-ink transition-colors cursor-pointer"
+                >
+                  Walkthrough guide
+                </button>
+              )}
+            </div>
+
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto forma-scroll p-4 sm:p-5 space-y-4">
+              {activeTab === 'activity' ? (
+                auditLog.length === 0 ? (
+                  <div className="py-12 text-center space-y-2">
+                    <History className="w-6 h-6 mx-auto text-ink-muted" />
+                    <p className="text-xs font-medium text-ink">No AI actions yet this session.</p>
+                    <p className="text-[11px] text-ink-muted max-w-xs mx-auto">
+                      Every approved step is logged here with status, destination, and Undo when
+                      available.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {auditLog.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="rounded-2xl bg-canvas border border-rule p-3.5 flex items-start justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-ink">{entry.label}</p>
+                          <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-ink-muted mt-1">
+                            {entry.destination} · {entry.status} · {entry.timestamp}
+                          </p>
+                          {entry.error && (
+                            <p className="text-[11px] text-danger mt-1">{entry.error}</p>
+                          )}
+                        </div>
+                        {entry.canUndo && entry.status === 'done' && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void onUndoAuditEntry(entry.id)}
+                            className="shrink-0 h-7 text-[11px] px-2.5"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            Undo
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : messages.length === 0 ? (
+                <div className="space-y-5">
+                  <div className="rounded-2xl bg-canvas border border-rule p-4 space-y-1.5">
+                    <p className="text-xs text-ink font-medium">
+                      Grounded across your active workspace.
+                    </p>
+                    <p className="text-xs text-ink-secondary leading-relaxed">
+                      Ask FORMA AI to plan tasks, schedule calendar blocks, capture notes, start
+                      drafts, log habits, or adjust your workspace. You always review and approve
+                      every change before it executes.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
                     <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
                       Suggested for {destination}
                     </p>
@@ -253,103 +498,201 @@ export function FormaAiDrawer({
                   </div>
                 </div>
               ) : (
-                messages.map((msg) => (
-                  <div
-                    key={msg.id}
-                    className={cn(
-                      'space-y-2',
-                      msg.role === 'user' ? 'flex flex-col items-end' : 'flex flex-col items-start'
-                    )}
-                  >
+                messages.map((msg) => {
+                  const hasLowRiskPending = Boolean(
+                    msg.actions?.some(
+                      (a, idx) =>
+                        !isConsequential(a) && (msg.stepStatuses?.[idx] || 'pending') === 'pending'
+                    )
+                  );
+                  return (
                     <div
+                      key={msg.id}
                       className={cn(
-                        'max-w-[92%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed whitespace-pre-wrap',
-                        msg.role === 'user'
-                          ? 'bg-accent text-accent-ink'
-                          : msg.error
-                          ? 'bg-danger/10 border border-danger/35 text-danger flex items-start gap-2'
-                          : 'bg-canvas border border-rule text-ink'
+                        'space-y-2.5',
+                        msg.role === 'user' ? 'flex flex-col items-end' : 'flex flex-col items-start'
                       )}
                     >
-                      {msg.error && <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
-                      <span>{msg.text}</span>
-                    </div>
-
-                    {msg.actions && msg.actions.length > 0 && (
-                      <div className="w-full space-y-1.5 pt-0.5">
-                        <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-ink-muted">
-                          Proposed actions (approve to apply)
-                        </p>
-                        {msg.actions.map((act, idx) => {
-                          const applied = msg.appliedIndices?.includes(idx);
-                          const isBusy = busyActionKey === `${msg.id}:${idx}`;
-                          return (
-                            <button
-                              key={`${msg.id}-${idx}`}
-                              type="button"
-                              disabled={applied || Boolean(busyActionKey)}
-                              onClick={() => void handleApplyAction(msg.id, idx, act)}
-                              className={cn(
-                                'w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl border text-left text-xs transition-colors cursor-pointer',
-                                applied
-                                  ? 'bg-accent/10 border-accent/30 text-ink-secondary cursor-default'
-                                  : 'bg-surface border-rule-strong text-ink hover:bg-canvas'
-                              )}
-                            >
-                              <span className="truncate font-medium">{actionLabel(act)}</span>
-                              <span className="font-mono text-[10px] uppercase shrink-0 flex items-center gap-1">
-                                {applied ? (
-                                  <>
-                                    <Check className="w-3 h-3" /> Done
-                                  </>
-                                ) : isBusy ? (
-                                  <Loader2 className="w-3 h-3 animate-spin" />
-                                ) : (
-                                  'Apply'
-                                )}
-                              </span>
-                            </button>
-                          );
-                        })}
+                      <div
+                        className={cn(
+                          'max-w-[92%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed whitespace-pre-wrap',
+                          msg.role === 'user'
+                            ? 'bg-accent text-accent-ink'
+                            : msg.error
+                            ? 'bg-danger/10 border border-danger/35 text-danger flex items-start gap-2'
+                            : 'bg-canvas border border-rule text-ink'
+                        )}
+                      >
+                        {msg.error && <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
+                        <span>{msg.text}</span>
                       </div>
-                    )}
-                  </div>
-                ))
+
+                      {msg.actions && msg.actions.length > 0 && (
+                        <div className="w-full rounded-[22px] border border-rule-strong bg-canvas/70 p-3.5 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+                                Proposed plan ({msg.actions.length}{' '}
+                                {msg.actions.length === 1 ? 'step' : 'steps'})
+                              </p>
+                              {msg.planSummary && (
+                                <p className="text-xs text-ink mt-0.5">{msg.planSummary}</p>
+                              )}
+                            </div>
+                            {hasLowRiskPending && (
+                              <Button
+                                size="sm"
+                                disabled={Boolean(busyKey)}
+                                onClick={() => void applyLowRiskBatch(msg)}
+                                className="h-7 text-[11px] px-3 shrink-0"
+                              >
+                                Apply low-risk steps
+                              </Button>
+                            )}
+                          </div>
+
+                          <div className="space-y-2">
+                            {msg.actions.map((act, idx) => {
+                              const st = msg.stepStatuses?.[idx] || 'pending';
+                              const errText = msg.stepErrors?.[idx];
+                              const consequential = isConsequential(act);
+                              const undoFn = msg.undoMap?.[idx];
+                              const undone = msg.undoneIndices?.includes(idx);
+
+                              return (
+                                <div
+                                  key={act.id || `${msg.id}-${idx}`}
+                                  className={cn(
+                                    'rounded-2xl border p-3 space-y-2',
+                                    st === 'done'
+                                      ? 'bg-accent/5 border-accent/30'
+                                      : st === 'failed'
+                                      ? 'bg-danger/10 border-danger/35'
+                                      : consequential
+                                      ? 'bg-surface border-ink/40'
+                                      : 'bg-surface border-rule'
+                                  )}
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-semibold text-ink">
+                                        {actionLabel(act)}
+                                      </p>
+                                      {act.description && (
+                                        <p className="text-[11px] text-ink-secondary mt-0.5">
+                                          {act.description}
+                                        </p>
+                                      )}
+                                      <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-ink-muted mt-1 flex items-center gap-1.5">
+                                        <span>{act.destination || destination}</span>
+                                        {consequential && (
+                                          <span className="inline-flex items-center gap-1 text-ink font-semibold">
+                                            <ShieldAlert className="w-3 h-3" />
+                                            Needs approval
+                                          </span>
+                                        )}
+                                      </p>
+                                    </div>
+
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      {st === 'running' ? (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin text-ink" />
+                                      ) : st === 'done' ? (
+                                        undone ? (
+                                          <span className="font-mono text-[10px] uppercase text-ink-muted">
+                                            Undone
+                                          </span>
+                                        ) : undoFn ? (
+                                          <Button
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={Boolean(busyKey)}
+                                            onClick={() => void undoStep(msg.id, idx, undoFn)}
+                                            className="h-7 text-[11px] px-2.5"
+                                          >
+                                            <RotateCcw className="w-3 h-3" />
+                                            Undo
+                                          </Button>
+                                        ) : (
+                                          <span className="font-mono text-[10px] uppercase text-ink inline-flex items-center gap-1">
+                                            <Check className="w-3 h-3" />
+                                            Done
+                                          </span>
+                                        )
+                                      ) : st === 'skipped' ? (
+                                        <span className="font-mono text-[10px] uppercase text-ink-muted">
+                                          Skipped
+                                        </span>
+                                      ) : (
+                                        <>
+                                          <button
+                                            type="button"
+                                            disabled={Boolean(busyKey)}
+                                            onClick={() => skipStep(msg.id, idx)}
+                                            className="h-7 px-2.5 rounded-full text-[11px] text-ink-muted hover:text-ink cursor-pointer"
+                                          >
+                                            Skip
+                                          </button>
+                                          <Button
+                                            size="sm"
+                                            variant={consequential ? 'default' : 'outline'}
+                                            disabled={Boolean(busyKey)}
+                                            onClick={() => void applySingleStep(msg.id, idx, act)}
+                                            className="h-7 text-[11px] px-3"
+                                          >
+                                            {consequential ? 'Approve' : 'Apply'}
+                                          </Button>
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+                                  {errText && <p className="text-[11px] text-danger">{errText}</p>}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
               )}
 
               {sending && (
                 <div className="flex items-center gap-2 text-xs text-ink-muted">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Thinking…</span>
+                  <span>Thinking through your workspace…</span>
                 </div>
               )}
             </div>
 
             {/* Composer */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void sendMessage();
-              }}
-              className="p-3.5 border-t border-rule flex items-center gap-2 shrink-0 bg-surface"
-            >
-              <Input
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder="Ask FORMA AI anything…"
-                className="flex-1 h-10 text-xs"
-                disabled={sending}
-              />
-              <Button
-                type="submit"
-                size="icon"
-                className="h-10 w-10 rounded-full shrink-0"
-                disabled={!draft.trim() || sending}
-                aria-label="Send message to FORMA AI"
+            {activeTab === 'chat' && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void sendMessage();
+                }}
+                className="p-3.5 border-t border-rule flex items-center gap-2 shrink-0 bg-surface"
               >
-                <Send className="w-3.5 h-3.5" />
-              </Button>
-            </form>
+                <Input
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder="Ask FORMA AI to plan, draft, organise, or adapt…"
+                  className="flex-1 h-10 text-xs"
+                  disabled={sending}
+                />
+                <Button
+                  type="submit"
+                  size="icon"
+                  className="h-10 w-10 rounded-full shrink-0"
+                  disabled={!draft.trim() || sending}
+                  aria-label="Send message to FORMA AI"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                </Button>
+              </form>
+            )}
           </motion.aside>
         </>
       )}

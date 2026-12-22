@@ -398,7 +398,7 @@ export function OsSettingsView({
           {onOpenArchitect && (
             <Button size="sm" onClick={onOpenArchitect} className="shrink-0">
               <Sparkles className="w-3.5 h-3.5" />
-              AI Environment Architect
+              Personalise my FORMA
             </Button>
           )}
         </div>

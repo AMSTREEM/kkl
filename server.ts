@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,6 +7,14 @@ import { GoogleGenAI } from '@google/genai';
 
 const PORT = Number(process.env.PORT) || 3000;
 const MODEL = 'gemini-helium';
+
+const ALLOWED_DESTINATIONS = [
+  'overview',
+  'organise',
+  'knowledge',
+  'create',
+  'growth',
+] as const;
 
 const ALLOWED_CAPABILITIES = [
   'habits',
@@ -44,6 +53,40 @@ const ALLOWED_VIEWS = [
   'reset',
   'settings',
 ] as const;
+
+const ALLOWED_ACTION_TYPES = [
+  'create_task',
+  'complete_task',
+  'update_task',
+  'delete_task',
+  'create_event',
+  'create_inbox',
+  'create_note',
+  'update_note',
+  'delete_note',
+  'create_draft',
+  'create_project',
+  'update_project_status',
+  'create_habit',
+  'toggle_habit_today',
+  'delete_habit',
+  'create_course',
+  'create_client',
+  'create_finance_entry',
+  'update_environment',
+  'navigate',
+] as const;
+
+type DestinationId = (typeof ALLOWED_DESTINATIONS)[number];
+type CapabilityId = (typeof ALLOWED_CAPABILITIES)[number];
+
+const CONSEQUENTIAL_ACTIONS = new Set<string>([
+  'delete_task',
+  'delete_note',
+  'delete_habit',
+  'create_finance_entry',
+  'update_environment',
+]);
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -105,6 +148,63 @@ function safeJsonParse<T>(raw: string | undefined): T | null {
   }
 }
 
+function actionDestination(type: string, view?: string): DestinationId {
+  switch (type) {
+    case 'create_task':
+    case 'complete_task':
+    case 'update_task':
+    case 'delete_task':
+    case 'create_event':
+    case 'create_project':
+    case 'update_project_status':
+    case 'create_client':
+    case 'create_finance_entry':
+      return 'organise';
+    case 'create_inbox':
+    case 'create_note':
+    case 'update_note':
+    case 'delete_note':
+    case 'create_course':
+      return 'knowledge';
+    case 'create_draft':
+      return 'create';
+    case 'create_habit':
+    case 'toggle_habit_today':
+    case 'delete_habit':
+      return 'growth';
+    case 'update_environment':
+      return 'overview';
+    case 'navigate':
+      if (['tasks', 'projects', 'calendar', 'agency', 'finance'].includes(String(view))) return 'organise';
+      if (['vault', 'inbox', 'contacts', 'student'].includes(String(view))) return 'knowledge';
+      if (view === 'create') return 'create';
+      if (['habits', 'health', 'reset'].includes(String(view))) return 'growth';
+      return 'overview';
+    default:
+      return 'overview';
+  }
+}
+
+function isSafeDate(val: unknown): val is string {
+  return typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val.trim());
+}
+
+function isSafeTime(val: unknown): val is string {
+  return typeof val === 'string' && /^\d{2}:\d{2}$/.test(val.trim());
+}
+
+function formatTranscript(rawMessages: unknown): Array<{ role: 'user' | 'assistant'; content: string }> {
+  if (!Array.isArray(rawMessages)) return [];
+  return rawMessages
+    .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+    .slice(-14)
+    .map((m) => ({
+      role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
+      content: clampString(m.content, 800),
+    }))
+    .filter((m) => m.content.length > 0);
+}
+
 async function createServer() {
   const app = express();
   app.disable('x-powered-by');
@@ -115,29 +215,159 @@ async function createServer() {
   });
 
   // ---------------------------------------------------------
-  // POST /api/ai/architect — Personal Environment Architect
+  // POST /api/ai/architect/discover — Conversational Discovery
+  // ---------------------------------------------------------
+  app.post('/api/ai/architect/discover', async (req, res) => {
+    try {
+      const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+      const messages = formatTranscript(body.messages);
+      const currentCaps = filterAllowed(body.currentCapabilities, ALLOWED_CAPABILITIES);
+      const currentSections = filterAllowed(body.currentOverviewSections, ALLOWED_OVERVIEW_SECTIONS);
+
+      if (messages.length === 0) {
+        res.status(400).json({ error: 'Share a quick message so FORMA can start understanding your routine.' });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      const userTurnCount = messages.filter((m) => m.role === 'user').length;
+      const systemInstruction = [
+        'You are FORMA’s Personal Environment Setup guide.',
+        'Your job is to have a calm, warm, natural 2–4 turn conversation to understand how this person lives, works, studies, creates, and what feels overwhelming right now.',
+        'Ask ONE thoughtful, open-ended follow-up question per turn (never a long questionnaire).',
+        'Do NOT list technical module names or internal jargon (no "Firestore", "schema", "module ID"). Speak plainly like a thoughtful personal architect.',
+        'Keep each reply concise (2–3 short sentences).',
+        'Provide 3–4 short tap-friendly quickReplies (3–6 words each) that answer your follow-up question.',
+        'Maintain a crisp understandingSummary (2–3 sentences) summarizing what you have learned so far in second person ("You are...").',
+        `User turns so far: ${userTurnCount}. Set stageHint to "ready" once you know enough about their day-to-day life, priorities, and biggest point of friction (typically after 2–3 user turns), or "continue" if one more follow-up would meaningfully clarify things.`,
+      ].join('\n');
+
+      const transcript = messages
+        .map((m) => `${m.role === 'user' ? 'User' : 'FORMA'}: ${m.content}`)
+        .join('\n\n');
+
+      const interaction = await ai.interactions.create({
+        model: MODEL,
+        system_instruction: systemInstruction,
+        input: `Current enabled areas: ${currentCaps.join(', ') || 'minimal'}\nCurrent overview sections: ${currentSections.join(', ') || 'default'}\n\nConversation:\n${transcript}`,
+        store: false,
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              reply: {
+                type: 'string',
+                description: 'Warm, plain-language acknowledgement plus one crisp follow-up question.',
+              },
+              stageHint: {
+                type: 'string',
+                enum: ['continue', 'ready'],
+              },
+              quickReplies: {
+                type: 'array',
+                items: { type: 'string' },
+                description: '3 to 4 short clickable response options.',
+              },
+              understandingSummary: {
+                type: 'string',
+                description: '2-3 concise sentences reflecting what FORMA understands about the user so far.',
+              },
+              extractedProfile: {
+                type: 'object',
+                properties: {
+                  everydayLife: { type: 'string' },
+                  goals: { type: 'string' },
+                  responsibilities: { type: 'string' },
+                  improveAreas: { type: 'string' },
+                  struggles: { type: 'string' },
+                  helpWith: { type: 'string' },
+                },
+              },
+            },
+            required: ['reply', 'stageHint', 'quickReplies', 'understandingSummary', 'extractedProfile'],
+          },
+        },
+      });
+
+      const parsed = safeJsonParse<Record<string, unknown>>(interaction.output_text);
+      if (!parsed || typeof parsed.reply !== 'string') {
+        res.status(502).json({ error: 'FORMA AI returned an unexpected discovery response. Please try again.' });
+        return;
+      }
+
+      const rawQuick = Array.isArray(parsed.quickReplies) ? parsed.quickReplies : [];
+      const quickReplies = rawQuick
+        .map((q) => clampString(q, 60))
+        .filter(Boolean)
+        .slice(0, 4);
+
+      const rawProfile =
+        parsed.extractedProfile && typeof parsed.extractedProfile === 'object'
+          ? (parsed.extractedProfile as Record<string, unknown>)
+          : {};
+
+      res.json({
+        reply: clampString(parsed.reply, 600),
+        stageHint: parsed.stageHint === 'ready' || userTurnCount >= 4 ? 'ready' : 'continue',
+        quickReplies,
+        understandingSummary: clampString(parsed.understandingSummary, 600),
+        extractedProfile: {
+          everydayLife: clampString(rawProfile.everydayLife, 260) || undefined,
+          goals: clampString(rawProfile.goals, 260) || undefined,
+          responsibilities: clampString(rawProfile.responsibilities, 260) || undefined,
+          improveAreas: clampString(rawProfile.improveAreas, 260) || undefined,
+          struggles: clampString(rawProfile.struggles, 260) || undefined,
+          helpWith: clampString(rawProfile.helpWith, 260) || undefined,
+        },
+      });
+    } catch (err) {
+      const info = extractGeminiError(err);
+      res.status(info.status).json({ error: info.message });
+    }
+  });
+
+  // ---------------------------------------------------------
+  // POST /api/ai/architect — Personal Environment Proposal
   // ---------------------------------------------------------
   app.post('/api/ai/architect', async (req, res) => {
     try {
       const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
       const mode = body.mode === 'customise' ? 'customise' : 'discover';
       const promptText = clampString(body.prompt, 1500);
+      const understandingText = clampString(body.understandingSummary, 800);
       const answers = body.answers && typeof body.answers === 'object' ? (body.answers as Record<string, unknown>) : {};
+      const messages = formatTranscript(body.messages);
 
       const currentCaps = filterAllowed(body.currentCapabilities, ALLOWED_CAPABILITIES);
       const currentSections = filterAllowed(body.currentOverviewSections, ALLOWED_OVERVIEW_SECTIONS);
 
+      const transcriptText = messages
+        .map((m) => `${m.role === 'user' ? 'User' : 'FORMA'}: ${m.content}`)
+        .join('\n');
+
       const safeContext =
         mode === 'customise'
-          ? `User customisation request: ${promptText}`
-          : [
-              `Daily life & roles: ${clampString(answers.roles, 400)}`,
-              `Current priorities: ${clampString(answers.priorities, 400)}`,
-              `Hardest to keep organised: ${clampString(answers.friction, 400)}`,
-              `Areas to track: ${clampString(answers.areas, 400)}`,
-              promptText ? `Additional context: ${promptText}` : '',
+          ? [
+              `User customisation request: ${promptText}`,
+              understandingText ? `Current understanding: ${understandingText}` : '',
             ]
               .filter(Boolean)
+              .join('\n')
+          : [
+              understandingText ? `Confirmed understanding: ${understandingText}` : '',
+              `Everyday life: ${clampString(answers.everydayLife || answers.roles, 400)}`,
+              `Goals & achievements: ${clampString(answers.achievements || answers.priorities, 400)}`,
+              `Responsibilities: ${clampString(answers.responsibilities, 400)}`,
+              `Areas to improve: ${clampString(answers.improveAreas || answers.areas, 400)}`,
+              `What feels overwhelming: ${clampString(answers.struggles || answers.friction, 400)}`,
+              `What FORMA should help with: ${clampString(answers.helpWith, 400)}`,
+              promptText ? `Additional context: ${promptText}` : '',
+              transcriptText ? `Discovery conversation:\n${transcriptText}` : '',
+            ]
+              .filter((line) => line && !line.endsWith(': '))
               .join('\n');
 
       if (!safeContext.trim()) {
@@ -148,18 +378,21 @@ async function createServer() {
       const ai = getGeminiClient();
       const systemInstruction = [
         'You are the FORMA Personal Environment Architect.',
-        'FORMA has five fixed primary destinations: Overview, Organise, Knowledge, Create, and Growth.',
-        'Only recommend optional capabilities that genuinely match the user from this exact allowlist:',
-        'habits (daily consistency & routines in Growth),',
-        'health (workouts, sleep, energy, training logs in Growth),',
-        'contacts (people notes & follow-ups in Knowledge),',
-        'academics (courses, GPA, exams in Knowledge),',
-        'agency (client pipeline & retainers in Organise),',
-        'finance (accounts, cashflow & subscriptions in Organise).',
+        'FORMA has five fixed primary destinations: overview, organise, knowledge, create, and growth.',
+        'Optional capabilities allowlist (ONLY enable what genuinely fits the user):',
+        '- habits (daily consistency & routines inside Growth)',
+        '- health (workouts, sleep, energy, training logs inside Growth)',
+        '- contacts (people notes & follow-ups inside Knowledge)',
+        '- academics (courses, GPA, exams inside Knowledge)',
+        '- agency (client pipeline & retainers inside Organise)',
+        '- finance (accounts, cashflow & subscriptions inside Organise)',
         'Overview sections allowlist: today, focus, priorities, upcoming, habits, projects, lifeBalance, scratchpad.',
-        'Always include "today" and "priorities" in recommendedOverviewSections.',
-        'Do NOT activate every capability automatically; keep the workspace calm and proportional to the user.',
-        'Keep tone warm, adult, concise, and practical — zero hype, zero guilt.',
+        'Always include "today" and "priorities" in recommendedOverviewSections, ordered by what matters most to THIS user.',
+        'Never include "habits" in recommendedOverviewSections unless "habits" is in recommendedCapabilities.',
+        'Explain BOTH why each recommended capability is enabled (`reasoning`) AND why unused capabilities stay hidden for now (`hiddenReasons`).',
+        'Include 2–4 concise, concrete `workflows` describing how the user will actually use their tailored FORMA day-to-day.',
+        'Choose the most fitting `defaultDestination` (usually "overview", occasionally "organise", "knowledge", "create", or "growth" if clearly dominant).',
+        'Tone: calm, adult, thoughtful, zero hype, zero guilt.',
       ].join('\n');
 
       const interaction = await ai.interactions.create({
@@ -178,10 +411,17 @@ async function createServer() {
                 type: 'string',
                 description: '2-3 concise sentences explaining the proposed environment and why it fits.',
               },
+              understandingSummary: {
+                type: 'string',
+                description: '2 sentences summarizing who this environment is built for.',
+              },
               pace: {
                 type: 'string',
                 enum: ['simple', 'full'],
-                description: 'simple for calmer focused setup, full when user actively wants multiple specialised modules.',
+              },
+              defaultDestination: {
+                type: 'string',
+                enum: [...ALLOWED_DESTINATIONS],
               },
               recommendedCapabilities: {
                 type: 'array',
@@ -202,42 +442,88 @@ async function createServer() {
                   required: ['capability', 'reason'],
                 },
               },
+              hiddenReasons: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    capability: { type: 'string', enum: [...ALLOWED_CAPABILITIES] },
+                    reason: { type: 'string' },
+                  },
+                  required: ['capability', 'reason'],
+                },
+              },
+              workflows: {
+                type: 'array',
+                items: { type: 'string' },
+                description: '2-4 short everyday workflows tailored to this user.',
+              },
               suggestedFirstCapture: {
                 type: 'string',
-                description: 'One short concrete example item the user might want to capture first.',
+                description: 'One concrete short item the user might capture right away.',
               },
             },
-            required: ['summary', 'pace', 'recommendedCapabilities', 'recommendedOverviewSections', 'reasoning'],
+            required: [
+              'summary',
+              'understandingSummary',
+              'pace',
+              'defaultDestination',
+              'recommendedCapabilities',
+              'recommendedOverviewSections',
+              'reasoning',
+              'hiddenReasons',
+              'workflows',
+            ],
           },
         },
       });
 
       const parsed = safeJsonParse<Record<string, unknown>>(interaction.output_text);
-      if (!parsed) {
+      if (!parsed || typeof parsed.summary !== 'string') {
         res.status(502).json({ error: 'FORMA AI returned an unexpected response. Please try again.' });
         return;
       }
 
       const recommendedCapabilities = filterAllowed(parsed.recommendedCapabilities, ALLOWED_CAPABILITIES);
       const rawSections = filterAllowed(parsed.recommendedOverviewSections, ALLOWED_OVERVIEW_SECTIONS);
-      const recommendedOverviewSections = Array.from(
-        new Set(['today', 'priorities', ...rawSections.filter((s) => s !== 'habits' || recommendedCapabilities.includes('habits'))])
-      );
-      const rawReasoning = Array.isArray(parsed.reasoning) ? parsed.reasoning : [];
-      const reasoning = rawReasoning
-        .filter((r): r is { capability: string; reason: string } => Boolean(r && typeof r === 'object'))
-        .map((r) => ({
-          capability: clampString(r.capability, 32),
-          reason: clampString(r.reason, 220),
-        }))
-        .filter((r) => (ALLOWED_CAPABILITIES as readonly string[]).includes(r.capability) && r.reason);
+      const ordered = rawSections.filter((s) => s !== 'habits' || recommendedCapabilities.includes('habits'));
+      if (!ordered.includes('priorities')) ordered.unshift('priorities');
+      if (!ordered.includes('today')) ordered.unshift('today');
+
+      const defaultDestination: DestinationId = (ALLOWED_DESTINATIONS as readonly string[]).includes(
+        String(parsed.defaultDestination)
+      )
+        ? (parsed.defaultDestination as DestinationId)
+        : 'overview';
+
+      const sanitizeReasons = (raw: unknown, allowedSet: Set<string>) =>
+        (Array.isArray(raw) ? raw : [])
+          .filter((r): r is { capability: string; reason: string } => Boolean(r && typeof r === 'object'))
+          .map((r) => ({
+            capability: clampString(r.capability, 32),
+            reason: clampString(r.reason, 220),
+          }))
+          .filter((r) => allowedSet.has(r.capability) && r.reason)
+          .slice(0, 6);
+
+      const enabledSet = new Set<string>(recommendedCapabilities);
+      const hiddenSet = new Set<string>(ALLOWED_CAPABILITIES.filter((c) => !enabledSet.has(c)));
+
+      const workflows = (Array.isArray(parsed.workflows) ? parsed.workflows : [])
+        .map((w) => clampString(w, 140))
+        .filter(Boolean)
+        .slice(0, 4);
 
       res.json({
         summary: clampString(parsed.summary, 600),
+        understandingSummary: clampString(parsed.understandingSummary, 500) || understandingText || undefined,
         pace: parsed.pace === 'full' ? 'full' : 'simple',
+        defaultDestination,
         recommendedCapabilities,
-        recommendedOverviewSections,
-        reasoning: reasoning.slice(0, 6),
+        recommendedOverviewSections: Array.from(new Set(ordered)),
+        reasoning: sanitizeReasons(parsed.reasoning, enabledSet),
+        hiddenReasons: sanitizeReasons(parsed.hiddenReasons, hiddenSet),
+        workflows,
         suggestedFirstCapture: clampString(parsed.suggestedFirstCapture, 140) || undefined,
       });
     } catch (err) {
@@ -247,12 +533,12 @@ async function createServer() {
   });
 
   // ---------------------------------------------------------
-  // POST /api/ai/assist — Universal Context-Aware FORMA AI
+  // POST /api/ai/assist — Full-System Operational FORMA AI
   // ---------------------------------------------------------
   app.post('/api/ai/assist', async (req, res) => {
     try {
       const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
-      const message = clampString(body.message, 1500);
+      const message = clampString(body.message, 2000);
       if (!message) {
         res.status(400).json({ error: 'Enter a question or instruction for FORMA AI.' });
         return;
@@ -260,23 +546,33 @@ async function createServer() {
       const destination = clampString(body.destination, 32) || 'overview';
       const activeView = clampString(body.activeView, 32) || 'command';
       const enabledCaps = filterAllowed(body.enabledCapabilities, ALLOWED_CAPABILITIES);
-      const contextSummary = clampString(body.contextSummary, 1600);
+      const contextSummary = clampString(body.contextSummary, 3600);
+      const history = formatTranscript(body.history).slice(-6);
 
       const ai = getGeminiClient();
       const systemInstruction = [
-        'You are FORMA AI, a calm, intelligent assistant embedded across a personal operating environment.',
-        'The five primary destinations are Overview, Organise (tasks/projects/goals/calendar/agency/finance), Knowledge (vault/inbox/contacts/academics), Create (drafts/creative projects), and Growth (habits/health/weekly review).',
-        'Help the user think clearly, organise work, develop drafts, plan next steps, reflect on progress, or adjust their environment.',
-        'You may propose up to 3 concrete safe actions that the user MUST explicitly approve before execution.',
-        'Allowed proposed action types: create_task, create_inbox, create_project, create_note, create_habit, update_environment, navigate.',
-        'Never invent fake completed records or pretend you already saved something.',
-        'Be concise, direct, and grounded strictly in the context provided.',
+        'You are FORMA AI, an intelligent, grounded assistant operating across a user’s personal operating environment.',
+        'Five fixed destinations: overview, organise (tasks, projects, goals, calendar, optional agency/finance), knowledge (notes vault, inbox, optional contacts/academics), create (writing/drafts studio), growth (optional habits, health, weekly reset).',
+        `Currently enabled optional capabilities: ${enabledCaps.join(', ') || 'none'}.`,
+        'CRITICAL CAPABILITY BOUNDARY: Never propose create_course unless "academics" is enabled; never propose create_client unless "agency" is enabled; never propose create_finance_entry unless "finance" is enabled; never propose create_habit/toggle_habit_today/delete_habit unless "habits" is enabled — UNLESS you first propose an update_environment action enabling that capability.',
+        'You may propose up to 6 coordinated, concrete actions that the user reviews and approves before anything executes.',
+        'Use real record IDs ONLY from the provided Workspace snapshot when calling complete_task, update_task, delete_task, update_note, delete_note, update_project_status, toggle_habit_today, or delete_habit. Never invent IDs.',
+        'Provide a concise `planSummary` when proposing 1+ actions (what you understood and what the plan will change).',
+        'For consequential actions (delete_task, delete_note, delete_habit, create_finance_entry, update_environment), explain the impact clearly in `description`.',
+        'Never claim actions have already been saved; present them honestly as proposed steps waiting for approval.',
+        'Tone: calm, concise, intelligent, practical. Zero hype, zero guilt.',
       ].join('\n');
+
+      const historyBlock = history.length
+        ? `Recent conversation:\n${history.map((m) => `${m.role === 'user' ? 'User' : 'FORMA AI'}: ${m.content}`).join('\n')}`
+        : '';
 
       const userPrompt = [
         `Active destination: ${destination} (view: ${activeView})`,
+        `Today: ${new Date().toISOString().slice(0, 10)}`,
         `Enabled capabilities: ${enabledCaps.join(', ') || 'none'}`,
         contextSummary ? `Workspace snapshot:\n${contextSummary}` : '',
+        historyBlock,
         `User request: ${message}`,
       ]
         .filter(Boolean)
@@ -296,47 +592,57 @@ async function createServer() {
             properties: {
               reply: {
                 type: 'string',
-                description: 'Helpful, calm, concise response (2-5 sentences or compact bullets).',
+                description: 'Helpful, calm, concise response grounded in the user’s workspace snapshot.',
+              },
+              planSummary: {
+                type: 'string',
+                description: 'Short 1-sentence summary of the coordinated action plan (empty if no actions).',
               },
               actions: {
                 type: 'array',
                 items: {
                   type: 'object',
                   properties: {
-                    type: {
-                      type: 'string',
-                      enum: [
-                        'create_task',
-                        'create_inbox',
-                        'create_project',
-                        'create_note',
-                        'create_habit',
-                        'update_environment',
-                        'navigate',
-                      ],
-                    },
+                    type: { type: 'string', enum: [...ALLOWED_ACTION_TYPES] },
+                    description: { type: 'string' },
                     title: { type: 'string' },
                     body: { type: 'string' },
+                    appendBody: { type: 'string' },
                     notes: { type: 'string' },
                     purpose: { type: 'string' },
                     topic: { type: 'string' },
                     cue: { type: 'string' },
+                    category: { type: 'string' },
                     priority: { type: 'string', enum: ['now', 'high', 'normal', 'quick'] },
+                    status: { type: 'string', enum: ['todo', 'doing', 'done', 'not_started', 'in_progress', 'on_hold', 'completed'] },
                     dueDate: { type: 'string' },
+                    dueTime: { type: 'string' },
+                    date: { type: 'string' },
+                    startTime: { type: 'string' },
+                    endTime: { type: 'string' },
+                    allDay: { type: 'boolean' },
+                    eventKind: { type: 'string', enum: ['event', 'study', 'deadline', 'review'] },
                     kind: { type: 'string', enum: ['project', 'goal', 'milestone'] },
+                    actionSteps: { type: 'array', items: { type: 'string' } },
+                    taskId: { type: 'string' },
+                    noteId: { type: 'string' },
+                    projectId: { type: 'string' },
+                    habitId: { type: 'string' },
+                    code: { type: 'string' },
+                    name: { type: 'string' },
+                    credits: { type: 'number' },
+                    semester: { type: 'string' },
+                    company: { type: 'string' },
+                    serviceType: { type: 'string' },
+                    stage: { type: 'string', enum: ['lead', 'discovery', 'proposal', 'active', 'completed'] },
+                    monthlyValue: { type: 'number' },
+                    amount: { type: 'number' },
+                    txType: { type: 'string', enum: ['income', 'expense', 'balance'] },
                     summary: { type: 'string' },
-                    enableCapabilities: {
-                      type: 'array',
-                      items: { type: 'string', enum: [...ALLOWED_CAPABILITIES] },
-                    },
-                    disableCapabilities: {
-                      type: 'array',
-                      items: { type: 'string', enum: [...ALLOWED_CAPABILITIES] },
-                    },
-                    overviewSections: {
-                      type: 'array',
-                      items: { type: 'string', enum: [...ALLOWED_OVERVIEW_SECTIONS] },
-                    },
+                    enableCapabilities: { type: 'array', items: { type: 'string', enum: [...ALLOWED_CAPABILITIES] } },
+                    disableCapabilities: { type: 'array', items: { type: 'string', enum: [...ALLOWED_CAPABILITIES] } },
+                    overviewSections: { type: 'array', items: { type: 'string', enum: [...ALLOWED_OVERVIEW_SECTIONS] } },
+                    defaultDestination: { type: 'string', enum: [...ALLOWED_DESTINATIONS] },
                     pace: { type: 'string', enum: ['simple', 'full'] },
                     view: { type: 'string', enum: [...ALLOWED_VIEWS] },
                     label: { type: 'string' },
@@ -350,75 +656,256 @@ async function createServer() {
         },
       });
 
-      const parsed = safeJsonParse<{ reply?: unknown; actions?: unknown }>(interaction.output_text);
+      const parsed = safeJsonParse<{ reply?: unknown; planSummary?: unknown; actions?: unknown }>(
+        interaction.output_text
+      );
       if (!parsed || typeof parsed.reply !== 'string') {
         res.status(502).json({ error: 'FORMA AI returned an unexpected response. Please try again.' });
         return;
       }
 
-      const rawActions = Array.isArray(parsed.actions) ? parsed.actions.slice(0, 3) : [];
+      const rawActions = Array.isArray(parsed.actions) ? parsed.actions.slice(0, 6) : [];
+      // Track capabilities enabled within this same proposal batch so compound requests work cleanly.
+      const effectiveCaps = new Set<CapabilityId>(enabledCaps);
       const actions: Record<string, unknown>[] = [];
+      const blockedNotes: string[] = [];
+
+      const makeBase = (type: string, description: string, view?: string) => ({
+        id: crypto.randomUUID(),
+        type,
+        risk: CONSEQUENTIAL_ACTIONS.has(type) ? 'consequential' : 'low',
+        destination: actionDestination(type, view),
+        description: clampString(description, 180) || undefined,
+      });
+
       for (const a of rawActions) {
         if (!a || typeof a !== 'object') continue;
         const item = a as Record<string, unknown>;
-        const type = clampString(item.type, 32);
-        if (type === 'create_task' && clampString(item.title, 200)) {
+        const type = clampString(item.type, 40);
+        const desc = clampString(item.description, 180);
+
+        if (type === 'update_environment') {
+          const enableCapabilities = filterAllowed(item.enableCapabilities, ALLOWED_CAPABILITIES);
+          const disableCapabilities = filterAllowed(item.disableCapabilities, ALLOWED_CAPABILITIES);
+          const overviewSections = filterAllowed(item.overviewSections, ALLOWED_OVERVIEW_SECTIONS);
+          for (const cap of enableCapabilities) effectiveCaps.add(cap);
+          const defaultDestination = (ALLOWED_DESTINATIONS as readonly string[]).includes(
+            String(item.defaultDestination)
+          )
+            ? (item.defaultDestination as DestinationId)
+            : undefined;
           actions.push({
-            type,
+            ...makeBase(type, desc || 'Updates your workspace layout and enabled areas.'),
+            summary: clampString(item.summary, 300) || 'Update your personal environment',
+            enableCapabilities: enableCapabilities.length > 0 ? enableCapabilities : undefined,
+            disableCapabilities: disableCapabilities.length > 0 ? disableCapabilities : undefined,
+            overviewSections: overviewSections.length > 0 ? overviewSections : undefined,
+            defaultDestination,
+            pace: item.pace === 'simple' || item.pace === 'full' ? item.pace : undefined,
+          });
+        } else if (type === 'create_task' && clampString(item.title, 200)) {
+          actions.push({
+            ...makeBase(type, desc || 'Adds a task in Organise.'),
             title: clampString(item.title, 200),
             priority: ['now', 'high', 'normal', 'quick'].includes(String(item.priority)) ? item.priority : 'normal',
-            dueDate: /^\d{4}-\d{2}-\d{2}$/.test(String(item.dueDate || '')) ? item.dueDate : undefined,
-            notes: clampString(item.notes, 500) || undefined,
+            dueDate: isSafeDate(item.dueDate) ? item.dueDate : undefined,
+            dueTime: isSafeTime(item.dueTime) ? item.dueTime : undefined,
+            projectId: clampString(item.projectId, 100) || undefined,
+            notes: clampString(item.notes, 600) || undefined,
+          });
+        } else if (type === 'complete_task' && clampString(item.taskId, 100) && clampString(item.title, 200)) {
+          actions.push({
+            ...makeBase(type, desc || 'Marks an existing task complete.'),
+            taskId: clampString(item.taskId, 100),
+            title: clampString(item.title, 200),
+          });
+        } else if (type === 'update_task' && clampString(item.taskId, 100) && clampString(item.title, 200)) {
+          actions.push({
+            ...makeBase(type, desc || 'Updates task priority, status, or due date.'),
+            taskId: clampString(item.taskId, 100),
+            title: clampString(item.title, 200),
+            status: ['todo', 'doing', 'done'].includes(String(item.status)) ? item.status : undefined,
+            priority: ['now', 'high', 'normal', 'quick'].includes(String(item.priority)) ? item.priority : undefined,
+            dueDate: isSafeDate(item.dueDate) ? item.dueDate : undefined,
+            projectId: clampString(item.projectId, 100) || undefined,
+          });
+        } else if (type === 'delete_task' && clampString(item.taskId, 100) && clampString(item.title, 200)) {
+          actions.push({
+            ...makeBase(type, desc || 'Permanently removes this task from Organise.'),
+            taskId: clampString(item.taskId, 100),
+            title: clampString(item.title, 200),
+          });
+        } else if (type === 'create_event' && clampString(item.title, 180) && isSafeDate(item.date)) {
+          actions.push({
+            ...makeBase(type, desc || 'Schedules an event on your calendar.'),
+            title: clampString(item.title, 180),
+            date: item.date.trim(),
+            startTime: isSafeTime(item.startTime) ? item.startTime : undefined,
+            endTime: isSafeTime(item.endTime) ? item.endTime : undefined,
+            allDay: typeof item.allDay === 'boolean' ? item.allDay : !isSafeTime(item.startTime),
+            kind: ['event', 'study', 'deadline', 'review'].includes(String(item.eventKind))
+              ? item.eventKind
+              : 'event',
+            notes: clampString(item.notes, 600) || undefined,
           });
         } else if (type === 'create_inbox' && clampString(item.title, 200)) {
           actions.push({
-            type,
+            ...makeBase(type, desc || 'Captures a quick thought into Knowledge Inbox.'),
             title: clampString(item.title, 200),
-            body: clampString(item.body, 2000) || undefined,
-          });
-        } else if (type === 'create_project' && clampString(item.title, 180)) {
-          actions.push({
-            type,
-            title: clampString(item.title, 180),
-            purpose: clampString(item.purpose, 400) || undefined,
-            kind: ['project', 'goal', 'milestone'].includes(String(item.kind)) ? item.kind : 'project',
+            body: clampString(item.body, 2500) || undefined,
           });
         } else if (type === 'create_note' && clampString(item.title, 200)) {
           actions.push({
-            type,
+            ...makeBase(type, desc || 'Creates a new note in Knowledge Vault.'),
             title: clampString(item.title, 200),
             body: clampString(item.body, 6000) || undefined,
             topic: clampString(item.topic, 64) || 'General',
           });
-        } else if (type === 'create_habit' && clampString(item.title, 140)) {
+        } else if (
+          type === 'update_note' &&
+          clampString(item.noteId, 100) &&
+          clampString(item.title, 200) &&
+          clampString(item.appendBody, 4000)
+        ) {
           actions.push({
-            type,
+            ...makeBase(type, desc || 'Appends content to an existing note.'),
+            noteId: clampString(item.noteId, 100),
+            title: clampString(item.title, 200),
+            appendBody: clampString(item.appendBody, 4000),
+          });
+        } else if (type === 'delete_note' && clampString(item.noteId, 100) && clampString(item.title, 200)) {
+          actions.push({
+            ...makeBase(type, desc || 'Permanently removes this note from Knowledge.'),
+            noteId: clampString(item.noteId, 100),
+            title: clampString(item.title, 200),
+          });
+        } else if (type === 'create_draft' && clampString(item.title, 200)) {
+          actions.push({
+            ...makeBase(type, desc || 'Starts a new draft inside Create Studio.'),
+            title: clampString(item.title, 200),
+            body: clampString(item.body, 8000) || undefined,
+            topic: clampString(item.topic, 64) || 'Draft',
+          });
+        } else if (type === 'create_project' && clampString(item.title, 180)) {
+          const steps = Array.isArray(item.actionSteps)
+            ? item.actionSteps.map((s) => clampString(s, 140)).filter(Boolean).slice(0, 6)
+            : [];
+          actions.push({
+            ...makeBase(type, desc || 'Creates a project or goal in Organise.'),
+            title: clampString(item.title, 180),
+            purpose: clampString(item.purpose, 400) || undefined,
+            kind: ['project', 'goal', 'milestone'].includes(String(item.kind)) ? item.kind : 'project',
+            dueDate: isSafeDate(item.dueDate) ? item.dueDate : undefined,
+            actionSteps: steps.length > 0 ? steps : undefined,
+          });
+        } else if (
+          type === 'update_project_status' &&
+          clampString(item.projectId, 100) &&
+          clampString(item.title, 180) &&
+          ['not_started', 'in_progress', 'on_hold', 'completed'].includes(String(item.status))
+        ) {
+          actions.push({
+            ...makeBase(type, desc || 'Updates project status in Organise.'),
+            projectId: clampString(item.projectId, 100),
+            title: clampString(item.title, 180),
+            status: item.status,
+          });
+        } else if (type === 'create_habit' && clampString(item.title, 140)) {
+          if (!effectiveCaps.has('habits')) {
+            blockedNotes.push('Habits is currently turned off.');
+            continue;
+          }
+          actions.push({
+            ...makeBase(type, desc || 'Adds a recurring habit inside Growth.'),
             title: clampString(item.title, 140),
             cue: clampString(item.cue, 200) || undefined,
+            category: clampString(item.category, 60) || 'Rhythm',
           });
-        } else if (type === 'update_environment') {
-          const enableCapabilities = filterAllowed(item.enableCapabilities, ALLOWED_CAPABILITIES);
-          const disableCapabilities = filterAllowed(item.disableCapabilities, ALLOWED_CAPABILITIES);
-          const overviewSections = filterAllowed(item.overviewSections, ALLOWED_OVERVIEW_SECTIONS);
+        } else if (type === 'toggle_habit_today' && clampString(item.habitId, 100) && clampString(item.title, 140)) {
+          if (!effectiveCaps.has('habits')) {
+            blockedNotes.push('Habits is currently turned off.');
+            continue;
+          }
           actions.push({
-            type,
-            summary: clampString(item.summary, 300) || 'Update your environment configuration',
-            enableCapabilities: enableCapabilities.length > 0 ? enableCapabilities : undefined,
-            disableCapabilities: disableCapabilities.length > 0 ? disableCapabilities : undefined,
-            overviewSections: overviewSections.length > 0 ? overviewSections : undefined,
-            pace: item.pace === 'simple' || item.pace === 'full' ? item.pace : undefined,
+            ...makeBase(type, desc || 'Logs today’s completion for a habit.'),
+            habitId: clampString(item.habitId, 100),
+            title: clampString(item.title, 140),
+          });
+        } else if (type === 'delete_habit' && clampString(item.habitId, 100) && clampString(item.title, 140)) {
+          if (!effectiveCaps.has('habits')) {
+            blockedNotes.push('Habits is currently turned off.');
+            continue;
+          }
+          actions.push({
+            ...makeBase(type, desc || 'Removes this habit from Growth.'),
+            habitId: clampString(item.habitId, 100),
+            title: clampString(item.title, 140),
+          });
+        } else if (type === 'create_course' && clampString(item.code, 24) && clampString(item.name, 140)) {
+          if (!effectiveCaps.has('academics')) {
+            blockedNotes.push('Academics is currently turned off. Enable it in Personalise my FORMA first.');
+            continue;
+          }
+          const credits = typeof item.credits === 'number' && Number.isFinite(item.credits) ? Math.min(20, Math.max(0.5, item.credits)) : 3;
+          actions.push({
+            ...makeBase(type, desc || 'Adds a course inside Knowledge › Academics.'),
+            code: clampString(item.code, 24).toUpperCase(),
+            name: clampString(item.name, 140),
+            credits,
+            semester: clampString(item.semester, 48) || undefined,
+          });
+        } else if (type === 'create_client' && clampString(item.name, 120) && clampString(item.company, 140)) {
+          if (!effectiveCaps.has('agency')) {
+            blockedNotes.push('Client Pipeline is currently turned off. Enable it in Personalise my FORMA first.');
+            continue;
+          }
+          const monthlyValue =
+            typeof item.monthlyValue === 'number' && Number.isFinite(item.monthlyValue)
+              ? Math.max(0, Math.min(10_000_000, item.monthlyValue))
+              : undefined;
+          actions.push({
+            ...makeBase(type, desc || 'Adds a client inside Organise › Clients.'),
+            name: clampString(item.name, 120),
+            company: clampString(item.company, 140),
+            serviceType: clampString(item.serviceType, 80) || undefined,
+            stage: ['lead', 'discovery', 'proposal', 'active', 'completed'].includes(String(item.stage))
+              ? item.stage
+              : 'lead',
+            monthlyValue,
+          });
+        } else if (
+          type === 'create_finance_entry' &&
+          clampString(item.title, 140) &&
+          typeof item.amount === 'number' &&
+          Number.isFinite(item.amount)
+        ) {
+          if (!effectiveCaps.has('finance')) {
+            blockedNotes.push('Personal Finance is currently turned off. Enable it in Personalise my FORMA first.');
+            continue;
+          }
+          actions.push({
+            ...makeBase(type, desc || 'Records a financial entry requiring explicit approval.'),
+            title: clampString(item.title, 140),
+            amount: Math.max(0, Math.min(100_000_000, Math.abs(item.amount))),
+            txType: ['income', 'expense', 'balance'].includes(String(item.txType)) ? item.txType : 'expense',
+            category: clampString(item.category, 60) || 'General',
           });
         } else if (type === 'navigate' && (ALLOWED_VIEWS as readonly string[]).includes(String(item.view))) {
           actions.push({
-            type,
+            ...makeBase(type, desc || `Opens ${clampString(item.label, 40) || String(item.view)}.`, String(item.view)),
             view: item.view,
             label: clampString(item.label, 48) || undefined,
           });
         }
       }
 
+      const uniqueNotes = Array.from(new Set(blockedNotes));
+      const baseReply = clampString(parsed.reply, 2400);
+      const reply = uniqueNotes.length > 0 ? `${baseReply}\n\nNote: ${uniqueNotes.join(' ')}` : baseReply;
+
       res.json({
-        reply: clampString(parsed.reply, 2000),
+        reply,
+        planSummary: clampString(parsed.planSummary, 240) || undefined,
         actions,
       });
     } catch (err) {

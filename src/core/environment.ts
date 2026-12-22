@@ -259,14 +259,31 @@ export function defaultEnvironmentConfig(
  * any enabled Firestore module flags or crashing on older/partial shapes.
  */
 export function migrateEnvironmentConfig(
-  profile: Partial<Pick<UserProfileData, 'focusMode' | 'enabledModules' | 'onboardingCompleted'>>,
+  profile: Partial<Pick<UserProfileData, 'focusMode' | 'enabledModules' | 'onboardingCompleted' | 'environmentConfigJson'>>,
   rawLocal?: unknown
 ): EnvironmentConfig {
   const fallback = defaultEnvironmentConfig(profile);
-  if (!rawLocal || typeof rawLocal !== 'object') {
+  let cloudParsed: unknown = undefined;
+  if (typeof profile.environmentConfigJson === 'string' && profile.environmentConfigJson.trim()) {
+    try {
+      cloudParsed = JSON.parse(profile.environmentConfigJson);
+    } catch {
+      cloudParsed = undefined;
+    }
+  }
+  // Prefer cloud config if present and newer (or when local is missing).
+  let source = rawLocal;
+  if (cloudParsed && typeof cloudParsed === 'object') {
+    const cloudObj = cloudParsed as Partial<EnvironmentConfig>;
+    const localObj = rawLocal && typeof rawLocal === 'object' ? (rawLocal as Partial<EnvironmentConfig>) : null;
+    if (!localObj || (cloudObj.updatedAt || '') >= (localObj.updatedAt || '')) {
+      source = cloudParsed;
+    }
+  }
+  if (!source || typeof source !== 'object') {
     return fallback;
   }
-  const obj = rawLocal as Partial<EnvironmentConfig>;
+  const obj = source as Partial<EnvironmentConfig>;
   const localCaps = sanitizeCapabilityList(obj.enabledCapabilities);
 
   // Merge authoritative Firestore optional module flags so cross-device updates stay visible.
@@ -276,7 +293,14 @@ export function migrateEnvironmentConfig(
     else mergedCaps.delete(mod);
   }
 
-  const pace = profile.focusMode === 'full' ? 'full' : profile.focusMode === 'simple' ? 'simple' : obj.pace === 'full' ? 'full' : 'simple';
+  const pace =
+    profile.focusMode === 'full'
+      ? 'full'
+      : profile.focusMode === 'simple'
+      ? 'simple'
+      : obj.pace === 'full'
+      ? 'full'
+      : 'simple';
   const allowedDestinations = new Set<PrimaryDestination>(PRIMARY_DESTINATIONS.map((d) => d.id));
   const defaultDestination: PrimaryDestination =
     obj.defaultDestination && allowedDestinations.has(obj.defaultDestination)
@@ -292,25 +316,57 @@ export function migrateEnvironmentConfig(
     defaultDestination,
     pace,
     architectCompleted: Boolean(obj.architectCompleted || profile.onboardingCompleted),
+    architectSkipped: Boolean(obj.architectSkipped),
     architectSummary:
       typeof obj.architectSummary === 'string' ? obj.architectSummary.slice(0, 600) : undefined,
+    understandingSummary:
+      typeof obj.understandingSummary === 'string'
+        ? obj.understandingSummary.slice(0, 600)
+        : undefined,
+    suggestedWorkflows: Array.isArray(obj.suggestedWorkflows)
+      ? obj.suggestedWorkflows
+          .filter((w): w is string => typeof w === 'string' && w.trim().length > 0)
+          .map((w) => w.trim().slice(0, 140))
+          .slice(0, 5)
+      : undefined,
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : fallback.updatedAt,
   };
 }
 
+export function serializeEnvironmentConfigForCloud(config: EnvironmentConfig): string {
+  const compact: EnvironmentConfig = {
+    version: 1,
+    enabledCapabilities: sanitizeCapabilityList(config.enabledCapabilities),
+    overviewSections: sanitizeOverviewSections(config.overviewSections),
+    defaultDestination: config.defaultDestination,
+    pace: config.pace,
+    architectCompleted: Boolean(config.architectCompleted),
+    ...(config.architectSkipped ? { architectSkipped: true } : {}),
+    ...(config.architectSummary ? { architectSummary: config.architectSummary.slice(0, 400) } : {}),
+    ...(config.understandingSummary
+      ? { understandingSummary: config.understandingSummary.slice(0, 400) }
+      : {}),
+    ...(config.suggestedWorkflows?.length
+      ? { suggestedWorkflows: config.suggestedWorkflows.slice(0, 4).map((w) => w.slice(0, 120)) }
+      : {}),
+    updatedAt: config.updatedAt,
+  };
+  return JSON.stringify(compact).slice(0, 3900);
+}
+
 export function readLocalEnvironmentConfig(
   uid: string,
-  profile: Partial<Pick<UserProfileData, 'focusMode' | 'enabledModules' | 'onboardingCompleted'>>
+  profile: Partial<Pick<UserProfileData, 'focusMode' | 'enabledModules' | 'onboardingCompleted' | 'environmentConfigJson'>>
 ): EnvironmentConfig {
   if (typeof window === 'undefined' || !window.localStorage) {
-    return defaultEnvironmentConfig(profile);
+    return migrateEnvironmentConfig(profile);
   }
   try {
     const raw = window.localStorage.getItem(getEnvironmentStorageKey(uid));
-    if (!raw) return defaultEnvironmentConfig(profile);
+    if (!raw) return migrateEnvironmentConfig(profile);
     return migrateEnvironmentConfig(profile, JSON.parse(raw));
   } catch {
-    return defaultEnvironmentConfig(profile);
+    return migrateEnvironmentConfig(profile);
   }
 }
 
@@ -329,9 +385,13 @@ export function applyEnvironmentPatch(
     enableCapabilities?: CapabilityId[];
     disableCapabilities?: CapabilityId[];
     overviewSections?: OverviewSectionId[];
+    defaultDestination?: PrimaryDestination;
     pace?: 'simple' | 'full';
     summary?: string;
+    understandingSummary?: string;
+    suggestedWorkflows?: string[];
     markArchitectCompleted?: boolean;
+    markArchitectSkipped?: boolean;
   }
 ): EnvironmentConfig {
   const nextCaps = new Set<CapabilityId>(current.enabledCapabilities);
@@ -353,13 +413,30 @@ export function applyEnvironmentPatch(
     nextSections.push('habits');
   }
 
+  const allowedDestinations = new Set<PrimaryDestination>(PRIMARY_DESTINATIONS.map((d) => d.id));
+  const nextDest =
+    patch.defaultDestination && allowedDestinations.has(patch.defaultDestination)
+      ? patch.defaultDestination
+      : current.defaultDestination;
+
   return {
     ...current,
     enabledCapabilities: Array.from(nextCaps),
     overviewSections: nextSections,
+    defaultDestination: nextDest,
     pace: patch.pace ?? current.pace,
     architectCompleted: patch.markArchitectCompleted ?? current.architectCompleted,
+    architectSkipped:
+      patch.markArchitectCompleted === true
+        ? false
+        : patch.markArchitectSkipped ?? current.architectSkipped,
     architectSummary: patch.summary ? patch.summary.slice(0, 600) : current.architectSummary,
+    understandingSummary: patch.understandingSummary
+      ? patch.understandingSummary.slice(0, 600)
+      : current.understandingSummary,
+    suggestedWorkflows: patch.suggestedWorkflows
+      ? patch.suggestedWorkflows.slice(0, 5).map((w) => w.slice(0, 140))
+      : current.suggestedWorkflows,
     updatedAt: new Date().toISOString(),
   };
 }

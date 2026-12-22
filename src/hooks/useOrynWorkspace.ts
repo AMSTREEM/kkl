@@ -1362,20 +1362,20 @@ export function useOrynWorkspace(
   );
 
   const updateVaultEntry = useCallback(
-    (next: VaultEntry, debounced = false) => {
+    async (next: VaultEntry, debounced = false): Promise<boolean> => {
       const prev = vaultRef.current.find((v) => v.id === next.id);
       setVault((arr) => {
         const updated = arr.map((v) => (v.id === next.id ? next : v));
         vaultRef.current = updated;
         return updated;
       });
-      if (mode !== 'cloud') return;
+      if (mode !== 'cloud') return true;
       if (debounced) {
         scheduleVaultSave(next);
-        return;
+        return true;
       }
       pendingVaultMapRef.current.delete(next.id);
-      void runMutation({
+      return runMutation({
         opId: `vlt_upd:${next.id}`,
         label: `Update “${next.title}”`,
         rollback: () => {

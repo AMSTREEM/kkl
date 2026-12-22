@@ -55,16 +55,52 @@ export interface EnvironmentConfig {
   defaultDestination: PrimaryDestination;
   pace: 'simple' | 'full';
   architectCompleted: boolean;
+  architectSkipped?: boolean;
   architectSummary?: string;
+  understandingSummary?: string;
+  suggestedWorkflows?: string[];
   updatedAt: string;
 }
 
-export type AiProposedAction =
+export type AiActionRisk = 'low' | 'consequential';
+
+export type AiProposedAction = (
   | {
       type: 'create_task';
       title: string;
       priority?: TaskPriority;
       dueDate?: string;
+      dueTime?: string;
+      projectId?: string;
+      notes?: string;
+    }
+  | {
+      type: 'complete_task';
+      taskId: string;
+      title: string;
+    }
+  | {
+      type: 'update_task';
+      taskId: string;
+      title: string;
+      status?: TaskStatus;
+      priority?: TaskPriority;
+      dueDate?: string;
+      projectId?: string;
+    }
+  | {
+      type: 'delete_task';
+      taskId: string;
+      title: string;
+    }
+  | {
+      type: 'create_event';
+      title: string;
+      date: string;
+      startTime?: string;
+      endTime?: string;
+      allDay?: boolean;
+      kind?: CalendarEventKind;
       notes?: string;
     }
   | {
@@ -73,21 +109,79 @@ export type AiProposedAction =
       body?: string;
     }
   | {
-      type: 'create_project';
-      title: string;
-      purpose?: string;
-      kind?: ProjectKind;
-    }
-  | {
       type: 'create_note';
       title: string;
       body?: string;
       topic?: string;
     }
   | {
+      type: 'update_note';
+      noteId: string;
+      title: string;
+      appendBody: string;
+    }
+  | {
+      type: 'delete_note';
+      noteId: string;
+      title: string;
+    }
+  | {
+      type: 'create_draft';
+      title: string;
+      body?: string;
+      topic?: string;
+    }
+  | {
+      type: 'create_project';
+      title: string;
+      purpose?: string;
+      kind?: ProjectKind;
+      dueDate?: string;
+      actionSteps?: string[];
+    }
+  | {
+      type: 'update_project_status';
+      projectId: string;
+      title: string;
+      status: ProjectStatus;
+    }
+  | {
       type: 'create_habit';
       title: string;
       cue?: string;
+      category?: string;
+    }
+  | {
+      type: 'toggle_habit_today';
+      habitId: string;
+      title: string;
+    }
+  | {
+      type: 'delete_habit';
+      habitId: string;
+      title: string;
+    }
+  | {
+      type: 'create_course';
+      code: string;
+      name: string;
+      credits?: number;
+      semester?: string;
+    }
+  | {
+      type: 'create_client';
+      name: string;
+      company: string;
+      serviceType?: string;
+      stage?: ClientStage;
+      monthlyValue?: number;
+    }
+  | {
+      type: 'create_finance_entry';
+      title: string;
+      amount: number;
+      txType: FinanceTxType;
+      category?: string;
     }
   | {
       type: 'update_environment';
@@ -95,20 +189,62 @@ export type AiProposedAction =
       enableCapabilities?: CapabilityId[];
       disableCapabilities?: CapabilityId[];
       overviewSections?: OverviewSectionId[];
+      defaultDestination?: PrimaryDestination;
       pace?: 'simple' | 'full';
     }
   | {
       type: 'navigate';
       view: WorkspaceView;
       label?: string;
-    };
+    }
+) & {
+  id?: string;
+  risk?: AiActionRisk;
+  destination?: PrimaryDestination;
+  description?: string;
+};
+
+export interface AiAuditEntry {
+  id: string;
+  label: string;
+  destination: PrimaryDestination;
+  risk: AiActionRisk;
+  status: 'done' | 'failed' | 'undone';
+  timestamp: string;
+  error?: string;
+  canUndo?: boolean;
+}
+
+export interface AiDiscoveryTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AiDiscoveryResponse {
+  reply: string;
+  stageHint: 'continue' | 'ready';
+  quickReplies: string[];
+  understandingSummary: string;
+  extractedProfile: {
+    everydayLife?: string;
+    goals?: string;
+    responsibilities?: string;
+    improveAreas?: string;
+    struggles?: string;
+    helpWith?: string;
+  };
+}
 
 export interface AiEnvironmentProposal {
   summary: string;
+  understandingSummary?: string;
   recommendedCapabilities: CapabilityId[];
   recommendedOverviewSections: OverviewSectionId[];
+  defaultDestination?: PrimaryDestination;
   pace: 'simple' | 'full';
   reasoning: Array<{ capability: CapabilityId; reason: string }>;
+  hiddenReasons?: Array<{ capability: CapabilityId; reason: string }>;
+  workflows?: string[];
   suggestedFirstCapture?: string;
 }
 
@@ -328,6 +464,7 @@ export interface UserProfileData {
   onboardingCompleted?: boolean;
   onboardingStepId?: string;
   onboardingCompletedSteps?: string[];
+  environmentConfigJson?: string;
 }
 
 export interface OsWorkspaceData extends UserProfileData {

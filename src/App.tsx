@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig } from 'framer-motion';
 import {
+  AiAuditEntry,
   AiProposedAction,
   CapabilityId,
   EnvironmentConfig,
   OverviewSectionId,
+  PrimaryDestination,
   ProjectQuarter,
   TaskPriority,
   ThemeMode,
@@ -15,7 +17,9 @@ import {
   extractFirestoreModules,
   FULL_OVERVIEW_SECTIONS,
   isCapabilityEnabled,
+  PRIMARY_DESTINATIONS,
   readLocalEnvironmentConfig,
+  serializeEnvironmentConfigForCloud,
   SIMPLE_OVERVIEW_SECTIONS,
   viewToDestination,
   writeLocalEnvironmentConfig,
@@ -53,8 +57,11 @@ import { AcademicsView, AgencyView, FinanceView } from './components/os/Optional
 import { ReviewView } from './components/os/ReviewView';
 import { OsSettingsView } from './components/os/OsSettingsView';
 import { CommandPaletteDialog, UnifiedCaptureDialog } from './components/os/CaptureCommandModals';
-import { FormaAiDrawer } from './components/os/FormaAiDrawer';
-import { EnvironmentArchitectDialog } from './components/os/EnvironmentArchitectDialog';
+import { AiActionExecutionResult, FormaAiDrawer } from './components/os/FormaAiDrawer';
+import {
+  ApplyEnvironmentPatch,
+  EnvironmentArchitectDialog,
+} from './components/os/EnvironmentArchitectDialog';
 import { OnboardingTour } from './components/os/OnboardingTour';
 import { GuideDialog } from './components/os/GuideDialog';
 import { SignOutGuardDialog, SyncStatusDialog } from './components/os/OsPrimitives';
@@ -87,7 +94,9 @@ function FormaOrynApp() {
   const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [showLandingOverride, setShowLandingOverride] = useState(false);
-  const autoOpenedTourForOwnerRef = useRef<string | null>(null);
+  const [aiAuditLog, setAiAuditLog] = useState<AiAuditEntry[]>([]);
+  const aiUndoMapRef = useRef<Record<string, () => Promise<boolean>>>({});
+  const autoOpenedSetupForOwnerRef = useRef<string | null>(null);
   const prevOwnerRef = useRef<string | null>(null);
 
   const dismissToast = useCallback((id: string) => {
@@ -193,7 +202,10 @@ function FormaOrynApp() {
       const resolvedEnv = readLocalEnvironmentConfig(effectiveUid, os.profile);
       environmentConfigRef.current = resolvedEnv;
       setEnvironmentConfig(resolvedEnv);
-      setActiveView('command');
+      const preferredView = resolvedEnv.architectCompleted
+        ? PRIMARY_DESTINATIONS.find((d) => d.id === resolvedEnv.defaultDestination)?.defaultView || 'command'
+        : 'command';
+      setActiveView(preferredView);
       setTourOpen(false);
       setGuideOpen(false);
       setSearchOpen(false);
@@ -203,7 +215,9 @@ function FormaOrynApp() {
       setCaptureInitialKind('task');
       setTourArtifacts({});
       setFocusTaskId(null);
-      autoOpenedTourForOwnerRef.current = null;
+      setAiAuditLog([]);
+      aiUndoMapRef.current = {};
+      autoOpenedSetupForOwnerRef.current = null;
       setTourStep(
         findStepIndexById(
           buildTourSteps({
@@ -230,24 +244,21 @@ function FormaOrynApp() {
   }, [isDark, os, tourOpen, dispatchConfirmedAction]);
 
   const persistEnvironmentPatch = useCallback(
-    (patch: {
-      enableCapabilities?: CapabilityId[];
-      disableCapabilities?: CapabilityId[];
-      overviewSections?: OverviewSectionId[];
-      pace?: 'simple' | 'full';
-      summary?: string;
-      markArchitectCompleted?: boolean;
-    }) => {
+    async (
+      patch: ApplyEnvironmentPatch & { markArchitectSkipped?: boolean }
+    ): Promise<boolean> => {
       const next = applyEnvironmentPatch(environmentConfigRef.current, patch);
       environmentConfigRef.current = next;
       setEnvironmentConfig(next);
       writeLocalEnvironmentConfig(effectiveUid, next);
 
+      let saved = true;
       if (os.mode !== 'landing') {
-        void os.updateProfilePatch(
+        saved = await os.updateProfilePatch(
           {
             enabledModules: extractFirestoreModules(next.enabledCapabilities),
             focusMode: next.pace,
+            environmentConfigJson: serializeEnvironmentConfigForCloud(next),
           },
           false
         );
@@ -263,7 +274,7 @@ function FormaOrynApp() {
         if (curr === 'finance' && !isCapabilityEnabled(next, 'finance')) return 'tasks';
         return curr;
       });
-      return next;
+      return saved;
     },
     [effectiveUid, os]
   );
@@ -604,21 +615,21 @@ function FormaOrynApp() {
   // Live completion detection is now strictly event-driven via confirmedActionHandlerRef above
   // so failed or rolled-back optimistic writes NEVER falsely mark tutorial steps complete.
 
-  // Gently open or resume the guided tour for first-time / mid-tour users (paused stays closed)
+  // Gently open Personalise my FORMA once for genuinely new users (including preview users).
+  // Kept clearly separate from the Walkthrough Guide so the two never collide.
   useEffect(() => {
     const ownerKey = `${os.mode}:${effectiveUid}`;
-    if (autoOpenedTourForOwnerRef.current === ownerKey || tourOpen) return;
+    if (autoOpenedSetupForOwnerRef.current === ownerKey || architectOpen || tourOpen) return;
     if (!os.authReady || os.loadingCloud || os.mode === 'landing' || showLandingOverride) return;
-    if (onboarding.completed || onboarding.paused) return;
-    const skipAutoTour = new URLSearchParams(window.location.search).get('notour') === '1';
-    if (skipAutoTour) return;
+    if (environmentConfig.architectCompleted || environmentConfig.architectSkipped) return;
+    const skipAuto = new URLSearchParams(window.location.search).get('notour') === '1';
+    if (skipAuto) return;
 
     const id = window.setTimeout(() => {
-      if (autoOpenedTourForOwnerRef.current === ownerKey) return;
-      autoOpenedTourForOwnerRef.current = ownerKey;
-      const resumeIdx = findStepIndexById(tourSteps, onboarding.currentStepId);
-      setTourStep(resumeIdx);
-      setTourOpen(true);
+      if (autoOpenedSetupForOwnerRef.current === ownerKey) return;
+      autoOpenedSetupForOwnerRef.current = ownerKey;
+      setArchitectMode('discover');
+      setArchitectOpen(true);
     }, 450);
     return () => window.clearTimeout(id);
   }, [
@@ -627,11 +638,10 @@ function FormaOrynApp() {
     os.mode,
     effectiveUid,
     showLandingOverride,
-    onboarding.completed,
-    onboarding.paused,
-    onboarding.currentStepId,
+    environmentConfig.architectCompleted,
+    environmentConfig.architectSkipped,
+    architectOpen,
     tourOpen,
-    tourSteps,
   ]);
 
   // Global keyboard shortcuts (Cmd/Ctrl+K, Escape, plus single-key navigation when not typing)
@@ -728,20 +738,125 @@ function FormaOrynApp() {
     }
   }, [os, handleSelectView]);
 
+  const recordAudit = useCallback(
+    (
+      label: string,
+      destination: PrimaryDestination,
+      risk: 'low' | 'consequential',
+      status: 'done' | 'failed',
+      error?: string,
+      undo?: () => Promise<boolean>
+    ) => {
+      const id = generateSafeId('audit');
+      if (undo) aiUndoMapRef.current[id] = undo;
+      setAiAuditLog((prev) => [
+        {
+          id,
+          label,
+          destination,
+          risk,
+          status,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          error,
+          canUndo: Boolean(undo),
+        },
+        ...prev.slice(0, 39),
+      ]);
+    },
+    []
+  );
+
+  const handleUndoAuditEntry = useCallback(async (id: string) => {
+    const fn = aiUndoMapRef.current[id];
+    if (!fn) return;
+    const ok = await fn();
+    if (ok) {
+      delete aiUndoMapRef.current[id];
+      setAiAuditLog((prev) =>
+        prev.map((e) => (e.id === id ? { ...e, status: 'undone', canUndo: false } : e))
+      );
+      pushToast('Undid AI action.', 'neutral');
+    }
+  }, [pushToast]);
+
   const handleExecuteAiAction = useCallback(
-    async (action: AiProposedAction): Promise<boolean> => {
+    async (action: AiProposedAction): Promise<AiActionExecutionResult> => {
+      const dest: PrimaryDestination = action.destination || 'overview';
+      const risk: 'low' | 'consequential' = action.risk === 'consequential' ? 'consequential' : 'low';
+      const finish = (
+        label: string,
+        ok: boolean,
+        error?: string,
+        undo?: () => Promise<boolean>
+      ): AiActionExecutionResult => {
+        recordAudit(label, dest, risk, ok ? 'done' : 'failed', error, ok ? undo : undefined);
+        return { ok, error, undo: ok ? undo : undefined };
+      };
+
       switch (action.type) {
-        case 'create_task':
-          return os.createTask({
+        case 'create_task': {
+          const ok = await os.createTask({
             title: action.title,
             domain: 'life',
             status: 'todo',
             priority: action.priority || 'normal',
             dueDate: action.dueDate || toLocalIsoDate(),
+            dueTime: action.dueTime || '',
             areaId: 'personal_dev',
+            projectId: action.projectId || '',
             isExam: false,
             notes: action.notes || '',
           });
+          return finish(`Added task: ${action.title}`, ok, ok ? undefined : 'Failed to save task.');
+        }
+        case 'complete_task': {
+          const target = os.tasks.find((t) => t.id === action.taskId);
+          if (!target) return finish(`Complete task: ${action.title}`, false, 'Task not found in current workspace.');
+          const prevStatus = target.status;
+          const ok = await os.setTaskStatus(target.id, 'done');
+          return finish(
+            `Completed task: ${target.title}`,
+            ok,
+            ok ? undefined : 'Failed to update task.',
+            async () => os.setTaskStatus(target.id, prevStatus)
+          );
+        }
+        case 'update_task': {
+          const target = os.tasks.find((t) => t.id === action.taskId);
+          if (!target) return finish(`Update task: ${action.title}`, false, 'Task not found in current workspace.');
+          const ok = await os.updateTask({
+            ...target,
+            status: action.status ?? target.status,
+            priority: action.priority ?? target.priority,
+            dueDate: action.dueDate ?? target.dueDate,
+            projectId: action.projectId ?? target.projectId,
+          });
+          return finish(
+            `Updated task: ${target.title}`,
+            ok,
+            ok ? undefined : 'Failed to update task.',
+            async () => os.updateTask(target)
+          );
+        }
+        case 'delete_task': {
+          const target = os.tasks.find((t) => t.id === action.taskId);
+          if (!target) return finish(`Delete task: ${action.title}`, false, 'Task not found in current workspace.');
+          const ok = await os.deleteTask(target.id);
+          return finish(`Deleted task: ${target.title}`, ok, ok ? undefined : 'Failed to delete task.');
+        }
+        case 'create_event': {
+          const ok = await os.createEvent({
+            title: action.title,
+            notes: action.notes || '',
+            kind: action.kind || 'event',
+            domain: 'life',
+            date: action.date,
+            allDay: action.allDay ?? !action.startTime,
+            startTime: action.startTime || '',
+            endTime: action.endTime || '',
+          });
+          return finish(`Scheduled event: ${action.title}`, ok, ok ? undefined : 'Failed to schedule event.');
+        }
         case 'create_inbox': {
           const res = await os.createVaultEntry({
             kind: 'inbox',
@@ -753,7 +868,12 @@ function FormaOrynApp() {
             status: 'to_review',
             createdDate: toLocalIsoDate(),
           });
-          return res.ok;
+          return finish(
+            `Captured to Inbox: ${action.title}`,
+            res.ok,
+            res.ok ? undefined : 'Failed to save inbox capture.',
+            async () => os.deleteVaultEntry(res.entry.id)
+          );
         }
         case 'create_note': {
           const res = await os.createVaultEntry({
@@ -766,10 +886,53 @@ function FormaOrynApp() {
             status: 'active',
             createdDate: toLocalIsoDate(),
           });
-          return res.ok;
+          return finish(
+            `Created note: ${action.title}`,
+            res.ok,
+            res.ok ? undefined : 'Failed to save note.',
+            async () => os.deleteVaultEntry(res.entry.id)
+          );
         }
-        case 'create_project':
-          return os.createProject({
+        case 'update_note': {
+          const target = os.vault.find((v) => v.id === action.noteId);
+          if (!target) return finish(`Append note: ${action.title}`, false, 'Note not found in current workspace.');
+          const ok = await os.updateVaultEntry(
+            { ...target, body: `${target.body}\n\n${action.appendBody}`.trim() },
+            false
+          );
+          return finish(
+            `Updated note: ${target.title}`,
+            ok,
+            ok ? undefined : 'Failed to update note.',
+            async () => os.updateVaultEntry(target, false)
+          );
+        }
+        case 'delete_note': {
+          const target = os.vault.find((v) => v.id === action.noteId);
+          if (!target) return finish(`Delete note: ${action.title}`, false, 'Note not found in current workspace.');
+          const ok = await os.deleteVaultEntry(target.id);
+          return finish(`Deleted note: ${target.title}`, ok, ok ? undefined : 'Failed to delete note.');
+        }
+        case 'create_draft': {
+          const res = await os.createVaultEntry({
+            kind: 'note',
+            title: action.title,
+            body: action.body || `# ${action.title}\n\n`,
+            topic: action.topic || 'Draft',
+            areaId: 'knowledge',
+            favorite: false,
+            status: 'active',
+            createdDate: toLocalIsoDate(),
+          });
+          return finish(
+            `Started draft: ${action.title}`,
+            res.ok,
+            res.ok ? undefined : 'Failed to create draft.',
+            async () => os.deleteVaultEntry(res.entry.id)
+          );
+        }
+        case 'create_project': {
+          const ok = await os.createProject({
             kind: action.kind || 'project',
             title: action.title,
             purpose: action.purpose || '',
@@ -777,13 +940,26 @@ function FormaOrynApp() {
             areaId: 'personal_dev',
             quarter: 'Q1',
             status: 'in_progress',
-            actionSteps: [],
-            dueDate: '',
+            actionSteps: action.actionSteps || [],
+            dueDate: action.dueDate || '',
           });
-        case 'create_habit':
-          return os.createHabit({
+          return finish(`Created project: ${action.title}`, ok, ok ? undefined : 'Failed to create project.');
+        }
+        case 'update_project_status': {
+          const target = os.projects.find((p) => p.id === action.projectId);
+          if (!target) return finish(`Update project: ${action.title}`, false, 'Project not found.');
+          const ok = await os.updateProject({ ...target, status: action.status });
+          return finish(
+            `Updated project status: ${target.title}`,
+            ok,
+            ok ? undefined : 'Failed to update project.',
+            async () => os.updateProject(target)
+          );
+        }
+        case 'create_habit': {
+          const ok = await os.createHabit({
             title: action.title,
-            category: 'Daily',
+            category: action.category || 'Daily',
             polarity: 'good',
             targetDaysPerMonth: 20,
             completedDates: [],
@@ -791,42 +967,150 @@ function FormaOrynApp() {
             trackingStartDate: toLocalIsoDate(),
             cue: action.cue || '',
           });
-        case 'update_environment':
-          persistEnvironmentPatch({
+          return finish(`Tracked habit: ${action.title}`, ok, ok ? undefined : 'Failed to save habit.');
+        }
+        case 'toggle_habit_today': {
+          const target = os.habits.find((h) => h.id === action.habitId);
+          if (!target) return finish(`Toggle habit: ${action.title}`, false, 'Habit not found.');
+          const todayIso = toLocalIsoDate();
+          const ok = await os.cycleHabitDate(target.id, todayIso, 'toggle');
+          return finish(
+            `Toggled habit today: ${target.title}`,
+            ok,
+            ok ? undefined : 'Failed to update habit.',
+            async () => os.cycleHabitDate(target.id, todayIso, 'toggle')
+          );
+        }
+        case 'delete_habit': {
+          const target = os.habits.find((h) => h.id === action.habitId);
+          if (!target) return finish(`Delete habit: ${action.title}`, false, 'Habit not found.');
+          const ok = await os.deleteHabit(target.id);
+          return finish(`Deleted habit: ${target.title}`, ok, ok ? undefined : 'Failed to delete habit.');
+        }
+        case 'create_course': {
+          if (!isCapabilityEnabled(environmentConfigRef.current, 'academics')) {
+            return finish(`Add course: ${action.code}`, false, 'Enable Academics first.');
+          }
+          const ok = await os.createCourse({
+            code: action.code,
+            name: action.name,
+            instructor: '',
+            schedule: '',
+            credits: action.credits ?? 3,
+            gradePoints: 4,
+            letterGrade: 'In progress',
+            semester: action.semester || 'Current',
+          });
+          return finish(`Added course: ${action.code}`, ok, ok ? undefined : 'Failed to add course.');
+        }
+        case 'create_client': {
+          if (!isCapabilityEnabled(environmentConfigRef.current, 'agency')) {
+            return finish(`Add client: ${action.company}`, false, 'Enable Client Pipeline first.');
+          }
+          const ok = await os.createClient({
+            name: action.name,
+            company: action.company,
+            serviceType: action.serviceType || 'Retainer',
+            stage: action.stage || 'lead',
+            monthlyValue: action.monthlyValue ?? 0,
+            nextAction: '',
+            nextActionDate: '',
+          });
+          return finish(`Added client: ${action.company}`, ok, ok ? undefined : 'Failed to add client.');
+        }
+        case 'create_finance_entry': {
+          if (!isCapabilityEnabled(environmentConfigRef.current, 'finance')) {
+            return finish(`Log finance entry: ${action.title}`, false, 'Enable Personal Finance first.');
+          }
+          const ok = await os.createFinanceEntry({
+            entryType: 'transaction',
+            title: action.title,
+            amount: action.amount,
+            txType: action.txType,
+            category: action.category || 'General',
+            accountName: 'Primary',
+            date: toLocalIsoDate(),
+          });
+          return finish(`Logged ${action.txType}: ${action.title}`, ok, ok ? undefined : 'Failed to save finance entry.');
+        }
+        case 'update_environment': {
+          const prevCfg = environmentConfigRef.current;
+          const ok = await persistEnvironmentPatch({
             enableCapabilities: action.enableCapabilities,
             disableCapabilities: action.disableCapabilities,
             overviewSections: action.overviewSections,
+            defaultDestination: action.defaultDestination,
             pace: action.pace,
             summary: action.summary,
           });
-          pushToast('Environment updated.', 'positive');
-          return true;
+          if (ok) pushToast('Personal environment updated.', 'positive');
+          return finish(
+            `Updated environment: ${action.summary}`,
+            ok,
+            ok ? undefined : 'Failed to save environment settings.',
+            async () =>
+              persistEnvironmentPatch({
+                enableCapabilities: prevCfg.enabledCapabilities,
+                disableCapabilities: (['habits', 'health', 'contacts', 'academics', 'agency', 'finance'] as CapabilityId[]).filter(
+                  (c) => !prevCfg.enabledCapabilities.includes(c)
+                ),
+                overviewSections: prevCfg.overviewSections,
+                defaultDestination: prevCfg.defaultDestination,
+                pace: prevCfg.pace,
+              })
+          );
+        }
         case 'navigate':
           handleSelectView(action.view);
           setAiOpen(false);
-          return true;
+          return finish(`Opened ${action.label || action.view}`, true);
       }
     },
-    [os, persistEnvironmentPatch, handleSelectView, pushToast]
+    [os, persistEnvironmentPatch, handleSelectView, pushToast, recordAudit]
   );
 
   const inboxCount = os.vault.filter((v) => v.status === 'to_review' || v.kind === 'inbox').length;
   const activeDestination = viewToDestination(activeView);
 
   const aiContextSummary = useMemo(() => {
-    const openTasks = os.tasks.filter((t) => t.status !== 'done');
-    const activeProjs = os.projects.filter((p) => p.status !== 'completed');
-    const notesCount = os.vault.filter((v) => v.kind !== 'contact' && v.kind !== 'health').length;
-    const topTasks = openTasks.slice(0, 4).map((t) => t.title).join('; ');
-    const topProjs = activeProjs.slice(0, 3).map((p) => p.title).join('; ');
-    return [
-      `Open tasks: ${openTasks.length}${topTasks ? ` (${topTasks})` : ''}`,
-      `Active projects: ${activeProjs.length}${topProjs ? ` (${topProjs})` : ''}`,
-      `Knowledge entries: ${notesCount}, Inbox items: ${inboxCount}`,
-      `Habits tracked: ${os.habits.length}`,
-      `Enabled capabilities: ${environmentConfig.enabledCapabilities.join(', ') || 'none'}`,
-    ].join(' | ');
-  }, [os.tasks, os.projects, os.vault, os.habits, inboxCount, environmentConfig.enabledCapabilities]);
+    const caps = environmentConfig.enabledCapabilities;
+    const openTasks = os.tasks.filter((t) => t.status !== 'done').slice(0, 10);
+    const activeProjs = os.projects.filter((p) => p.status !== 'completed').slice(0, 6);
+    const recentNotes = os.vault
+      .filter((v) => v.kind !== 'contact' && v.kind !== 'health')
+      .slice(0, 6);
+    const lines = [
+      `Enabled capabilities: ${caps.join(', ') || 'none'}`,
+      `Overview sections order: ${environmentConfig.overviewSections.join(', ')}`,
+      `Open tasks (${os.tasks.filter((t) => t.status !== 'done').length}): ${
+        openTasks.map((t) => `[${t.id}] "${t.title}" (${t.priority}${t.dueDate ? `, due ${t.dueDate}` : ''})`).join('; ') || 'none'
+      }`,
+      `Active projects (${os.projects.filter((p) => p.status !== 'completed').length}): ${
+        activeProjs.map((p) => `[${p.id}] "${p.title}" (${p.status})`).join('; ') || 'none'
+      }`,
+      `Inbox items waiting: ${inboxCount}`,
+      `Recent notes: ${recentNotes.map((n) => `[${n.id}] "${n.title}"`).join('; ') || 'none'}`,
+    ];
+    if (caps.includes('habits')) {
+      lines.push(
+        `Habits (${os.habits.length}): ${os.habits.slice(0, 8).map((h) => `[${h.id}] "${h.title}"`).join('; ') || 'none'}`
+      );
+    }
+    if (caps.includes('academics')) {
+      lines.push(
+        `Courses (${os.courses.length}): ${os.courses.slice(0, 6).map((c) => `${c.code} ${c.name}`).join('; ') || 'none'}`
+      );
+    }
+    if (caps.includes('agency')) {
+      lines.push(
+        `Clients (${os.clients.length}): ${os.clients.slice(0, 6).map((c) => `${c.company} (${c.stage})`).join('; ') || 'none'}`
+      );
+    }
+    if (caps.includes('finance')) {
+      lines.push(`Finance entries count: ${os.finance.length}`);
+    }
+    return lines.join('\n');
+  }, [os.tasks, os.projects, os.vault, os.habits, os.courses, os.clients, os.finance, inboxCount, environmentConfig]);
 
   const organiseSubnav = useMemo<SubnavItem[]>(() => {
     const items: SubnavItem[] = [
@@ -1227,10 +1511,13 @@ function FormaOrynApp() {
             activeView={activeView}
             config={environmentConfig}
             contextSummary={aiContextSummary}
+            auditLog={aiAuditLog}
+            onUndoAuditEntry={handleUndoAuditEntry}
             onOpenArchitect={() => {
               setAiOpen(false);
               handleOpenArchitect('customise');
             }}
+            onStartTour={() => handleStartTour('essentials', 0)}
             onExecuteAction={handleExecuteAiAction}
           />
 
@@ -1238,11 +1525,24 @@ function FormaOrynApp() {
             key={architectOpen ? `arch-${architectMode}` : 'arch-closed'}
             open={architectOpen}
             onClose={() => setArchitectOpen(false)}
+            onSkip={() => {
+              void persistEnvironmentPatch({ markArchitectSkipped: true });
+              setArchitectOpen(false);
+              pushToast('You can personalise FORMA anytime from Overview or Settings.', 'neutral');
+            }}
+            onEnterDestination={(dest) => {
+              const target =
+                PRIMARY_DESTINATIONS.find((d) => d.id === dest)?.defaultView || 'command';
+              handleSelectView(target);
+            }}
             config={environmentConfig}
             initialMode={architectMode}
-            onApplyEnvironment={(patch) => {
-              persistEnvironmentPatch(patch);
-              pushToast('Your personal environment has been updated.', 'positive');
+            onApplyEnvironment={async (patch) => {
+              const ok = await persistEnvironmentPatch(patch);
+              if (ok) {
+                pushToast('Your personal environment is ready.', 'positive');
+              }
+              return ok;
             }}
             onCaptureSuggested={(title) => handleQuickCreateInbox(title)}
           />

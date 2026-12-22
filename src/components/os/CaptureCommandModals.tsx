@@ -352,11 +352,11 @@ export function CommandPaletteDialog({
         ai: true,
       });
     }
-    if (onOpenArchitect && (!q || 'environment architect customise personalize personalise setup'.includes(q) || q.includes('arch'))) {
+    if (onOpenArchitect && (!q || 'environment architect customise personalize personalise my forma setup'.includes(q) || q.includes('arch'))) {
       out.push({
         id: 'action-architect',
-        title: 'AI Environment Architect',
-        subtitle: 'Adapt modules & layout',
+        title: 'Personalise my FORMA',
+        subtitle: 'Tailor capabilities & Overview layout',
         action: onOpenArchitect,
         ai: true,
       });

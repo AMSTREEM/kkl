@@ -570,7 +570,7 @@ export function OverviewView({
                       type="button"
                       onClick={onOpenArchitect}
                       className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-invert-chip border border-invert-rule font-mono text-[10px] uppercase tracking-[0.08em] text-invert-ink hover:opacity-85 transition-opacity cursor-pointer"
-                      title="Customise your environment with FORMA AI"
+                      title="Personalise my FORMA around your life"
                     >
                       <Sparkles className="w-3 h-3" />
                       Personalise

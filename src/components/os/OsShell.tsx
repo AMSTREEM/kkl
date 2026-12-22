@@ -446,7 +446,7 @@ export function OsShell({
                   className="flex items-center gap-2 px-3.5 py-3 rounded-2xl bg-invert text-invert-ink text-xs font-medium min-h-[46px] cursor-pointer"
                 >
                   <SlidersHorizontal className="w-4 h-4 shrink-0" />
-                  <span className="truncate">AI Architect</span>
+                  <span className="truncate">Personalise my FORMA</span>
                 </button>
               </div>
 
