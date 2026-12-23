@@ -39,6 +39,13 @@ export const SCROLL_SMOOTH_SPRING = {
   restDelta: 0.001,
 };
 
+export const BLUEPRINT_SPRING = {
+  type: 'spring' as const,
+  stiffness: 420,
+  damping: 32,
+  mass: 0.55,
+};
+
 interface MotionSurfaceProps {
   children: React.ReactNode;
   className?: string;
@@ -982,6 +989,71 @@ export function FilmSubtitleLine({
       ))}
     </p>
   );
+}
+
+/**
+ * Locks both documentElement and body overflow to "hidden" while active
+ * (eliminating double scrollbars in full-screen cinema & configurator overlays)
+ * and restores their exact previous inline styles cleanly on unmount.
+ */
+export function useDocumentScrollLock(active: boolean): void {
+  useEffect(() => {
+    if (!active || typeof document === 'undefined') return;
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevHtmlOverscroll = html.style.overscrollBehavior;
+    const prevBodyOverscroll = body.style.overscrollBehavior;
+
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    html.style.overscrollBehavior = 'none';
+    body.style.overscrollBehavior = 'none';
+
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      html.style.overscrollBehavior = prevHtmlOverscroll;
+      body.style.overscrollBehavior = prevBodyOverscroll;
+    };
+  }, [active]);
+}
+
+/**
+ * Whisper-soft one-shot tactile tick synthesized via Web Audio (zero files, zero leaks).
+ * Accepts an optional existing AudioContext so callers sharing ambient audio avoid extra contexts.
+ */
+export function playTactileClick(existingCtx?: AudioContext | null): void {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    const ctx = existingCtx ?? (AudioCtx ? new AudioCtx() : null);
+    if (!ctx || ctx.state === 'closed') return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const now = ctx.currentTime;
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(220, now + 0.032);
+    gain.gain.setValueAtTime(0.035, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.038);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.042);
+    if (!existingCtx) {
+      window.setTimeout(() => {
+        void ctx.close().catch(() => {});
+      }, 90);
+    }
+  } catch {
+    // ignore audio unavailability
+  }
 }
 
 

@@ -303,6 +303,10 @@ body {
 }
 
 /* Soft minimal scrollbars */
+.forma-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--forma-rule-strong) transparent;
+}
 .forma-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -313,6 +317,9 @@ body {
 .forma-scroll::-webkit-scrollbar-thumb {
   background: var(--forma-rule-strong);
   border-radius: 999px;
+}
+.forma-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--forma-ink-muted);
 }
 
 /* Crisp minimal prose styling for Read & Split modes */

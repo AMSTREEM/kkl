@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   Activity,
   ArrowLeft,
@@ -14,6 +14,8 @@ import {
   Pencil,
   Sparkles,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -51,7 +53,12 @@ import {
   LandingSeed,
   readLandingSeed,
 } from '../../lib/osLocalStore';
-import { MOTION_EASE } from '../MotionPrimitives';
+import {
+  BLUEPRINT_SPRING,
+  MOTION_EASE,
+  playTactileClick,
+  useDocumentScrollLock,
+} from '../MotionPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { cn } from '../../lib/utils';
@@ -115,6 +122,337 @@ const BUILD_STEPS = [
   'Saving your personal environment',
 ];
 
+const ENERGY_SHORT_LABEL: Record<EnergyWindowId, string> = {
+  early_morning: 'Early morning',
+  afternoon: 'Afternoon',
+  late_night: 'Late night',
+};
+
+const ENERGY_ARC_DASH: Record<EnergyWindowId, string> = {
+  early_morning: '92 260',
+  afternoon: '92 260',
+  late_night: '92 260',
+};
+
+const ENERGY_ARC_OFFSET: Record<EnergyWindowId, number> = {
+  early_morning: 0,
+  afternoon: -94,
+  late_night: -188,
+};
+
+const CHECKIN_NODES: ReadonlyArray<{
+  id: CheckInMomentId;
+  label: string;
+  cx: number;
+  cy: number;
+}> = [
+  { id: 'morning', label: 'Morning', cx: 34, cy: 62 },
+  { id: 'midday', label: 'Midday', cx: 140, cy: 18 },
+  { id: 'evening', label: 'Evening', cx: 246, cy: 62 },
+];
+
+type StarterPreviewList = ReturnType<typeof buildSeededTemplates>;
+type SecondaryModuleList = ReturnType<typeof getSecondaryModules>;
+
+interface WorkspaceBlueprintPanelProps {
+  draft: UserLifeProfile;
+  dailyItemCap: number;
+  secondaryModules: SecondaryModuleList;
+  starterPreview: StarterPreviewList;
+  newStarterCount: number;
+  existingSeedSet: Set<string>;
+  reducedMotion: boolean;
+}
+
+/**
+ * Right-pane architectural workspace blueprint (strictly non-scrolling).
+ * Live-assembles pinned slots, the All Modules tray, rhythm timeline arc,
+ * and starter items as the user configures their environment.
+ */
+function WorkspaceBlueprintPanel({
+  draft,
+  dailyItemCap,
+  secondaryModules,
+  starterPreview,
+  newStarterCount,
+  existingSeedSet,
+  reducedMotion,
+}: WorkspaceBlueprintPanelProps) {
+  const pinnedIds =
+    draft.primaryAreas.length > 0
+      ? draft.primaryAreas.slice(0, 2)
+      : draft.selectedAreas.slice(0, 2);
+
+  const pinnedSlots: Array<{ key: string; label: string; locked?: boolean; icon?: React.ComponentType<{ className?: string }> }> = [
+    { key: 'overview', label: 'Overview', locked: true },
+    ...pinnedIds.map((id) => ({
+      key: id,
+      label: getAreaMeta(id).label,
+      icon: AREA_ICON[id],
+    })),
+  ];
+
+  const emptySlotCount = Math.max(0, 3 - pinnedSlots.length);
+
+  const unpinnedSelected = draft.selectedAreas.filter((id) => !pinnedIds.includes(id));
+  const trayLabels = [
+    ...unpinnedSelected.map((id) => getAreaMeta(id).label),
+    ...secondaryModules.map((m) => m.label),
+  ].filter((label, idx, arr) => arr.indexOf(label) === idx);
+
+  const energy = draft.rhythm.energyWindow;
+  const visibleStarters = starterPreview.slice(0, 4);
+  const extraStarterCount = Math.max(0, starterPreview.length - visibleStarters.length);
+  const springTransition = reducedMotion ? { duration: 0 } : BLUEPRINT_SPRING;
+
+  return (
+    <div className="w-full max-w-[420px] rounded-[28px] border border-rule bg-canvas/92 p-5 xl:p-6 space-y-5 shadow-[0_24px_60px_-42px_rgba(0,0,0,0.45)]">
+      {/* Blueprint header */}
+      <div className="flex items-center justify-between gap-3 border-b border-rule pb-3.5">
+        <div className="min-w-0">
+          <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-ink-muted">
+            Live blueprint
+          </p>
+          <p className="font-display text-sm font-semibold tracking-[-0.02em] text-ink mt-0.5 truncate">
+            {draft.selectedAreas.length === 0
+              ? 'Awaiting your first area'
+              : `${draft.selectedAreas.length} active area${draft.selectedAreas.length === 1 ? '' : 's'}${
+                  draft.focusTags.length > 0 ? ` · ${draft.focusTags.length} tag${draft.focusTags.length === 1 ? '' : 's'}` : ''
+                }`}
+          </p>
+        </div>
+        <span className="shrink-0 rounded-full border border-rule bg-surface px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.1em] text-ink tabular-nums">
+          Top {dailyItemCap}
+        </span>
+      </div>
+
+      {/* Pinned navigation slots */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-ink-muted">
+            Pinned bar
+          </p>
+          <span className="font-mono text-[9px] text-ink-muted tabular-nums">
+            {String(pinnedSlots.length).padStart(2, '0')} / 03
+          </span>
+        </div>
+        <div className="space-y-1.5">
+          <AnimatePresence initial={false} mode="popLayout">
+            {pinnedSlots.map((slot, idx) => {
+              const Icon = slot.icon;
+              return (
+                <motion.div
+                  key={slot.key}
+                  initial={reducedMotion ? false : { opacity: 0, y: 8, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.96 }}
+                  transition={springTransition}
+                  className={cn(
+                    'h-10 rounded-xl border px-3 flex items-center justify-between gap-2.5',
+                    slot.locked
+                      ? 'bg-accent text-accent-ink border-accent'
+                      : 'bg-surface text-ink border-rule-strong'
+                  )}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className={cn(
+                        'font-mono text-[9px] tabular-nums shrink-0',
+                        slot.locked ? 'opacity-70' : 'text-ink-muted'
+                      )}
+                    >
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    {Icon && <Icon className="w-3.5 h-3.5 shrink-0 opacity-80" />}
+                    <span className="text-xs font-medium truncate">{slot.label}</span>
+                  </div>
+                  <span
+                    className={cn(
+                      'font-mono text-[9px] uppercase tracking-[0.1em] shrink-0',
+                      slot.locked ? 'opacity-75' : 'text-ink-muted'
+                    )}
+                  >
+                    {slot.locked ? 'Home' : 'Pinned'}
+                  </span>
+                </motion.div>
+              );
+            })}
+          </AnimatePresence>
+          {Array.from({ length: emptySlotCount }).map((_, idx) => (
+            <div
+              key={`empty-slot-${idx}`}
+              className="h-10 rounded-xl border border-dashed border-rule px-3 flex items-center justify-between text-[11px] text-ink-muted"
+            >
+              <div className="flex items-center gap-2.5">
+                <span className="font-mono text-[9px] tabular-nums opacity-60">
+                  {String(pinnedSlots.length + idx + 1).padStart(2, '0')}
+                </span>
+                <span>Open slot</span>
+              </div>
+              <span className="font-mono text-[9px] uppercase tracking-[0.1em] opacity-55">
+                —
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* All Modules recessed tray */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-ink-muted">
+            All Modules tray
+          </p>
+          <span className="font-mono text-[9px] text-ink-muted tabular-nums">
+            {String(trayLabels.length).padStart(2, '0')}
+          </span>
+        </div>
+        <div className="rounded-xl bg-surface/80 border border-rule px-2.5 py-2 min-h-[42px] flex flex-wrap gap-1.5 items-center">
+          {trayLabels.length === 0 ? (
+            <span className="text-[11px] text-ink-muted px-1">
+              Unpinned modules stay tucked here
+            </span>
+          ) : (
+            trayLabels.slice(0, 6).map((label) => (
+              <motion.span
+                key={label}
+                initial={reducedMotion ? false : { opacity: 0, scale: 0.92 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={springTransition}
+                className="px-2 py-0.5 rounded-md border border-rule bg-canvas text-[10px] font-medium text-ink-secondary truncate max-w-[140px]"
+              >
+                {label}
+              </motion.span>
+            ))
+          )}
+          {trayLabels.length > 6 && (
+            <span className="px-1.5 font-mono text-[9px] text-ink-muted tabular-nums">
+              +{trayLabels.length - 6}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Daily rhythm timeline arc */}
+      <div className="space-y-2 border-t border-rule pt-4">
+        <div className="flex items-center justify-between">
+          <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-ink-muted">
+            Daily rhythm arc
+          </p>
+          <span className="font-mono text-[10px] text-ink tabular-nums">
+            {energy ? `${ENERGY_SHORT_LABEL[energy]} peak` : 'Flexible rhythm'}
+          </span>
+        </div>
+        <div className="rounded-xl border border-rule bg-surface/60 px-3 pt-2.5 pb-2">
+          <svg
+            viewBox="0 0 280 78"
+            className="w-full h-[64px] overflow-visible"
+            aria-hidden="true"
+          >
+            {/* Base arc */}
+            <path
+              d="M 34 62 Q 140 -14 246 62"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              className="text-rule-strong"
+            />
+            {/* Illuminated peak window segment */}
+            {energy && (
+              <motion.path
+                d="M 34 62 Q 140 -14 246 62"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="3.5"
+                strokeLinecap="round"
+                strokeDasharray={ENERGY_ARC_DASH[energy]}
+                animate={{ strokeDashoffset: ENERGY_ARC_OFFSET[energy] }}
+                transition={reducedMotion ? { duration: 0 } : { duration: 0.24, ease: MOTION_EASE }}
+                className="text-accent"
+              />
+            )}
+            {/* Check-in nodes */}
+            {CHECKIN_NODES.map((node) => {
+              const active = draft.rhythm.checkInMoments.includes(node.id);
+              return (
+                <g key={node.id}>
+                  <motion.circle
+                    cx={node.cx}
+                    cy={node.cy}
+                    r={active ? 6.5 : 4.5}
+                    animate={{ scale: active ? 1 : 0.9, opacity: active ? 1 : 0.45 }}
+                    transition={springTransition}
+                    style={{ transformOrigin: `${node.cx}px ${node.cy}px` }}
+                    className={cn(
+                      active
+                        ? 'fill-accent stroke-canvas'
+                        : 'fill-canvas stroke-rule-strong'
+                    )}
+                    strokeWidth={active ? 2 : 1.5}
+                  />
+                  <text
+                    x={node.cx}
+                    y={node.cy + (node.id === 'midday' ? 18 : 14)}
+                    textAnchor="middle"
+                    className={cn(
+                      'font-mono text-[9px] uppercase tracking-[0.08em]',
+                      active ? 'fill-ink' : 'fill-ink-muted'
+                    )}
+                  >
+                    {node.label}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+      </div>
+
+      {/* Starter items preview */}
+      <div className="space-y-2 border-t border-rule pt-4">
+        <div className="flex items-center justify-between">
+          <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-ink-muted">
+            Starter items
+          </p>
+          <span className="font-mono text-[9px] text-ink-muted tabular-nums">
+            {newStarterCount} new
+          </span>
+        </div>
+        {visibleStarters.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-rule px-3 py-2.5 text-[11px] text-ink-muted">
+            Clean slate — items appear as you tailor areas
+          </div>
+        ) : (
+          <ul className="space-y-1.5">
+            {visibleStarters.map((item) => {
+              const alreadyAdded = existingSeedSet.has(item.key);
+              return (
+                <motion.li
+                  key={item.key}
+                  initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={springTransition}
+                  className="rounded-lg border border-rule bg-surface px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                >
+                  <span className="truncate font-medium text-ink">{item.title}</span>
+                  <span className="font-mono text-[9px] uppercase tracking-[0.08em] text-ink-muted shrink-0">
+                    {alreadyAdded ? 'Added' : item.kind}
+                  </span>
+                </motion.li>
+              );
+            })}
+            {extraStarterCount > 0 && (
+              <li className="px-1 font-mono text-[9px] uppercase tracking-[0.1em] text-ink-muted tabular-nums">
+                +{extraStarterCount} more queued
+              </li>
+            )}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function createInitialDraft(
   config: EnvironmentConfig,
   seed: LandingSeed | null
@@ -177,6 +515,14 @@ export function EnvironmentArchitectFullScreen({
   const [buildStepIdx, setBuildStepIdx] = useState(0);
   const [buildError, setBuildError] = useState<string | null>(null);
   const [seededCount, setSeededCount] = useState(0);
+  const [soundEnabled, setSoundEnabled] = useState(false);
+  const reducedMotion = Boolean(useReducedMotion());
+
+  useDocumentScrollLock(open);
+
+  const tick = () => {
+    if (soundEnabled) playTactileClick();
+  };
 
   const hasSeedBottleneck = Boolean(!config.architectCompleted && introSeed?.bottleneck);
   const hasSeedEnergy = Boolean(!config.architectCompleted && introSeed?.energyWindow);
@@ -259,6 +605,7 @@ export function EnvironmentArchitectFullScreen({
   }, [phase, visibleSteps, step, safeBranchIdx, branchQuestions.length]);
 
   const toggleArea = (areaId: LifeAreaId) => {
+    tick();
     setDraft((prev) => {
       const has = prev.selectedAreas.includes(areaId);
       const selectedAreas = has
@@ -270,6 +617,7 @@ export function EnvironmentArchitectFullScreen({
   };
 
   const toggleFocusTag = (tagId: FocusTagId) => {
+    tick();
     setDraft((prev) => {
       const has = prev.focusTags.includes(tagId);
       const focusTags = has
@@ -280,6 +628,7 @@ export function EnvironmentArchitectFullScreen({
   };
 
   const togglePrimaryArea = (areaId: LifeAreaId) => {
+    tick();
     setDraft((prev) => {
       if (!prev.selectedAreas.includes(areaId)) return prev;
       const has = prev.primaryAreas.includes(areaId);
@@ -294,6 +643,7 @@ export function EnvironmentArchitectFullScreen({
   };
 
   const setBranchValue = (field: keyof LifeAreaConfigs, value: string, kind: 'multi' | 'single') => {
+    tick();
     setDraft((prev) => {
       const nextCfg = { ...prev.areaConfigs } as Record<string, unknown>;
       if (kind === 'multi') {
@@ -319,6 +669,7 @@ export function EnvironmentArchitectFullScreen({
   };
 
   const toggleCheckInMoment = (moment: CheckInMomentId) => {
+    tick();
     setDraft((prev) => {
       const curr = prev.rhythm.checkInMoments;
       const next = curr.includes(moment)
@@ -329,10 +680,12 @@ export function EnvironmentArchitectFullScreen({
   };
 
   const setEnergyWindow = (energyWindow: EnergyWindowId) => {
+    tick();
     setDraft((prev) => ({ ...prev, rhythm: { ...prev.rhythm, energyWindow } }));
   };
 
   const setBottleneck = (bottleneck: BottleneckId) => {
+    tick();
     setDraft((prev) => ({ ...prev, bottleneck }));
   };
 
@@ -476,14 +829,21 @@ export function EnvironmentArchitectFullScreen({
 
   const displayStepIdx = Math.max(0, visibleSteps.indexOf(step)) + 1;
   const displayStepTotal = visibleSteps.length;
+  const stepIndexLabel = `${String(displayStepIdx).padStart(2, '0')} / ${String(displayStepTotal).padStart(2, '0')}`;
   const stepSubtitle =
     phase === 'building'
       ? 'Building your environment'
       : phase === 'welcome'
       ? 'Ready to begin'
       : step === 3 && branchQuestions.length > 0
-      ? `Step ${displayStepIdx} of ${displayStepTotal} · ${activeBranch?.areaLabel || 'Details'} (${safeBranchIdx + 1}/${branchQuestions.length})`
-      : `Step ${displayStepIdx} of ${displayStepTotal} · ${STEP_LABELS[step]}`;
+      ? `${stepIndexLabel} · ${activeBranch?.areaLabel || 'Details'} (${safeBranchIdx + 1}/${branchQuestions.length})`
+      : `${stepIndexLabel} · ${STEP_LABELS[step]}`;
+
+  const mobilePinnedCount =
+    1 +
+    (draft.primaryAreas.length > 0
+      ? draft.primaryAreas.slice(0, 2).length
+      : draft.selectedAreas.slice(0, 2).length);
 
   return (
     <AnimatePresence>
@@ -495,8 +855,8 @@ export function EnvironmentArchitectFullScreen({
           initial={{ opacity: 0, scale: enteredFromPortal ? 0.96 : 0.985 }}
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.98 }}
-          transition={{ duration: 0.28, ease: MOTION_EASE }}
-          className="fixed inset-0 z-50 bg-canvas text-ink flex flex-col overflow-hidden"
+          transition={reducedMotion ? { duration: 0 } : { duration: 0.24, ease: MOTION_EASE }}
+          className="fixed inset-0 z-50 h-svh w-screen bg-canvas text-ink flex flex-col overflow-hidden"
         >
           {/* Ambient precision lines */}
           <div
@@ -517,19 +877,19 @@ export function EnvironmentArchitectFullScreen({
                 <p className="font-display text-sm font-semibold tracking-[-0.02em] truncate">
                   Personalise my FORMA
                 </p>
-                <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted truncate">
+                <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted tabular-nums truncate">
                   {stepSubtitle}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               {canBuildNow && phase === 'interview' && step < 6 && (
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={() => void handleBuildNow()}
-                  className="hidden sm:inline-flex rounded-full min-h-[38px] px-4"
+                  className="hidden sm:inline-flex rounded-full min-h-[38px] px-4 active:scale-[0.985]"
                 >
                   Build my environment now
                 </Button>
@@ -538,17 +898,30 @@ export function EnvironmentArchitectFullScreen({
                 <button
                   type="button"
                   onClick={handleSkip}
-                  className="px-3 py-1.5 rounded-full text-xs text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+                  className="min-h-[40px] px-3 rounded-full text-xs text-ink-secondary hover:text-ink transition-colors cursor-pointer"
                 >
                   Skip for now
                 </button>
               )}
               <button
                 type="button"
+                onClick={() => {
+                  const next = !soundEnabled;
+                  setSoundEnabled(next);
+                  if (next) playTactileClick();
+                }}
+                aria-pressed={soundEnabled}
+                aria-label={soundEnabled ? 'Mute tactile clicks' : 'Enable tactile clicks'}
+                className="h-11 w-11 rounded-full border border-rule bg-surface text-ink-secondary hover:text-ink hover:border-rule-strong inline-flex items-center justify-center transition-colors active:scale-[0.96] cursor-pointer"
+              >
+                {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
                 disabled={phase === 'building'}
                 onClick={onClose}
                 aria-label="Close personal setup"
-                className="h-10 w-10 rounded-full border border-rule bg-surface text-ink-secondary hover:text-ink hover:border-rule-strong inline-flex items-center justify-center transition-colors disabled:opacity-40 cursor-pointer"
+                className="h-11 w-11 rounded-full border border-rule bg-surface text-ink-secondary hover:text-ink hover:border-rule-strong inline-flex items-center justify-center transition-colors disabled:opacity-40 active:scale-[0.96] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -561,28 +934,68 @@ export function EnvironmentArchitectFullScreen({
               className="h-full bg-accent origin-left"
               initial={false}
               animate={{ scaleX: Math.max(0.06, progressPercent / 100) }}
-              transition={{ duration: 0.35, ease: MOTION_EASE }}
+              transition={reducedMotion ? { duration: 0 } : { duration: 0.24, ease: MOTION_EASE }}
             />
           </div>
 
-          {/* Scrollable Question Canvas */}
-          <main className="relative z-10 flex-1 overflow-y-auto forma-scroll px-4 sm:px-8 py-8 sm:py-12 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
-            <div className="mx-auto w-full max-w-3xl">
-              {phase === 'interview' && introActive && !overrideEditIntro && introSummaryParts.length > 0 && (
-                <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rule bg-surface/85 px-4 py-2 text-xs text-ink-secondary">
-                  <p className="min-w-0 truncate">
-                    <span className="text-ink-muted">From your intro:</span>{' '}
-                    <span className="font-medium text-ink">{introSummaryParts.join(' · ')}</span>
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleEditIntroAnswers}
-                    className="min-h-[36px] px-2 font-medium text-ink underline underline-offset-4 hover:opacity-75 transition-opacity cursor-pointer shrink-0"
-                  >
-                    Change
-                  </button>
-                </div>
+          {/* Two-pane architectural configurator (at most ONE scroll region) */}
+          <div
+            className={cn(
+              'relative z-10 flex-1 min-h-0 overflow-hidden',
+              phase === 'interview' && 'lg:grid lg:grid-cols-12'
+            )}
+          >
+            {/* SOLE scrollable region: Question stage */}
+            <main
+              className={cn(
+                'h-full overflow-y-auto overscroll-contain forma-scroll px-4 sm:px-8 py-6 sm:py-10 pb-[max(2.5rem,env(safe-area-inset-bottom))]',
+                phase === 'interview' ? 'lg:col-span-7' : 'lg:col-span-12'
               )}
+            >
+              <div className={cn('mx-auto w-full', phase === 'interview' ? 'max-w-2xl' : 'max-w-3xl')}>
+                {/* Compact mobile live blueprint strip */}
+                {phase === 'interview' && (
+                  <div className="lg:hidden mb-5 rounded-2xl border border-rule bg-surface/90 px-3.5 py-2.5 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="text-ink shrink-0">
+                        <span className="text-ink-muted mr-1">PIN</span>
+                        {String(mobilePinnedCount).padStart(2, '0')}/03
+                      </span>
+                      <span className="h-3 w-px bg-rule shrink-0" aria-hidden="true" />
+                      <span className="text-ink truncate">
+                        {draft.rhythm.energyWindow
+                          ? ENERGY_SHORT_LABEL[draft.rhythm.energyWindow]
+                          : 'Flexible'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="text-ink">
+                        <span className="text-ink-muted mr-1">CAP</span>
+                        {derivedPlan.dailyItemCap}
+                      </span>
+                      <span className="h-3 w-px bg-rule" aria-hidden="true" />
+                      <span className="text-ink-secondary">
+                        +{newStarterCount}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {phase === 'interview' && introActive && !overrideEditIntro && introSummaryParts.length > 0 && (
+                  <div className="mb-6 flex items-center justify-between gap-3 rounded-full border border-rule bg-surface/90 pl-4 pr-2 py-1.5 text-xs text-ink-secondary">
+                    <p className="min-w-0 truncate">
+                      <span className="text-ink-muted">From your intro:</span>{' '}
+                      <span className="font-medium text-ink">{introSummaryParts.join(' · ')}</span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleEditIntroAnswers}
+                      className="min-h-[36px] px-3 rounded-full font-medium text-ink hover:bg-canvas transition-colors cursor-pointer shrink-0 active:scale-[0.97]"
+                    >
+                      Edit
+                    </button>
+                  </div>
+                )}
               <AnimatePresence mode="wait">
                 {/* STEP 1 — LIFE AREAS + FOCUS TAGS */}
                 {phase === 'interview' && step === 1 && (
@@ -618,7 +1031,7 @@ export function EnvironmentArchitectFullScreen({
                             onClick={() => toggleArea(area.id)}
                             aria-pressed={active}
                             className={cn(
-                              'min-h-[88px] rounded-[24px] border p-5 text-left transition-colors flex items-start gap-4 cursor-pointer',
+                              'min-h-[88px] rounded-[24px] border p-5 text-left transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.985] flex items-start gap-4 cursor-pointer',
                               active
                                 ? 'bg-accent text-accent-ink border-accent'
                                 : 'bg-surface text-ink border-rule hover:border-rule-strong'
@@ -670,7 +1083,7 @@ export function EnvironmentArchitectFullScreen({
                               onClick={() => toggleFocusTag(tag.id)}
                               aria-pressed={active}
                               className={cn(
-                                'min-h-[44px] px-4 rounded-full border text-xs font-medium inline-flex items-center gap-2 transition-colors cursor-pointer',
+                                'min-h-[44px] px-4 rounded-full border text-xs font-medium inline-flex items-center gap-2 transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.975] cursor-pointer',
                                 active
                                   ? 'bg-accent text-accent-ink border-accent'
                                   : 'bg-surface text-ink-secondary border-rule hover:text-ink hover:border-rule-strong'
@@ -741,7 +1154,7 @@ export function EnvironmentArchitectFullScreen({
                             onClick={() => togglePrimaryArea(areaId)}
                             aria-pressed={isPrimary}
                             className={cn(
-                              'min-h-[76px] rounded-[24px] border p-5 text-left transition-colors flex items-center justify-between gap-3 cursor-pointer',
+                              'min-h-[76px] rounded-[24px] border p-5 text-left transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.985] flex items-center justify-between gap-3 cursor-pointer',
                               isPrimary
                                 ? 'bg-accent text-accent-ink border-accent'
                                 : 'bg-surface text-ink border-rule hover:border-rule-strong'
@@ -840,7 +1253,7 @@ export function EnvironmentArchitectFullScreen({
                             }
                             aria-pressed={active}
                             className={cn(
-                              'min-h-[52px] px-5 rounded-full border text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer',
+                              'min-h-[52px] px-5 rounded-full border text-sm font-medium inline-flex items-center gap-2 transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.98] cursor-pointer',
                               active
                                 ? 'bg-accent text-accent-ink border-accent'
                                 : 'bg-surface text-ink border-rule hover:border-rule-strong'
@@ -876,7 +1289,7 @@ export function EnvironmentArchitectFullScreen({
                                 }
                                 aria-pressed={active}
                                 className={cn(
-                                  'min-h-[46px] px-4 rounded-full border text-xs font-medium inline-flex items-center gap-2 transition-colors cursor-pointer',
+                                  'min-h-[46px] px-4 rounded-full border text-xs font-medium inline-flex items-center gap-2 transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.98] cursor-pointer',
                                   active
                                     ? 'bg-accent text-accent-ink border-accent'
                                     : 'bg-surface text-ink-secondary border-rule hover:text-ink hover:border-rule-strong'
@@ -971,7 +1384,7 @@ export function EnvironmentArchitectFullScreen({
                             onClick={() => setBottleneck(opt.id)}
                             aria-pressed={active}
                             className={cn(
-                              'min-h-[96px] rounded-[24px] border p-5 text-left transition-colors flex flex-col justify-between gap-2 cursor-pointer',
+                              'min-h-[96px] rounded-[24px] border p-5 text-left transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.985] flex flex-col justify-between gap-2 cursor-pointer',
                               active
                                 ? 'bg-accent text-accent-ink border-accent'
                                 : 'bg-surface text-ink border-rule hover:border-rule-strong'
@@ -1059,7 +1472,7 @@ export function EnvironmentArchitectFullScreen({
                               onClick={() => toggleCheckInMoment(opt.id)}
                               aria-pressed={active}
                               className={cn(
-                                'min-h-[96px] rounded-[22px] border p-4 text-left transition-colors flex flex-col justify-between gap-2 cursor-pointer',
+                                'min-h-[96px] rounded-[22px] border p-4 text-left transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.985] flex flex-col justify-between gap-2 cursor-pointer',
                                 active
                                   ? 'bg-accent text-accent-ink border-accent'
                                   : 'bg-surface text-ink border-rule hover:border-rule-strong'
@@ -1099,7 +1512,7 @@ export function EnvironmentArchitectFullScreen({
                               onClick={() => setEnergyWindow(opt.id)}
                               aria-pressed={active}
                               className={cn(
-                                'min-h-[76px] rounded-[22px] border p-4 text-left transition-colors flex flex-col justify-between gap-1.5 cursor-pointer',
+                                'min-h-[76px] rounded-[22px] border p-4 text-left transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.985] flex flex-col justify-between gap-1.5 cursor-pointer',
                                 active
                                   ? 'bg-accent text-accent-ink border-accent'
                                   : 'bg-surface text-ink border-rule hover:border-rule-strong'
@@ -1301,9 +1714,12 @@ export function EnvironmentArchitectFullScreen({
                             <button
                               key={opt.id}
                               type="button"
-                              onClick={() => setTone(opt.id)}
+                              onClick={() => {
+                                tick();
+                                setTone(opt.id);
+                              }}
                               className={cn(
-                                'min-h-[38px] px-4 rounded-full border text-xs font-medium transition-colors cursor-pointer',
+                                'min-h-[38px] px-4 rounded-full border text-xs font-medium transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.975] cursor-pointer',
                                 tone === opt.id
                                   ? 'bg-accent text-accent-ink border-accent'
                                   : 'bg-canvas text-ink-secondary border-rule hover:text-ink'
@@ -1460,8 +1876,27 @@ export function EnvironmentArchitectFullScreen({
                   </motion.section>
                 )}
               </AnimatePresence>
-            </div>
-          </main>
+              </div>
+            </main>
+
+            {/* Right pane: non-scrolling live assembling workspace blueprint (desktop) */}
+            {phase === 'interview' && (
+              <aside
+                aria-label="Live workspace blueprint"
+                className="hidden lg:flex lg:col-span-5 border-l border-rule bg-surface/35 overflow-hidden p-7 xl:p-9 items-center justify-center"
+              >
+                <WorkspaceBlueprintPanel
+                  draft={draft}
+                  dailyItemCap={derivedPlan.dailyItemCap}
+                  secondaryModules={secondaryModules}
+                  starterPreview={starterPreview}
+                  newStarterCount={newStarterCount}
+                  existingSeedSet={existingSeedSet}
+                  reducedMotion={reducedMotion}
+                />
+              </aside>
+            )}
+          </div>
         </motion.div>
       )}
     </AnimatePresence>
