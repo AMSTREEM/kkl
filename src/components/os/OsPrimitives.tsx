@@ -1,20 +1,8 @@
 import React from 'react';
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Feather,
-  Keyboard,
-  Loader2,
-  RefreshCw,
-  Search,
-  Sparkles,
-  Trash2,
-  X,
-} from 'lucide-react';
+import { motion } from 'framer-motion';
+import { AlertTriangle, CheckCircle2, Feather, Keyboard, Loader2, RefreshCw, Trash2 } from 'lucide-react';
 import { CollectionPageState, FailedOp } from '../../types/os';
-import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
-import { Input } from '../ui/input';
 import {
   Dialog,
   DialogContent,
@@ -24,343 +12,6 @@ import {
   DialogTitle,
 } from '../ui/dialog';
 import { cn } from '../../lib/utils';
-
-export { SaveStateBadge } from './SaveStateBadge';
-
-/* ── Canonical Shared OS Patterns ─────────────────────────────────── */
-
-export function PageHeader({
-  title,
-  subtitle,
-  action,
-  subnav,
-  className,
-}: {
-  title: string;
-  subtitle?: string;
-  action?: React.ReactNode;
-  subnav?: React.ReactNode;
-  className?: string;
-}) {
-  return (
-    <div className={cn('mb-5 space-y-3', className)}>
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="font-display text-xl font-semibold tracking-tight text-foreground">
-            {title}
-          </h1>
-          {subtitle && (
-            <p className="mt-0.5 text-xs text-muted-foreground leading-relaxed max-w-[65ch]">
-              {subtitle}
-            </p>
-          )}
-        </div>
-        {action && <div className="flex flex-wrap items-center gap-2 shrink-0">{action}</div>}
-      </div>
-      {subnav}
-    </div>
-  );
-}
-
-export function SectionCard({
-  title,
-  count,
-  headerAction,
-  compact = false,
-  className,
-  children,
-}: {
-  title?: string;
-  count?: number;
-  headerAction?: React.ReactNode;
-  compact?: boolean;
-  className?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section
-      className={cn(
-        'rounded-lg border border-border bg-card text-card-foreground',
-        compact ? 'p-3' : 'p-4',
-        className
-      )}
-    >
-      {(title || headerAction) && (
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            {title && (
-              <h2 className="text-sm font-semibold text-foreground truncate">{title}</h2>
-            )}
-            {count !== undefined && (
-              <Badge variant="secondary" className="font-mono text-[10px] px-1.5 py-0">
-                {count}
-              </Badge>
-            )}
-          </div>
-          {headerAction && <div className="shrink-0">{headerAction}</div>}
-        </div>
-      )}
-      {children}
-    </section>
-  );
-}
-
-export function EntityRow({
-  leading,
-  title,
-  meta,
-  chips = [],
-  trailing,
-  actions,
-  onClick,
-  className,
-}: {
-  leading?: React.ReactNode;
-  title: React.ReactNode;
-  meta?: React.ReactNode;
-  chips?: string[];
-  trailing?: React.ReactNode;
-  actions?: React.ReactNode;
-  onClick?: () => void;
-  className?: string;
-}) {
-  const visibleChips = chips.slice(0, 2);
-  const extraCount = Math.max(0, chips.length - 2);
-  return (
-    <div
-      className={cn(
-        'group flex min-h-12 md:min-h-11 items-center gap-3 rounded-md px-2.5 py-1.5 transition-colors duration-150 hover:bg-muted/60',
-        onClick && 'cursor-pointer',
-        className
-      )}
-      onClick={onClick}
-    >
-      {leading && <div className="shrink-0 flex items-center">{leading}</div>}
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium leading-5 text-foreground">{title}</div>
-        {(meta || visibleChips.length > 0) && (
-          <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-xs text-muted-foreground">
-            {meta && <span className="truncate">{meta}</span>}
-            {visibleChips.map((chip) => (
-              <Badge key={chip} variant="outline" className="px-1.5 py-0 text-[10px]">
-                {chip}
-              </Badge>
-            ))}
-            {extraCount > 0 && (
-              <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                +{extraCount}
-              </span>
-            )}
-          </div>
-        )}
-      </div>
-      {trailing && (
-        <div className="shrink-0 text-xs text-muted-foreground tabular-nums">{trailing}</div>
-      )}
-      {actions && (
-        <div className="shrink-0 flex items-center gap-1 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 transition-opacity duration-150">
-          {actions}
-        </div>
-      )}
-    </div>
-  );
-}
-
-export function EmptyState({
-  icon: Icon,
-  title,
-  description,
-  action,
-}: {
-  icon?: React.ComponentType<{ className?: string }>;
-  title: string;
-  description: string;
-  action?: React.ReactNode;
-}) {
-  return (
-    <div className="rounded-lg border border-dashed border-input bg-card p-6 sm:p-8 text-center">
-      {Icon && (
-        <Icon className="mx-auto mb-2.5 size-5 text-muted-foreground" aria-hidden="true" />
-      )}
-      <p className="text-sm font-semibold text-foreground">{title}</p>
-      <p className="mt-1 text-xs text-muted-foreground max-w-md mx-auto leading-relaxed">
-        {description}
-      </p>
-      {action && <div className="mt-4 flex justify-center">{action}</div>}
-    </div>
-  );
-}
-
-export function FilterToolbar({
-  searchValue,
-  onSearchChange,
-  searchPlaceholder = 'Filter…',
-  filters,
-  viewToggle,
-  hasActiveFilters = false,
-  onClearAll,
-  className,
-}: {
-  searchValue: string;
-  onSearchChange: (next: string) => void;
-  searchPlaceholder?: string;
-  filters?: React.ReactNode;
-  viewToggle?: React.ReactNode;
-  hasActiveFilters?: boolean;
-  onClearAll?: () => void;
-  className?: string;
-}) {
-  return (
-    <div
-      className={cn(
-        'flex flex-col md:flex-row md:items-center justify-between gap-2.5 mb-4',
-        className
-      )}
-    >
-      <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
-        <div className="relative w-full sm:w-64">
-          <Search
-            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <Input
-            value={searchValue}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder={searchPlaceholder}
-            className="pl-8"
-          />
-        </div>
-        {filters && <div className="flex flex-wrap items-center gap-1.5">{filters}</div>}
-        {hasActiveFilters && onClearAll && (
-          <Button variant="ghost" size="sm" onClick={onClearAll}>
-            <X className="size-3.5" aria-hidden="true" />
-            Clear
-          </Button>
-        )}
-      </div>
-      {viewToggle && <div className="shrink-0 flex items-center gap-2">{viewToggle}</div>}
-    </div>
-  );
-}
-
-export function AiProposalCard({
-  title,
-  sources = [],
-  items,
-  onApply,
-  onDismiss,
-  busy = false,
-}: {
-  title: string;
-  sources?: string[];
-  items: string[];
-  onApply: () => void;
-  onDismiss: () => void;
-  busy?: boolean;
-}) {
-  return (
-    <div className="rounded-lg border border-info/30 bg-card p-3.5 space-y-2.5">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <Sparkles className="size-3.5 text-info shrink-0" aria-hidden="true" />
-          <p className="text-xs font-semibold text-foreground truncate">{title}</p>
-        </div>
-      </div>
-      {sources.length > 0 && (
-        <div className="flex flex-wrap gap-1">
-          {sources.map((src) => (
-            <Badge key={src} variant="info" className="text-[10px] px-1.5 py-0">
-              {src}
-            </Badge>
-          ))}
-        </div>
-      )}
-      {items.length > 0 && (
-        <ul className="rounded-md bg-muted/50 px-3 py-2 space-y-1 text-xs text-foreground">
-          {items.map((line, idx) => (
-            <li key={`${idx}-${line}`} className="leading-snug">
-              {line}
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="flex items-center justify-end gap-2 pt-1">
-        <Button variant="ghost" size="sm" onClick={onDismiss} disabled={busy}>
-          Dismiss
-        </Button>
-        <Button size="sm" onClick={onApply} disabled={busy}>
-          {busy ? 'Applying…' : 'Apply'}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-export interface ChartConfigEntry {
-  label: string;
-  color: string;
-}
-
-export type ChartConfig = Record<'work' | 'habits' | 'energy' | 'vault' | 'balance', ChartConfigEntry>;
-
-export const FORMA_CHART_CONFIG: ChartConfig = {
-  work: { label: 'Work & execution', color: 'var(--chart-1)' },
-  habits: { label: 'Habits & health', color: 'var(--chart-2)' },
-  energy: { label: 'Energy & focus', color: 'var(--chart-3)' },
-  vault: { label: 'Vault & knowledge', color: 'var(--chart-4)' },
-  balance: { label: 'Balance & reserve', color: 'var(--chart-5)' },
-};
-
-export function ChartCard({
-  title,
-  description,
-  legendKeys,
-  action,
-  className,
-  children,
-}: {
-  title: string;
-  description?: string;
-  legendKeys?: Array<keyof ChartConfig>;
-  action?: React.ReactNode;
-  className?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <SectionCard
-      title={title}
-      headerAction={action}
-      className={cn('space-y-3', className)}
-    >
-      {description && (
-        <p className="-mt-2 text-xs text-muted-foreground">{description}</p>
-      )}
-      {children}
-      {legendKeys && legendKeys.length > 0 && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-2 border-t border-border">
-          {legendKeys.map((key) => {
-            const entry = FORMA_CHART_CONFIG[key];
-            return (
-              <span
-                key={key}
-                className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground"
-              >
-                <span
-                  aria-hidden="true"
-                  className="size-2 rounded-xs shrink-0"
-                  style={{ backgroundColor: entry.color }}
-                />
-                <span>{entry.label}</span>
-              </span>
-            );
-          })}
-        </div>
-      )}
-    </SectionCard>
-  );
-}
-
-/* ── Backward-compatible workspace helpers (re-styled to 10px OKLCH) ─ */
 
 export function RoomCard({
   children,
@@ -374,10 +25,10 @@ export function RoomCard({
   return (
     <div
       className={cn(
-        'rounded-lg border p-4 sm:p-5 transition-colors duration-150',
+        'rounded-[26px] border p-5 sm:p-6 transition-colors duration-150',
         inverted
           ? 'bg-invert border-invert-rule text-invert-ink'
-          : 'bg-card border-border text-card-foreground',
+          : 'bg-surface border-rule text-ink',
         className
       )}
     >
@@ -395,16 +46,13 @@ export function RoomMetaLine({
   inverted?: boolean;
   className?: string;
 }) {
-  const visible = items.filter(
-    (i): i is string | number =>
-      i !== null && i !== undefined && i !== false && String(i).trim() !== ''
-  );
+  const visible = items.filter((i): i is string | number => i !== null && i !== undefined && i !== false && String(i).trim() !== '');
   if (visible.length === 0) return null;
   return (
     <p
       className={cn(
         'flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums',
-        inverted ? 'text-invert-muted' : 'text-muted-foreground',
+        inverted ? 'text-invert-muted' : 'text-ink-muted',
         className
       )}
     >
@@ -436,18 +84,18 @@ export function LightDaySwitch({
       aria-pressed={active}
       title={active ? 'Return to full view' : 'Narrow today to 1 habit and 1 priority without losing anything'}
       className={cn(
-        'inline-flex items-center gap-1.5 h-9 min-h-9 px-3 rounded-md border text-xs font-medium whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'inline-flex items-center gap-2 min-h-[44px] px-4 rounded-full border text-xs font-medium whitespace-nowrap shrink-0 transition-[transform,colors] duration-150 active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
         active
           ? inverted
             ? 'bg-invert-ink text-invert border-invert-ink'
-            : 'bg-primary text-primary-foreground border-primary'
+            : 'bg-accent text-accent-ink border-accent'
           : inverted
           ? 'bg-invert-chip text-invert-ink border-invert-rule hover:bg-invert-rule'
-          : 'bg-card text-foreground border-input hover:bg-accent-surface hover:text-accent-surface-foreground',
+          : 'bg-surface text-ink-secondary border-rule hover:text-ink hover:border-rule-strong',
         className
       )}
     >
-      <Feather className="size-3.5 shrink-0" aria-hidden="true" />
+      <Feather className="w-3.5 h-3.5 shrink-0" />
       <span>{active ? 'Light Day on' : 'Light Day'}</span>
     </button>
   );
@@ -465,16 +113,18 @@ export function SectionHeading({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-5">
+    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
       <div className="min-w-0">
         {eyebrow && (
-          <p className="text-xs font-medium text-muted-foreground mb-0.5">{eyebrow}</p>
+          <p className="text-xs font-medium text-ink-muted mb-1">
+            {eyebrow}
+          </p>
         )}
-        <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-tight leading-tight text-foreground text-balance">
+        <h1 className="font-display text-3xl md:text-[2.25rem] font-semibold tracking-[-0.035em] leading-[1.06] text-ink text-balance">
           {title}
         </h1>
         {description && (
-          <p className="mt-1 text-xs sm:text-sm text-muted-foreground max-w-[64ch] leading-relaxed">
+          <p className="mt-1.5 text-sm text-ink-secondary max-w-[62ch] leading-relaxed">
             {description}
           </p>
         )}
@@ -486,8 +136,8 @@ export function SectionHeading({
 
 export function MiniRing({
   percent,
-  size = 52,
-  stroke = 4,
+  size = 56,
+  stroke = 5,
   inverted = false,
   label,
 }: {
@@ -502,46 +152,56 @@ export function MiniRing({
   const circ = 2 * Math.PI * r;
   const offset = circ - (safe / 100) * circ;
   return (
-    <div
-      className="relative inline-flex items-center justify-center shrink-0"
-      style={{ width: size, height: size }}
-    >
-      <svg
-        width={size}
-        height={size}
-        viewBox={`0 0 ${size} ${size}`}
-        className="-rotate-90"
-        aria-hidden="true"
-      >
+    <div className="relative inline-flex items-center justify-center shrink-0" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" aria-hidden="true">
         <circle
           cx={size / 2}
           cy={size / 2}
           r={r}
           fill="none"
-          stroke={inverted ? 'var(--forma-invert-rule)' : 'var(--muted)'}
+          stroke={inverted ? 'var(--forma-invert-rule)' : 'var(--forma-surface-muted)'}
           strokeWidth={stroke}
         />
-        <circle
+        <motion.circle
           cx={size / 2}
           cy={size / 2}
           r={r}
           fill="none"
-          stroke={inverted ? 'var(--forma-invert-ink)' : 'var(--chart-1)'}
+          stroke={inverted ? 'var(--forma-invert-ink)' : 'var(--forma-accent)'}
           strokeWidth={stroke}
           strokeLinecap="round"
           strokeDasharray={circ}
-          strokeDashoffset={offset}
-          style={{ transition: 'stroke-dashoffset 180ms var(--ease-standard)' }}
+          initial={{ strokeDashoffset: circ }}
+          animate={{ strokeDashoffset: offset }}
+          transition={{ type: 'spring', stiffness: 220, damping: 28, mass: 0.7 }}
         />
       </svg>
       <span
         className={cn(
           'absolute font-mono text-[11px] font-medium tabular-nums',
-          inverted ? 'text-invert-ink' : 'text-foreground'
+          inverted ? 'text-invert-ink' : 'text-ink'
         )}
       >
         {label ?? `${Math.round(safe)}%`}
       </span>
+    </div>
+  );
+}
+
+export function EmptyState({
+  title,
+  description,
+  action,
+}: {
+  title: string;
+  description: string;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div className="rounded-[26px] border border-dashed border-rule-strong bg-surface p-7 sm:p-8 text-center">
+      <p className="font-display text-base font-semibold text-ink">{title}</p>
+      <p className="mt-1.5 text-sm text-ink-secondary max-w-md mx-auto leading-relaxed">{description}</p>
+      {action && <div className="mt-5 flex justify-center">{action}</div>}
     </div>
   );
 }
@@ -559,8 +219,8 @@ export function LoadMoreBar({
 }) {
   if (!pageState.hasMore && !pageState.error) return null;
   return (
-    <div className="mt-4 flex flex-col sm:flex-row items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-2.5">
-      <p className="text-xs font-mono text-muted-foreground tabular-nums">
+    <div className="mt-4 flex flex-col sm:flex-row items-center justify-between gap-3 rounded-2xl border border-rule bg-surface px-4 py-3">
+      <p className="text-xs font-mono text-ink-muted">
         Showing {loadedCount} {label}
         {pageState.error ? ` · ${pageState.error}` : ' · more available in cloud'}
       </p>
@@ -573,12 +233,12 @@ export function LoadMoreBar({
       >
         {pageState.loading ? (
           <>
-            <Loader2 className="size-3.5 animate-spin" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
             Loading…
           </>
         ) : pageState.error ? (
           <>
-            <RefreshCw className="size-3.5" />
+            <RefreshCw className="w-3.5 h-3.5" />
             Retry load more
           </>
         ) : (
@@ -588,6 +248,8 @@ export function LoadMoreBar({
     </div>
   );
 }
+
+export { SaveStateBadge } from './SaveStateBadge';
 
 export function SignOutGuardDialog({
   open,
@@ -606,10 +268,10 @@ export function SignOutGuardDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="p-5">
+      <DialogContent className="p-6 md:p-7">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <AlertTriangle className="size-4 text-destructive" />
+            <AlertTriangle className="w-4 h-4 text-danger" />
             Unsaved changes detected
           </DialogTitle>
           <DialogDescription>
@@ -618,20 +280,20 @@ export function SignOutGuardDialog({
         </DialogHeader>
 
         {failedOps.length > 0 && (
-          <ul className="mt-3 space-y-2 max-h-40 overflow-y-auto forma-scroll">
+          <ul className="mt-4 space-y-2 max-h-40 overflow-y-auto forma-scroll">
             {failedOps.map((op) => (
               <li
                 key={op.id}
-                className="rounded-md border border-border bg-muted/50 px-3 py-2 text-xs"
+                className="rounded-2xl border border-rule bg-canvas px-3.5 py-2.5 text-xs"
               >
-                <p className="font-medium text-foreground">{op.label}</p>
-                <p className="text-muted-foreground mt-0.5">{op.message}</p>
+                <p className="font-medium text-ink">{op.label}</p>
+                <p className="text-ink-muted mt-0.5">{op.message}</p>
               </li>
             ))}
           </ul>
         )}
 
-        <DialogFooter className="mt-4 flex-col sm:flex-row gap-2">
+        <DialogFooter className="mt-5 flex-col sm:flex-row gap-2">
           <Button variant="ghost" onClick={onClose}>
             Stay Signed In
           </Button>
@@ -664,7 +326,7 @@ export function SyncStatusDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="p-5">
+      <DialogContent className="p-6 md:p-7">
         <DialogHeader>
           <DialogTitle>Cloud Sync Status</DialogTitle>
           <DialogDescription>
@@ -672,12 +334,12 @@ export function SyncStatusDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="mt-3 space-y-2 max-h-64 overflow-y-auto forma-scroll">
+        <div className="mt-4 space-y-2.5 max-h-64 overflow-y-auto forma-scroll">
           {failedOps.length === 0 ? (
-            <div className="rounded-md border border-border bg-muted/50 p-5 text-center">
-              <CheckCircle2 className="size-5 mx-auto text-success mb-1.5" />
-              <p className="text-sm font-medium text-foreground">All operations synced</p>
-              <p className="text-xs text-muted-foreground mt-0.5">
+            <div className="rounded-2xl border border-rule bg-canvas p-5 text-center">
+              <CheckCircle2 className="w-5 h-5 mx-auto text-ink mb-1.5" />
+              <p className="text-sm font-medium text-ink">All operations synced</p>
+              <p className="text-xs text-ink-muted mt-0.5">
                 No queued or failed cloud writes remain.
               </p>
             </div>
@@ -685,11 +347,11 @@ export function SyncStatusDialog({
             failedOps.map((op) => (
               <div
                 key={op.id}
-                className="flex items-start justify-between gap-3 rounded-md border border-border bg-muted/50 p-3"
+                className="flex items-start justify-between gap-3 rounded-2xl border border-rule bg-canvas p-3.5"
               >
                 <div className="min-w-0">
-                  <p className="text-xs font-medium text-foreground truncate">{op.label}</p>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">{op.message}</p>
+                  <p className="text-xs font-medium text-ink truncate">{op.label}</p>
+                  <p className="text-[11px] text-ink-muted mt-0.5">{op.message}</p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <Button
@@ -702,11 +364,12 @@ export function SyncStatusDialog({
                   </Button>
                   <Button
                     variant="ghost"
-                    size="icon-sm"
+                    size="icon"
+                    className="h-8 w-8"
                     aria-label="Dismiss failed operation"
                     onClick={() => onDismissOp(op.id)}
                   >
-                    <Trash2 className="size-3.5" />
+                    <Trash2 className="w-3.5 h-3.5" />
                   </Button>
                 </div>
               </div>
@@ -714,7 +377,7 @@ export function SyncStatusDialog({
           )}
         </div>
 
-        <DialogFooter className="mt-4">
+        <DialogFooter className="mt-5">
           <Button variant="outline" onClick={onFlushNow}>
             Flush Pending Saves
           </Button>
@@ -729,7 +392,6 @@ export function getShortcutItems(_simpleMode = false): { keys: string[]; desc: s
   return [
     { keys: ['⌘', 'K'], desc: 'Open global search & quick jump' },
     { keys: ['⌘', 'J'], desc: 'Open FORMA AI assistant' },
-    { keys: ['⌘', 'B'], desc: 'Toggle sidebar rail' },
     { keys: ['C'], desc: 'Quick capture anything' },
     { keys: ['D'], desc: 'Toggle light / dark theme' },
     { keys: ['1'], desc: 'Go to Overview' },
@@ -765,10 +427,10 @@ export function ConfirmActionDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && !busy && onCancel()}>
-      <DialogContent className="p-5 max-w-sm">
+      <DialogContent className="p-6 max-w-sm">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
-            {destructive && <AlertTriangle className="size-4 text-destructive shrink-0" />}
+            {destructive && <AlertTriangle className="w-4 h-4 text-danger shrink-0" />}
             <span>{title}</span>
           </DialogTitle>
           <DialogDescription className="pt-1 leading-relaxed">{description}</DialogDescription>
@@ -799,10 +461,10 @@ export function ShortcutsDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="p-5 max-w-md">
+      <DialogContent className="p-6 md:p-7 max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Keyboard className="size-4" />
+            <Keyboard className="w-4 h-4" />
             Keyboard Shortcuts
           </DialogTitle>
           <DialogDescription>
@@ -810,15 +472,15 @@ export function ShortcutsDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <ul className="mt-3 divide-y divide-border">
+        <ul className="mt-4 divide-y divide-rule">
           {SHORTCUT_ITEMS.map((item) => (
             <li key={item.desc} className="py-2 flex items-center justify-between gap-4 text-xs">
-              <span className="text-muted-foreground">{item.desc}</span>
+              <span className="text-ink-secondary">{item.desc}</span>
               <span className="flex items-center gap-1 shrink-0">
                 {item.keys.map((k) => (
                   <kbd
                     key={k}
-                    className="min-w-6 px-1.5 py-0.5 rounded-sm border border-input bg-muted font-mono text-[10px] font-medium text-foreground text-center"
+                    className="min-w-[24px] px-1.5 py-0.5 rounded-md border border-rule-strong bg-canvas font-mono text-[10px] font-medium text-ink text-center"
                   >
                     {k}
                   </kbd>
@@ -828,10 +490,11 @@ export function ShortcutsDialog({
           ))}
         </ul>
 
-        <DialogFooter className="mt-4">
+        <DialogFooter className="mt-5">
           <Button onClick={onClose}>Close</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
 }
+
