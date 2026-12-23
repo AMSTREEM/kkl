@@ -18,8 +18,9 @@ import {
   Sparkles,
   Wallet,
 } from 'lucide-react';
-import { OptionalModuleId, WorkspaceView } from '../../types/os';
+import { OptionalModuleId, UserLifeProfile, WorkspaceView } from '../../types/os';
 import { FORMA_PILLARS } from '../../core/onboarding';
+import { getAreaMeta } from '../../core/lifeProfile';
 import { SlidingPillTabs } from '../MotionPrimitives';
 import { getShortcutItems } from './OsPrimitives';
 import { Button } from '../ui/button';
@@ -41,6 +42,7 @@ interface GuideDialogProps {
   onClose: () => void;
   simpleMode: boolean;
   enabledModules: OptionalModuleId[];
+  userLifeProfile?: UserLifeProfile;
   completedStepIds: string[];
   tourCompleted: boolean;
   hasPausedProgress: boolean;
@@ -180,6 +182,7 @@ export function GuideDialog({
   onClose,
   simpleMode,
   enabledModules,
+  userLifeProfile,
   completedStepIds,
   tourCompleted,
   hasPausedProgress,
@@ -192,6 +195,8 @@ export function GuideDialog({
   onSwitchToFullMode,
 }: GuideDialogProps) {
   const [tab, setTab] = useState<GuideTab>(initialTab);
+  const pinnedAreaLabels = (userLifeProfile?.primaryAreas ?? []).map((id) => getAreaMeta(id).shortLabel);
+  const hasPinnedTour = pinnedAreaLabels.length > 0;
 
   const visibleFeatures = FEATURE_SPOTLIGHTS.filter((f) => {
     if (simpleMode && f.fullOnly) return false;
@@ -248,13 +253,16 @@ export function GuideDialog({
                       : 'Choose a quick 2-minute setup or full tour'}
                   </p>
                   <p className="text-xs text-ink-secondary mt-0.5">
-                    Quick Start covers Capture, Organise, and Focus. The optional Full OS tour explores every module.
+                    {hasPinnedTour
+                      ? `Pinned Tour walks through ${pinnedAreaLabels.join(' & ')} only. You can skip any step or replay anytime.`
+                      : 'Quick Start covers Capture, Organise, and Focus. The optional Full OS tour explores every module.'}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   {hasPausedProgress && (
                     <Button
                       size="sm"
+                      className="min-h-[40px] sm:min-h-[36px]"
                       onClick={() => {
                         onClose();
                         onResumeTour();
@@ -264,28 +272,60 @@ export function GuideDialog({
                       Resume
                     </Button>
                   )}
-                  <Button
-                    variant={hasPausedProgress ? 'outline' : 'default'}
-                    size="sm"
-                    onClick={() => {
-                      onClose();
-                      onRestartTour();
-                    }}
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    Quick Start (2 min)
-                  </Button>
-                  {onStartFullTour && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        onClose();
-                        onStartFullTour();
-                      }}
-                    >
-                      Full OS Tour
-                    </Button>
+                  {hasPinnedTour && onStartFullTour ? (
+                    <>
+                      <Button
+                        variant={hasPausedProgress ? 'outline' : 'default'}
+                        size="sm"
+                        className="min-h-[40px] sm:min-h-[36px]"
+                        onClick={() => {
+                          onClose();
+                          onStartFullTour();
+                        }}
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Pinned Tour
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="min-h-[40px] sm:min-h-[36px]"
+                        onClick={() => {
+                          onClose();
+                          onRestartTour();
+                        }}
+                      >
+                        Quick Start (2 min)
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Button
+                        variant={hasPausedProgress ? 'outline' : 'default'}
+                        size="sm"
+                        className="min-h-[40px] sm:min-h-[36px]"
+                        onClick={() => {
+                          onClose();
+                          onRestartTour();
+                        }}
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Quick Start (2 min)
+                      </Button>
+                      {onStartFullTour && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="min-h-[40px] sm:min-h-[36px]"
+                          onClick={() => {
+                            onClose();
+                            onStartFullTour();
+                          }}
+                        >
+                          Full OS Tour
+                        </Button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>

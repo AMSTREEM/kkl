@@ -20,6 +20,7 @@ import {
   AiAuditEntry,
   AiDiscoveryTurn,
   AiProposedAction,
+  CheckInMomentId,
   EnvironmentConfig,
   PrimaryDestination,
   UserLifeProfile,
@@ -61,6 +62,9 @@ interface FormaAiDrawerProps {
   activeView: WorkspaceView;
   config: EnvironmentConfig;
   userLifeProfile?: UserLifeProfile;
+  lightDayActive?: boolean;
+  freshStartActive?: boolean;
+  activeMoment?: CheckInMomentId;
   contextSummary: string;
   auditLog: AiAuditEntry[];
   onUndoAuditEntry: (id: string) => Promise<void>;
@@ -162,6 +166,9 @@ export function FormaAiDrawer({
   activeView,
   config,
   userLifeProfile,
+  lightDayActive = false,
+  freshStartActive = false,
+  activeMoment,
   contextSummary,
   auditLog,
   onUndoAuditEntry,
@@ -172,7 +179,11 @@ export function FormaAiDrawer({
   onExecuteAction,
 }: FormaAiDrawerProps) {
   const effectiveLifeProfile = userLifeProfile ?? config.userLifeProfile;
-  const lifeProfileContext = buildLifeProfileAiContext(effectiveLifeProfile);
+  const lifeProfileContext = buildLifeProfileAiContext(effectiveLifeProfile, {
+    lightDay: lightDayActive,
+    activeMoment,
+    freshStart: freshStartActive,
+  });
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -513,13 +524,19 @@ export function FormaAiDrawer({
                         Sign in with Google
                       </Button>
                     )}
-                    {effectiveLifeProfile && effectiveLifeProfile.selectedAreas.length > 0 && (
+                    {(lightDayActive || freshStartActive || (effectiveLifeProfile && effectiveLifeProfile.selectedAreas.length > 0)) && (
                       <p className="text-[11px] text-ink-muted pt-2 border-t border-rule/70">
-                        Aware of:{' '}
-                        {effectiveLifeProfile.selectedAreas.map((id) => getAreaMeta(id).shortLabel).join(', ')}
-                        {effectiveLifeProfile.rhythm.energyWindow
-                          ? ` · peak ${effectiveLifeProfile.rhythm.energyWindow.replace('_', ' ')}`
-                          : ''}
+                        {lightDayActive && 'Light Day is on — keeping plans to 1 core habit & 1 priority. '}
+                        {!lightDayActive && freshStartActive && 'Fresh start active — picking 1 calm step forward. '}
+                        {effectiveLifeProfile && effectiveLifeProfile.selectedAreas.length > 0 && (
+                          <>
+                            Aware of:{' '}
+                            {effectiveLifeProfile.selectedAreas.map((id) => getAreaMeta(id).shortLabel).join(', ')}
+                            {effectiveLifeProfile.rhythm.energyWindow
+                              ? ` · peak ${effectiveLifeProfile.rhythm.energyWindow.replace('_', ' ')}`
+                              : ''}
+                          </>
+                        )}
                       </p>
                     )}
                   </div>

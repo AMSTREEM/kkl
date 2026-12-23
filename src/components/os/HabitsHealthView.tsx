@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { CollectionPageState, HabitItem, HabitPolarity, TaskItem, VaultEntry } from '../../types/os';
+import { CollectionPageState, HabitItem, HabitPolarity, TaskItem, UserLifeProfile, VaultEntry } from '../../types/os';
 import {
   addDaysIso,
   calculateActivityHeatmap,
@@ -17,8 +17,9 @@ import {
   computeHabitStreak,
   toLocalIsoDate,
 } from '../../core/osEngine';
+import { buildRoomStarterAction } from '../../core/lifeProfile';
 import { SlidingPillTabs, SpotlightCard } from '../MotionPrimitives';
-import { ConfirmActionDialog, EmptyState, LoadMoreBar, SectionHeading } from './OsPrimitives';
+import { ConfirmActionDialog, EmptyState, LightDaySwitch, LoadMoreBar, RoomCard, RoomMetaLine, SectionHeading } from './OsPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
@@ -42,6 +43,9 @@ interface HabitsHealthViewProps {
   onDeleteHabit: (id: string) => Promise<boolean>;
   onCreateVaultEntry: (input: Omit<VaultEntry, 'id' | 'ownerId'>) => Promise<{ ok: boolean; entry: VaultEntry }>;
   onDeleteVaultEntry: (id: string) => Promise<boolean>;
+  userLifeProfile?: UserLifeProfile;
+  lightDayActive?: boolean;
+  onToggleLightDay?: () => void;
 }
 
 const TOOLTIP_STYLE = {
@@ -84,13 +88,21 @@ export function HabitsHealthView({
   onDeleteHabit,
   onCreateVaultEntry,
   onDeleteVaultEntry,
+  userLifeProfile,
+  lightDayActive = false,
+  onToggleLightDay,
 }: HabitsHealthViewProps) {
   const [todayIso] = useState(() => toLocalIsoDate());
   const [matrixRange, setMatrixRange] = useState<MatrixRange>('14');
   const [habitOptionsOpen, setHabitOptionsOpen] = useState(false);
   const [insightsOpen, setInsightsOpen] = useState(false);
+  const [optimisticDone, setOptimisticDone] = useState<Record<string, boolean>>({});
   const [deleteTarget, setDeleteTarget] = useState<{ kind: 'habit' | 'health'; id: string; title: string } | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
+  const starterAction = useMemo(
+    () => buildRoomStarterAction('habits', userLifeProfile),
+    [userLifeProfile]
+  );
 
   const recentDays = useMemo(() => {
     const count = matrixRange === '28' ? 28 : 14;
@@ -185,21 +197,26 @@ export function HabitsHealthView({
         title={activeTab === 'habits' ? 'Habits & Routines' : 'Health & Training'}
         description={
           activeTab === 'habits'
-            ? 'Cycle cells Completed → Missed → Unlogged. Unknown days remain neutral and never distort your score.'
+            ? 'Tap once to log today. Blank days stay neutral and never break your progress.'
             : 'Track training blocks, recovery notes, nutrition cues, and linked fitness actions.'
         }
         actions={
-          hideTabs ? undefined : (
-            <SlidingPillTabs
-              layoutId="forma-habits-tab-pill"
-              value={activeTab}
-              onChange={onChangeTab}
-              options={[
-                { id: 'habits', label: 'Habit Matrix', icon: Activity },
-                { id: 'health', label: 'Health & Fitness', icon: HeartPulse },
-              ]}
-            />
-          )
+          <div className="flex flex-wrap items-center gap-2">
+            {activeTab === 'habits' && onToggleLightDay && (
+              <LightDaySwitch active={lightDayActive} onToggle={onToggleLightDay} />
+            )}
+            {!hideTabs && (
+              <SlidingPillTabs
+                layoutId="forma-habits-tab-pill"
+                value={activeTab}
+                onChange={onChangeTab}
+                options={[
+                  { id: 'habits', label: 'Habit Matrix', icon: Activity },
+                  { id: 'health', label: 'Health & Fitness', icon: HeartPulse },
+                ]}
+              />
+            )}
+          </div>
         }
       />
 
@@ -259,28 +276,48 @@ export function HabitsHealthView({
               )}
             </SpotlightCard>
 
-            {/* 1-Tap Today's Check-in */}
+            {/* 1-Tap Today's Check-in (optimistic instant flip, narrows to 1 core habit on Light Day) */}
             {habits.length > 0 && (
-              <SpotlightCard className="p-4 sm:p-5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                    Today&apos;s Check-in
-                  </p>
-                  <span className="font-mono text-[10px] text-ink-muted tabular-nums">
-                    {habits.filter((h) => h.completedDates.includes(todayIso)).length}/{habits.length} done today
-                  </span>
+              <RoomCard className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <RoomMetaLine
+                    items={[
+                      lightDayActive ? 'Light Day check-in' : "Today's check-in",
+                      lightDayActive
+                        ? '1 core habit shown'
+                        : `${habits.filter((h) => (h.id in optimisticDone ? optimisticDone[h.id] : h.completedDates.includes(todayIso))).length}/${habits.length} done today`,
+                    ]}
+                  />
+                  {lightDayActive && habits.length > 1 && (
+                    <span className="text-xs text-ink-muted">
+                      {habits.length - 1} other habit{habits.length - 1 === 1 ? '' : 's'} resting quietly
+                    </span>
+                  )}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                  {habits.map((h) => {
-                    const done = h.completedDates.includes(todayIso);
+                  {(lightDayActive ? habits.slice(0, 1) : habits).map((h) => {
+                    const done =
+                      h.id in optimisticDone
+                        ? optimisticDone[h.id]
+                        : h.completedDates.includes(todayIso);
                     const streak = computeHabitStreak(h.completedDates, todayIso);
                     return (
                       <button
                         key={h.id}
                         type="button"
-                        onClick={() => void onCycleHabitDate(h.id, todayIso, 'toggle')}
+                        onClick={() => {
+                          const nextVal = !done;
+                          setOptimisticDone((prev) => ({ ...prev, [h.id]: nextVal }));
+                          void onCycleHabitDate(h.id, todayIso, 'toggle').finally(() => {
+                            setOptimisticDone((prev) => {
+                              const copy = { ...prev };
+                              delete copy[h.id];
+                              return copy;
+                            });
+                          });
+                        }}
                         className={cn(
-                          'min-h-[48px] px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-2.5 text-left transition-[transform,colors] duration-150 active:scale-[0.97] cursor-pointer',
+                          'min-h-[52px] px-4 py-3 rounded-2xl border flex items-center justify-between gap-2.5 text-left transition-[transform,colors] duration-150 active:scale-[0.98] cursor-pointer',
                           done
                             ? 'bg-accent text-accent-ink border-accent'
                             : 'bg-canvas text-ink border-rule hover:border-rule-strong',
@@ -305,33 +342,30 @@ export function HabitsHealthView({
                     );
                   })}
                 </div>
-              </SpotlightCard>
+              </RoomCard>
             )}
 
             {/* Tri-State Matrix with 14d / 28d toggle & Daily Completion Sparkbar */}
             {habits.length === 0 ? (
               <div data-tour="habit-matrix">
                 <EmptyState
-                  title="No habits tracked yet"
-                  description="Add a habit above or click a calm starter routine below to open your rolling matrix."
+                  title={starterAction.title}
+                  description={starterAction.description}
                   action={
-                    <div className="flex flex-wrap justify-center gap-2">
-                      {[
-                        { title: '20m Deep Reading', category: 'Learning', cue: 'After morning coffee' },
-                        { title: '15m Outside Walk', category: 'Health', cue: 'After lunch' },
-                        { title: 'Plan Next 3 Actions', category: 'Focus', cue: 'Before closing laptop' },
-                      ].map((preset) => (
-                        <Button
-                          key={preset.title}
-                          variant="outline"
-                          size="sm"
-                          onClick={() => void handleAddHabit(preset)}
-                        >
-                          <Plus className="w-3 h-3" />
-                          {preset.title}
-                        </Button>
-                      ))}
-                    </div>
+                    <Button
+                      size="sm"
+                      className="min-h-[44px] px-5 rounded-full"
+                      onClick={() =>
+                        void handleAddHabit({
+                          title: starterAction.presetTitle,
+                          category: starterAction.category || 'Daily',
+                          cue: starterAction.cue || '',
+                        })
+                      }
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      {starterAction.ctaLabel}
+                    </Button>
                   }
                 />
               </div>
@@ -407,13 +441,13 @@ export function HabitsHealthView({
                                   <button
                                     type="button"
                                     onClick={() => void onCycleHabitDate(h.id, iso, 'tri')}
-                                    aria-label={`${h.title} on ${iso}: ${isDone ? 'completed' : isMissed ? 'missed' : 'unlogged'}`}
+                                    aria-label={`${h.title} on ${iso}: ${isDone ? 'completed' : isMissed ? 'skipped' : 'unlogged'}`}
                                     className={cn(
-                                      'w-7 h-7 rounded-lg inline-flex items-center justify-center border transition-[transform,colors] duration-150 hover:scale-[1.08] active:scale-[0.82] cursor-pointer',
+                                      'w-8 h-8 rounded-lg inline-flex items-center justify-center border transition-[transform,colors] duration-150 hover:scale-[1.06] active:scale-[0.88] cursor-pointer',
                                       isDone
                                         ? 'bg-accent text-accent-ink border-accent'
                                         : isMissed
-                                        ? 'bg-danger/15 text-danger border-danger/40'
+                                        ? 'bg-surface-muted text-ink-secondary border-rule-strong'
                                         : 'bg-canvas text-transparent border-rule hover:border-rule-strong'
                                     )}
                                   >
@@ -471,11 +505,11 @@ export function HabitsHealthView({
                   </table>
                 </div>
 
-                <p className="pt-3 border-t border-rule font-mono text-[10px] text-ink-muted flex flex-wrap items-center gap-4">
+                <p className="pt-3 border-t border-rule text-xs text-ink-muted flex flex-wrap items-center gap-4">
                   <span>Legend:</span>
-                  <span className="inline-flex items-center gap-1"><span className="w-3 h-3 rounded bg-accent inline-block" /> Completed</span>
-                  <span className="inline-flex items-center gap-1"><span className="w-3 h-3 rounded bg-danger/25 border border-danger/40 inline-block" /> Missed</span>
-                  <span className="inline-flex items-center gap-1"><span className="w-3 h-3 rounded bg-canvas border border-rule inline-block" /> Unlogged (neutral)</span>
+                  <span className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-accent inline-block" /> Done</span>
+                  <span className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-surface-muted border border-rule-strong inline-block" /> Skipped</span>
+                  <span className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-canvas border border-rule inline-block" /> Unlogged (neutral)</span>
                 </p>
               </SpotlightCard>
               </div>

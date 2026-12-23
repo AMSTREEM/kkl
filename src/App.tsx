@@ -29,7 +29,21 @@ import {
   viewToDestination,
   writeLocalEnvironmentConfig,
 } from './core/environment';
-import { buildSeededTemplates } from './core/lifeProfile';
+import {
+  buildSeededTemplates,
+  isLightDayActive,
+  recordWorkspaceVisit,
+  resolveRhythmTimeWindow,
+  shouldShowFreshStart,
+} from './core/lifeProfile';
+import {
+  readDismissedRhythmKey,
+  readHandledMissedHabitIds,
+  readMissedDismissedIso,
+  writeDismissedRhythmKey,
+  writeHandledMissedHabitIds,
+  writeMissedDismissedIso,
+} from './lib/osLocalStore';
 import { generateSafeId } from './core/osValidation';
 import { toLocalIsoDate } from './core/osEngine';
 import {
@@ -170,6 +184,17 @@ function FormaOrynApp() {
   const [aiMounted, setAiMounted] = useState(false);
   const [architectMounted, setArchitectMounted] = useState(false);
   const [tourMounted, setTourMounted] = useState(false);
+  const [sessionLastActiveIso, setSessionLastActiveIso] = useState<string | undefined>(undefined);
+  const [localDismissedRhythmKey, setLocalDismissedRhythmKey] = useState<string | undefined>(undefined);
+  const [localMissedDismissedIso, setLocalMissedDismissedIso] = useState<string | undefined>(undefined);
+  const [handledMissedHabitIds, setHandledMissedHabitIds] = useState<string[]>([]);
+  const [currentHour, setCurrentHour] = useState<number>(() => new Date().getHours());
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setCurrentHour(new Date().getHours());
+    }, 60_000 * 5);
+    return () => window.clearInterval(id);
+  }, []);
   if (aiOpen && !aiMounted) setAiMounted(true);
   if (architectOpen && !architectMounted) setArchitectMounted(true);
   if (tourOpen && !tourMounted) setTourMounted(true);
@@ -177,6 +202,7 @@ function FormaOrynApp() {
   const aiUndoMapRef = useRef<Record<string, () => Promise<boolean>>>({});
   const prevOwnerRef = useRef<string | null>(null);
   const pendingInterviewRef = useRef(false);
+  const recordedLastActiveOwnerRef = useRef<string | null>(null);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -282,6 +308,16 @@ function FormaOrynApp() {
       const resolvedEnv = readLocalEnvironmentConfig(effectiveUid, os.profile);
       environmentConfigRef.current = resolvedEnv;
       setEnvironmentConfig(resolvedEnv);
+      setSessionLastActiveIso(resolvedEnv.lastActiveIso);
+      const todayKey = toLocalIsoDate();
+      setLocalDismissedRhythmKey(
+        readDismissedRhythmKey(effectiveUid) ?? resolvedEnv.dismissedRhythmKey
+      );
+      setLocalMissedDismissedIso(
+        readMissedDismissedIso(effectiveUid) ?? resolvedEnv.missedDismissedIso
+      );
+      setHandledMissedHabitIds(readHandledMissedHabitIds(effectiveUid, todayKey));
+      recordedLastActiveOwnerRef.current = null;
       const preferredView = resolvedEnv.architectCompleted
         ? PRIMARY_DESTINATIONS.find((d) => d.id === resolvedEnv.defaultDestination)?.defaultView || 'command'
         : 'command';
@@ -339,7 +375,14 @@ function FormaOrynApp() {
 
   const persistEnvironmentPatch = useCallback(
     async (
-      patch: ApplyEnvironmentPatch & { markArchitectSkipped?: boolean }
+      patch: ApplyEnvironmentPatch & {
+        markArchitectSkipped?: boolean;
+        lightDayIso?: string | null;
+        freshStartDismissedIso?: string | null;
+        lastActiveIso?: string | null;
+        dismissedRhythmKey?: string | null;
+        missedDismissedIso?: string | null;
+      }
     ): Promise<boolean> => {
       const next = applyEnvironmentPatch(environmentConfigRef.current, patch);
       environmentConfigRef.current = next;
@@ -427,14 +470,97 @@ function FormaOrynApp() {
     [pushToast]
   );
 
+  const currentDayIso = toLocalIsoDate();
+  const openTasksCount = os.tasks.filter((t) => t.status !== 'done').length;
+  const lightDayActive = isLightDayActive(environmentConfig.lightDayIso, currentDayIso);
+  const freshStartState = shouldShowFreshStart(
+    sessionLastActiveIso,
+    environmentConfig.freshStartDismissedIso,
+    currentDayIso,
+    openTasksCount
+  );
+  const activeMoment = resolveRhythmTimeWindow(
+    environmentConfig.userLifeProfile,
+    currentHour
+  );
+
+  // Record today's visit locally once per session when no Fresh Start prompt needs to stay visible.
+  useEffect(() => {
+    if (!os.authReady || os.loadingCloud || os.mode === 'landing' || showLandingOverride) return;
+    const ownerKey = `${os.mode}:${effectiveUid}:${currentDayIso}`;
+    if (recordedLastActiveOwnerRef.current === ownerKey) return;
+    if (freshStartState.show) return;
+    if (environmentConfigRef.current.lastActiveIso === currentDayIso) {
+      recordedLastActiveOwnerRef.current = ownerKey;
+      return;
+    }
+    recordedLastActiveOwnerRef.current = ownerKey;
+    void persistEnvironmentPatch({ lastActiveIso: currentDayIso });
+  }, [
+    os.authReady,
+    os.loadingCloud,
+    os.mode,
+    showLandingOverride,
+    effectiveUid,
+    currentDayIso,
+    freshStartState.show,
+    persistEnvironmentPatch,
+  ]);
+
+  // Track room visits strictly in local browser storage for gentle weekly adaptation suggestions.
+  useEffect(() => {
+    if (!os.authReady || os.loadingCloud || os.mode === 'landing' || showLandingOverride) return;
+    recordWorkspaceVisit(effectiveUid, activeView, currentDayIso);
+  }, [os.authReady, os.loadingCloud, os.mode, showLandingOverride, effectiveUid, activeView, currentDayIso]);
+
+  const handleToggleLightDay = useCallback(() => {
+    const currentlyActive = isLightDayActive(environmentConfigRef.current.lightDayIso, currentDayIso);
+    void persistEnvironmentPatch({ lightDayIso: currentlyActive ? null : currentDayIso });
+    pushToast(
+      currentlyActive
+        ? 'Full rhythm restored for today.'
+        : 'Light Day on — narrowed to 1 habit and 1 priority until tomorrow.',
+      'neutral'
+    );
+  }, [persistEnvironmentPatch, pushToast, currentDayIso]);
+
+  const handleDismissFreshStart = useCallback(() => {
+    setSessionLastActiveIso(currentDayIso);
+    void persistEnvironmentPatch({
+      freshStartDismissedIso: currentDayIso,
+      lastActiveIso: currentDayIso,
+    });
+    pushToast('Fresh start ready — take today at your own pace.', 'neutral');
+  }, [persistEnvironmentPatch, pushToast, currentDayIso]);
+
+  const handlePickFreshStartTask = useCallback(
+    (taskId: string) => {
+      const target = os.tasks.find((t) => t.id === taskId);
+      setSessionLastActiveIso(currentDayIso);
+      void persistEnvironmentPatch({
+        freshStartDismissedIso: currentDayIso,
+        lastActiveIso: currentDayIso,
+      });
+      if (target) {
+        void os.updateTask({ ...target, dueDate: currentDayIso, priority: 'now' });
+        pushToast(`Picked for today: ${target.title}`, 'positive');
+      }
+    },
+    [os, persistEnvironmentPatch, pushToast, currentDayIso]
+  );
+
   const handleSetTaskStatusWithFeedback = useCallback(
     async (id: string, status: TaskStatus) => {
       const ok = await os.setTaskStatus(id, status);
       if (ok && status === 'done') {
+        if (environmentConfigRef.current.lastActiveIso !== currentDayIso) {
+          setSessionLastActiveIso(currentDayIso);
+          void persistEnvironmentPatch({ lastActiveIso: currentDayIso });
+        }
         emitFeedbackToast('taskCompleted');
       }
     },
-    [os, emitFeedbackToast]
+    [os, emitFeedbackToast, persistEnvironmentPatch, currentDayIso]
   );
 
   const handleToggleHabitWithFeedback = useCallback(
@@ -444,21 +570,91 @@ function FormaOrynApp() {
       const wasDone = prevDates.includes(iso);
       const ok = await os.cycleHabitDate(habitId, iso, 'toggle');
       if (ok && !wasDone) {
+        if (environmentConfigRef.current.lastActiveIso !== currentDayIso) {
+          setSessionLastActiveIso(currentDayIso);
+          void persistEnvironmentPatch({ lastActiveIso: currentDayIso });
+        }
         const nextDates = [...prevDates, iso];
         const streak = computeHabitStreak(nextDates, iso);
         emitFeedbackToast(isHabitMilestoneCount(streak) ? 'habitMilestone' : 'habitLogged');
       }
     },
-    [os, emitFeedbackToast]
+    [os, emitFeedbackToast, persistEnvironmentPatch, currentDayIso]
+  );
+
+  const handleDismissRhythmCard = useCallback(
+    (key: string) => {
+      setLocalDismissedRhythmKey(key);
+      writeDismissedRhythmKey(effectiveUid, key);
+      void persistEnvironmentPatch({ dismissedRhythmKey: key });
+    },
+    [effectiveUid, persistEnvironmentPatch]
+  );
+
+  const handleDismissMissedCard = useCallback(
+    (iso: string) => {
+      setLocalMissedDismissedIso(iso);
+      writeMissedDismissedIso(effectiveUid, iso);
+      void persistEnvironmentPatch({ missedDismissedIso: iso });
+    },
+    [effectiveUid, persistEnvironmentPatch]
+  );
+
+  const handleSkipMissedHabit = useCallback(
+    (habitId: string) => {
+      setHandledMissedHabitIds((prev) => {
+        const next = prev.includes(habitId) ? prev : [...prev, habitId];
+        writeHandledMissedHabitIds(effectiveUid, currentDayIso, next);
+        return next;
+      });
+    },
+    [effectiveUid, currentDayIso]
   );
 
   const handleRescheduleTask = useCallback(
     async (task: TaskItem, nextDueDate: string) => {
       const ok = await os.updateTask({ ...task, dueDate: nextDueDate });
-      if (ok) pushToast(`Moved to ${nextDueDate}.`, 'neutral');
+      if (ok) {
+        pushToast(
+          nextDueDate === currentDayIso
+            ? `Moved to today.`
+            : nextDueDate
+            ? `Moved to ${nextDueDate}.`
+            : `Parked for later.`,
+          'neutral'
+        );
+      }
+      return ok;
+    },
+    [os, pushToast, currentDayIso]
+  );
+
+  const handleDropTask = useCallback(
+    async (taskId: string) => {
+      const ok = await os.deleteTask(taskId);
+      if (ok) pushToast('Item dropped cleanly.', 'neutral');
       return ok;
     },
     [os, pushToast]
+  );
+
+  const handleMoveAllMissedToToday = useCallback(
+    async (tasksToMove: TaskItem[], habitIdsToClear: string[]) => {
+      if (tasksToMove.length > 0) {
+        await Promise.all(
+          tasksToMove.map((t) => os.updateTask({ ...t, dueDate: currentDayIso }))
+        );
+      }
+      if (habitIdsToClear.length > 0) {
+        setHandledMissedHabitIds((prev) => {
+          const next = Array.from(new Set([...prev, ...habitIdsToClear]));
+          writeHandledMissedHabitIds(effectiveUid, currentDayIso, next);
+          return next;
+        });
+      }
+      pushToast('Moved missed items to today.', 'positive');
+    },
+    [os, effectiveUid, currentDayIso, pushToast]
   );
 
   const handleLowerTaskPriority = useCallback(
@@ -1656,6 +1852,19 @@ function FormaOrynApp() {
                   onRetrySync={handleRetryEnvironmentSync}
                   onRescheduleTask={handleRescheduleTask}
                   onLowerTaskPriority={handleLowerTaskPriority}
+                  lightDayActive={lightDayActive}
+                  onToggleLightDay={handleToggleLightDay}
+                  dismissedRhythmKey={localDismissedRhythmKey ?? environmentConfig.dismissedRhythmKey}
+                  onDismissRhythmCard={handleDismissRhythmCard}
+                  missedDismissedIso={localMissedDismissedIso ?? environmentConfig.missedDismissedIso}
+                  onDismissMissedCard={handleDismissMissedCard}
+                  handledMissedHabitIds={handledMissedHabitIds}
+                  onSkipMissedHabit={handleSkipMissedHabit}
+                  onDropTask={handleDropTask}
+                  onMoveAllMissedToToday={handleMoveAllMissedToToday}
+                  freshStartDays={freshStartState.show ? freshStartState.daysAway : 0}
+                  onPickFreshStartTask={handlePickFreshStartTask}
+                  onDismissFreshStart={handleDismissFreshStart}
                 />
               )}
 
@@ -1664,6 +1873,7 @@ function FormaOrynApp() {
                   vault={os.vault}
                   pageState={os.pagination.vault}
                   focusedRecordId={focusedRecord?.view === 'inbox' ? focusedRecord.id : null}
+                  userLifeProfile={environmentConfig.userLifeProfile}
                   onLoadMore={() => void os.loadMoreCollection('vault')}
                   onCreateInbox={os.createVaultEntry}
                   onUpdateVault={(next) => os.updateVaultEntry(next, false)}
@@ -1728,6 +1938,9 @@ function FormaOrynApp() {
                   onDeleteHabit={os.deleteHabit}
                   onCreateVaultEntry={os.createVaultEntry}
                   onDeleteVaultEntry={os.deleteVaultEntry}
+                  userLifeProfile={environmentConfig.userLifeProfile}
+                  lightDayActive={lightDayActive}
+                  onToggleLightDay={handleToggleLightDay}
                 />
               )}
 
@@ -1804,6 +2017,7 @@ function FormaOrynApp() {
 
               {activeView === 'reset' && (
                 <ReviewView
+                  ownerId={effectiveUid}
                   doneIds={os.profile.weeklyResetDoneIds}
                   onToggleStep={os.toggleWeeklyResetStep}
                   reflection={os.profile.weeklyReflection}
@@ -1812,6 +2026,8 @@ function FormaOrynApp() {
                   tasks={os.tasks}
                   habits={os.habits}
                   events={os.events}
+                  userLifeProfile={environmentConfig.userLifeProfile}
+                  onOpenArchitect={() => handleOpenArchitect('customise')}
                 />
               )}
 
@@ -1920,6 +2136,9 @@ function FormaOrynApp() {
                 activeView={activeView}
                 config={environmentConfig}
                 userLifeProfile={environmentConfig.userLifeProfile}
+                lightDayActive={lightDayActive}
+                freshStartActive={freshStartState.show}
+                activeMoment={activeMoment}
                 contextSummary={aiContextSummary}
                 auditLog={aiAuditLog}
                 onUndoAuditEntry={handleUndoAuditEntry}
@@ -2032,6 +2251,7 @@ function FormaOrynApp() {
                 onClose={() => setGuideOpen(false)}
                 simpleMode={simpleMode}
                 enabledModules={os.profile.enabledModules}
+                userLifeProfile={environmentConfig.userLifeProfile}
                 completedStepIds={onboarding.completedStepIds}
                 tourCompleted={onboarding.completed}
                 hasPausedProgress={hasPausedProgress}

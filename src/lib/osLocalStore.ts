@@ -111,3 +111,74 @@ export function resetPreviewOsWorkspace(): OsWorkspaceData {
   savePreviewOsWorkspace(clean);
   return clean;
 }
+
+const safeOwnerKey = (ownerId: string) =>
+  (ownerId || 'preview').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || 'preview';
+
+export function readDismissedRhythmKey(ownerId: string): string | undefined {
+  try {
+    const v = localStorage.getItem(`forma.dismissedRhythm.v1.${safeOwnerKey(ownerId)}`);
+    if (v && /^\d{4}-\d{2}-\d{2}:(morning|midday|evening)$/.test(v)) return v;
+  } catch {
+    // ignore storage errors
+  }
+  return undefined;
+}
+
+export function writeDismissedRhythmKey(ownerId: string, key: string): void {
+  try {
+    if (!key) {
+      localStorage.removeItem(`forma.dismissedRhythm.v1.${safeOwnerKey(ownerId)}`);
+    } else {
+      localStorage.setItem(`forma.dismissedRhythm.v1.${safeOwnerKey(ownerId)}`, key);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function readMissedDismissedIso(ownerId: string): string | undefined {
+  try {
+    const v = localStorage.getItem(`forma.missedDismissedIso.v1.${safeOwnerKey(ownerId)}`);
+    if (v && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  } catch {
+    // ignore storage errors
+  }
+  return undefined;
+}
+
+export function writeMissedDismissedIso(ownerId: string, iso: string): void {
+  try {
+    if (!iso) {
+      localStorage.removeItem(`forma.missedDismissedIso.v1.${safeOwnerKey(ownerId)}`);
+    } else {
+      localStorage.setItem(`forma.missedDismissedIso.v1.${safeOwnerKey(ownerId)}`, iso);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function readHandledMissedHabitIds(ownerId: string, todayIso: string): string[] {
+  try {
+    const raw = localStorage.getItem(`forma.handledMissedHabits.v1.${safeOwnerKey(ownerId)}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { date?: string; ids?: unknown };
+    if (parsed.date !== todayIso || !Array.isArray(parsed.ids)) return [];
+    return parsed.ids.filter((id): id is string => typeof id === 'string');
+  } catch {
+    return [];
+  }
+}
+
+export function writeHandledMissedHabitIds(ownerId: string, todayIso: string, ids: string[]): void {
+  try {
+    const unique = Array.from(new Set(ids)).slice(0, 100);
+    localStorage.setItem(
+      `forma.handledMissedHabits.v1.${safeOwnerKey(ownerId)}`,
+      JSON.stringify({ date: todayIso, ids: unique })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}

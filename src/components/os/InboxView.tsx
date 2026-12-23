@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowRight, BookOpen, ChevronDown, ChevronUp, FolderKanban, Plus, Trash2 } from 'lucide-react';
-import { CollectionPageState, ProjectOrGoal, TaskItem, VaultEntry } from '../../types/os';
+import { CollectionPageState, ProjectOrGoal, TaskItem, UserLifeProfile, VaultEntry } from '../../types/os';
 import { toLocalIsoDate } from '../../core/osEngine';
-import { SpotlightCard, TACTILE_SPRING } from '../MotionPrimitives';
-import { ConfirmActionDialog, EmptyState, LoadMoreBar, SectionHeading } from './OsPrimitives';
+import { buildRoomStarterAction } from '../../core/lifeProfile';
+import { ConfirmActionDialog, EmptyState, LoadMoreBar, RoomCard, RoomMetaLine, SectionHeading } from './OsPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { cn } from '../../lib/utils';
@@ -13,6 +13,7 @@ interface InboxViewProps {
   vault: VaultEntry[];
   pageState: CollectionPageState;
   focusedRecordId?: string | null;
+  userLifeProfile?: UserLifeProfile;
   onLoadMore: () => void;
   onCreateInbox: (input: Omit<VaultEntry, 'id' | 'ownerId'>) => Promise<{ ok: boolean; entry: VaultEntry }>;
   onUpdateVault: (next: VaultEntry) => void;
@@ -21,10 +22,13 @@ interface InboxViewProps {
   onPromoteToProject: (input: Omit<ProjectOrGoal, 'id' | 'ownerId'>) => Promise<boolean>;
 }
 
+const QUIET_TRANSITION = { duration: 0.16, ease: [0.16, 1, 0.3, 1] as const };
+
 export function InboxView({
   vault,
   pageState,
   focusedRecordId,
+  userLifeProfile,
   onLoadMore,
   onCreateInbox,
   onUpdateVault,
@@ -36,71 +40,111 @@ export function InboxView({
   const [body, setBody] = useState('');
   const [contextOpen, setContextOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [optimisticItems, setOptimisticItems] = useState<VaultEntry[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
 
-  const items = useMemo(
+  const starterAction = useMemo(
+    () => buildRoomStarterAction('inbox', userLifeProfile),
+    [userLifeProfile]
+  );
+
+  const persistedItems = useMemo(
     () => vault.filter((v) => v.status === 'to_review' || v.kind === 'inbox'),
     [vault]
   );
 
-  const handleQuickAdd = async () => {
-    const clean = title.trim();
-    if (!clean || adding) return;
-    setAdding(true);
+  const items = useMemo(() => {
+    const existingIds = new Set(persistedItems.map((i) => i.id));
+    return [...optimisticItems.filter((o) => !existingIds.has(o.id)), ...persistedItems];
+  }, [optimisticItems, persistedItems]);
+
+  const handleQuickAdd = async (presetTitle?: string) => {
+    const clean = (presetTitle ?? title).trim();
+    if (!clean) return;
+    const cleanBody = presetTitle ? '' : body.trim();
+    const todayIso = toLocalIsoDate();
+    const tempId = `temp-inbox-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const draftEntry: VaultEntry = {
+      id: tempId,
+      ownerId: 'local',
+      kind: 'inbox',
+      title: clean,
+      body: cleanBody,
+      topic: 'Inbox',
+      areaId: 'knowledge',
+      favorite: false,
+      status: 'to_review',
+      createdDate: todayIso,
+    };
+
+    // Instant optimistic update on very first tap
+    setOptimisticItems((prev) => [draftEntry, ...prev]);
+    if (!presetTitle) {
+      setTitle('');
+      setBody('');
+    }
+
     try {
       const res = await onCreateInbox({
         kind: 'inbox',
         title: clean,
-        body: body.trim(),
+        body: cleanBody,
         topic: 'Inbox',
         areaId: 'knowledge',
         favorite: false,
         status: 'to_review',
-        createdDate: toLocalIsoDate(),
+        createdDate: todayIso,
       });
-      if (!res.ok) return;
-      setTitle('');
-      setBody('');
+      if (!res.ok) {
+        if (!presetTitle) {
+          setTitle(clean);
+          setBody(cleanBody);
+        }
+      }
     } finally {
-      setAdding(false);
+      setOptimisticItems((prev) => prev.filter((o) => o.id !== tempId));
     }
   };
 
   return (
-    <div>
+    <div className="space-y-5">
       <SectionHeading
         eyebrow="Capture & Triage"
         title="Inbox"
-        description="Process unrouted thoughts into executable tasks, structured projects, or permanent vault references."
+        description="Give passing thoughts a calm landing spot, then promote them into tasks, projects, or notes whenever you are ready."
         actions={
-          <span className="px-3 py-1.5 rounded-full bg-surface border border-rule font-mono text-xs text-ink-secondary tabular-nums">
-            {items.length} awaiting triage
-          </span>
+          <RoomMetaLine
+            items={[`${items.length} awaiting triage`]}
+            className="text-sm"
+          />
         }
       />
 
-      <div data-tour="inbox-capture" className="mb-5">
-        <SpotlightCard className="p-5 md:p-6">
+      <div data-tour="inbox-capture">
+        <RoomCard>
           <div className="flex flex-col sm:flex-row gap-2.5">
             <Input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && void handleQuickAdd()}
               placeholder="Drop anything on your mind & press Enter…"
-              className="flex-1"
+              className="flex-1 min-h-[44px]"
               aria-label="New inbox item title"
             />
-            <Button onClick={() => void handleQuickAdd()} disabled={!title.trim() || adding}>
+            <Button
+              onClick={() => void handleQuickAdd()}
+              disabled={!title.trim()}
+              className="min-h-[44px] px-5 shrink-0"
+            >
               <Plus className="w-3.5 h-3.5" />
-              {adding ? 'Saving…' : 'Add to Inbox'}
+              Add to Inbox
             </Button>
           </div>
           <div className="mt-2.5">
             <button
               type="button"
               onClick={() => setContextOpen((v) => !v)}
-              className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink cursor-pointer"
+              className="min-h-[36px] inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink cursor-pointer"
             >
               {contextOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
               {contextOpen ? 'Hide note or link' : 'Add note or link (optional)'}
@@ -110,138 +154,154 @@ export function InboxView({
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
                 placeholder="Optional note or URL…"
-                className="mt-2 text-xs"
+                className="mt-2 text-xs min-h-[44px]"
                 aria-label="New inbox item context"
               />
             )}
           </div>
-        </SpotlightCard>
+        </RoomCard>
       </div>
 
       {items.length === 0 ? (
         <EmptyState
-          title="Your Inbox is clear"
-          description="Use Inbox to unload thoughts, ideas, and reminders before deciding where they belong. Drop something above or press C anywhere, then turn it into a task, project, or Vault note later."
+          title={starterAction.title}
+          description={starterAction.description}
+          action={
+            <Button
+              size="sm"
+              variant="outline"
+              className="min-h-[44px] px-5 rounded-full"
+              onClick={() => void handleQuickAdd(starterAction.presetTitle)}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {starterAction.ctaLabel}
+            </Button>
+          }
         />
       ) : (
         <div className="space-y-3">
           <AnimatePresence initial={false}>
-            {items.map((item) => (
-              <motion.div
-                key={item.id}
-                layout
-                initial={{ opacity: 0, y: 10, scale: 0.985 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, x: 24, scale: 0.97, transition: { duration: 0.18 } }}
-                transition={TACTILE_SPRING}
-              >
-                <SpotlightCard
-                  hoverLift
-                  className={cn('p-5', focusedRecordId === item.id && 'ring-2 ring-accent')}
+            {items.map((item) => {
+              const isOptimistic = item.id.startsWith('temp-inbox-');
+              return (
+                <motion.div
+                  key={item.id}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={QUIET_TRANSITION}
                 >
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase text-ink-muted">
-                        <span>{item.kind}</span>
-                        <span>·</span>
-                        <span>{item.createdDate}</span>
-                        {item.topic && (
-                          <>
-                            <span>·</span>
-                            <span>{item.topic}</span>
-                          </>
+                  <RoomCard
+                    className={cn(
+                      'p-5',
+                      focusedRecordId === item.id && 'ring-2 ring-accent',
+                      isOptimistic && 'opacity-80'
+                    )}
+                  >
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <RoomMetaLine
+                          items={[
+                            isOptimistic ? 'Saving' : item.kind,
+                            item.createdDate,
+                            item.topic || undefined,
+                          ]}
+                        />
+                        <h2 className="mt-1 font-display text-base font-semibold text-ink">{item.title}</h2>
+                        {item.body && (
+                          <p className="mt-1 text-xs text-ink-secondary line-clamp-2 leading-relaxed">
+                            {item.body}
+                          </p>
                         )}
                       </div>
-                      <h2 className="mt-1 font-display text-base font-semibold text-ink">{item.title}</h2>
-                      {item.body && (
-                        <p className="mt-1 text-xs text-ink-secondary line-clamp-2 leading-relaxed">
-                          {item.body}
-                        </p>
-                      )}
-                    </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={busyId === item.id}
-                        onClick={async () => {
-                          if (busyId === item.id) return;
-                          setBusyId(item.id);
-                          try {
-                            const ok = await onPromoteToTask({
-                              title: item.title,
-                              domain: item.areaId === 'business_agency' ? 'agency' : item.areaId === 'studies' ? 'student' : 'life',
-                              status: 'todo',
-                              priority: 'normal',
-                              dueDate: '',
-                              areaId: item.areaId || 'personal_dev',
-                              isExam: false,
-                              notes: item.body,
-                            });
-                            if (!ok) return;
-                            onUpdateVault({ ...item, status: 'archived', kind: 'note' });
-                          } finally {
-                            setBusyId(null);
-                          }
-                        }}
-                      >
-                        <ArrowRight className="w-3 h-3" />
-                        To Task
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={busyId === item.id}
-                        onClick={async () => {
-                          if (busyId === item.id) return;
-                          setBusyId(item.id);
-                          try {
-                            const ok = await onPromoteToProject({
-                              kind: 'project',
-                              title: item.title,
-                              purpose: item.body,
-                              successCriteria: '',
-                              domain: item.areaId === 'business_agency' ? 'agency' : item.areaId === 'studies' ? 'student' : 'life',
-                              areaId: item.areaId || 'personal_dev',
-                              quarter: 'Q1',
-                              status: 'in_progress',
-                              actionSteps: ['Define scope'],
-                              dueDate: '',
-                            });
-                            if (!ok) return;
-                            onUpdateVault({ ...item, status: 'archived', kind: 'note' });
-                          } finally {
-                            setBusyId(null);
-                          }
-                        }}
-                      >
-                        <FolderKanban className="w-3 h-3" />
-                        To Project
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={busyId === item.id}
-                        onClick={() => onUpdateVault({ ...item, kind: 'note', status: 'active' })}
-                      >
-                        <BookOpen className="w-3 h-3" />
-                        To Vault
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-ink-muted hover:text-danger"
-                        aria-label={`Delete ${item.title}`}
-                        onClick={() => setDeleteTarget({ id: item.id, title: item.title })}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="min-h-[44px] px-3.5"
+                          disabled={busyId === item.id || isOptimistic}
+                          onClick={async () => {
+                            if (busyId === item.id || isOptimistic) return;
+                            setBusyId(item.id);
+                            try {
+                              const ok = await onPromoteToTask({
+                                title: item.title,
+                                domain: item.areaId === 'business_agency' ? 'agency' : item.areaId === 'studies' ? 'student' : 'life',
+                                status: 'todo',
+                                priority: 'normal',
+                                dueDate: '',
+                                areaId: item.areaId || 'personal_dev',
+                                isExam: false,
+                                notes: item.body,
+                              });
+                              if (!ok) return;
+                              onUpdateVault({ ...item, status: 'archived', kind: 'note' });
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
+                        >
+                          <ArrowRight className="w-3.5 h-3.5" />
+                          To Task
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="min-h-[44px] px-3.5"
+                          disabled={busyId === item.id || isOptimistic}
+                          onClick={async () => {
+                            if (busyId === item.id || isOptimistic) return;
+                            setBusyId(item.id);
+                            try {
+                              const ok = await onPromoteToProject({
+                                kind: 'project',
+                                title: item.title,
+                                purpose: item.body,
+                                successCriteria: '',
+                                domain: item.areaId === 'business_agency' ? 'agency' : item.areaId === 'studies' ? 'student' : 'life',
+                                areaId: item.areaId || 'personal_dev',
+                                quarter: 'Q1',
+                                status: 'in_progress',
+                                actionSteps: ['Define scope'],
+                                dueDate: '',
+                              });
+                              if (!ok) return;
+                              onUpdateVault({ ...item, status: 'archived', kind: 'note' });
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
+                        >
+                          <FolderKanban className="w-3.5 h-3.5" />
+                          To Project
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="min-h-[44px] px-3.5"
+                          disabled={busyId === item.id || isOptimistic}
+                          onClick={() => onUpdateVault({ ...item, kind: 'note', status: 'active' })}
+                        >
+                          <BookOpen className="w-3.5 h-3.5" />
+                          To Vault
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-11 w-11 text-ink-muted hover:text-danger"
+                          disabled={isOptimistic}
+                          aria-label={`Delete ${item.title}`}
+                          onClick={() => setDeleteTarget({ id: item.id, title: item.title })}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      </div>
                     </div>
-                  </div>
-                </SpotlightCard>
-              </motion.div>
-            ))}
+                  </RoomCard>
+                </motion.div>
+              );
+            })}
           </AnimatePresence>
         </div>
       )}

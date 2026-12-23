@@ -33,8 +33,11 @@ import {
 } from '../../types/os';
 import { isCapabilityEnabled, isOverviewSectionVisible } from '../../core/environment';
 import {
+  buildRhythmCardKey,
   getDailyPriorityCap,
+  isRhythmCardDismissed,
   resolveBottleneckTip,
+  resolveGreetingForRhythm,
   resolveRhythmCheckInCard,
 } from '../../core/lifeProfile';
 import {
@@ -62,7 +65,7 @@ import {
   PendingSyncBanner,
   TourInviteBanner,
 } from './LoadingAndEmptyStates';
-import { MiniRing } from './OsPrimitives';
+import { LightDaySwitch, MiniRing, RoomCard, RoomMetaLine } from './OsPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
@@ -113,6 +116,19 @@ interface OverviewViewProps {
   onRetrySync?: () => Promise<void>;
   onRescheduleTask?: (task: TaskItem, nextDueDate: string) => Promise<boolean>;
   onLowerTaskPriority?: (task: TaskItem) => Promise<boolean>;
+  lightDayActive?: boolean;
+  onToggleLightDay?: () => void;
+  dismissedRhythmKey?: string;
+  onDismissRhythmCard?: (key: string) => void;
+  missedDismissedIso?: string;
+  onDismissMissedCard?: (iso: string) => void;
+  handledMissedHabitIds?: string[];
+  onSkipMissedHabit?: (habitId: string) => void;
+  onDropTask?: (taskId: string) => Promise<boolean>;
+  onMoveAllMissedToToday?: (tasksToMove: TaskItem[], habitIdsToClear: string[]) => Promise<void>;
+  freshStartDays?: number;
+  onPickFreshStartTask?: (taskId: string) => void;
+  onDismissFreshStart?: () => void;
 }
 
 type FocusMode = 'focus' | 'short' | 'long';
@@ -510,7 +526,17 @@ export const OverviewView = memo(function OverviewView({
   retryingSync = false,
   onRetrySync,
   onRescheduleTask,
-  onLowerTaskPriority,
+  onLowerTaskPriority: _onLowerTaskPriority,
+  lightDayActive = false,
+  onToggleLightDay,
+  dismissedRhythmKey,
+  onDismissRhythmCard,
+  missedDismissedIso,
+  onDismissMissedCard,
+  handledMissedHabitIds = [],
+  onSkipMissedHabit,
+  onDropTask,
+  onMoveAllMissedToToday,
 }: OverviewViewProps) {
   const todayIso = toLocalIsoDate();
   const monthPrefix = todayIso.slice(0, 7);
@@ -524,14 +550,15 @@ export const OverviewView = memo(function OverviewView({
   const [showAllPriorities, setShowAllPriorities] = useState(false);
   const [greetingHour] = useState(() => new Date().getHours());
   const effectiveLifeProfile = userLifeProfile ?? environmentConfig?.userLifeProfile;
-  const dailyPriorityCap = getDailyPriorityCap(effectiveLifeProfile);
+  const basePriorityCap = getDailyPriorityCap(effectiveLifeProfile);
+  const dailyPriorityCap = lightDayActive ? 1 : basePriorityCap;
   const rhythmCard = useMemo(
     () => resolveRhythmCheckInCard(effectiveLifeProfile, greetingHour),
     [effectiveLifeProfile, greetingHour]
   );
   const bottleneckTip = useMemo(
-    () => resolveBottleneckTip(effectiveLifeProfile),
-    [effectiveLifeProfile]
+    () => (lightDayActive ? 'Light Day is on — showing 1 priority and 1 core habit. Nothing is deleted.' : resolveBottleneckTip(effectiveLifeProfile)),
+    [effectiveLifeProfile, lightDayActive]
   );
   const onFocusStartedRef = useRef(onFocusStarted);
 
@@ -562,16 +589,29 @@ export const OverviewView = memo(function OverviewView({
   const agencyMetrics = useMemo(() => calculateAgencyMetrics(clients), [clients]);
   const finSummary = useMemo(() => calculateFinanceSummary(finance, monthPrefix), [finance, monthPrefix]);
 
-  const openTasks = useMemo(() => tasks.filter((t) => t.status !== 'done'), [tasks]);
-  const overdueTasks = useMemo(
-    () => openTasks.filter((t) => Boolean(t.dueDate) && t.dueDate < todayIso),
-    [openTasks, todayIso]
-  );
-  const tomorrowIso = useMemo(() => {
+  const yesterdayIso = useMemo(() => {
     const d = new Date(`${todayIso}T12:00:00`);
-    d.setDate(d.getDate() + 1);
+    d.setDate(d.getDate() - 1);
     return toLocalIsoDate(d);
   }, [todayIso]);
+
+  const [localDismissedRhythmKey, setLocalDismissedRhythmKey] = useState<string | undefined>(undefined);
+  const [localMissedDismissedIso, setLocalMissedDismissedIso] = useState<string | undefined>(undefined);
+  const [localHandledHabitIds, setLocalHandledHabitIds] = useState<string[]>([]);
+  const [busyMissedId, setBusyMissedId] = useState<string | null>(null);
+  const [movingAllMissed, setMovingAllMissed] = useState(false);
+
+  const effectiveDismissedRhythmKey = localDismissedRhythmKey ?? dismissedRhythmKey;
+  const effectiveMissedDismissedIso = localMissedDismissedIso ?? missedDismissedIso;
+
+  const openTasks = useMemo(() => tasks.filter((t) => t.status !== 'done'), [tasks]);
+  const overdueTasks = useMemo(
+    () =>
+      openTasks
+        .filter((t) => Boolean(t.dueDate) && t.dueDate < todayIso)
+        .sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
+    [openTasks, todayIso]
+  );
 
   const sortedOpenTasks = useMemo(
     () =>
@@ -611,6 +651,22 @@ export const OverviewView = memo(function OverviewView({
 
   const goodHabits = useMemo(() => habits.filter((h) => h.polarity === 'good'), [habits]);
   const habitsEnabled = environmentConfig ? isCapabilityEnabled(environmentConfig, 'habits') : true;
+  const handledHabitSet = useMemo(
+    () => new Set([...handledMissedHabitIds, ...localHandledHabitIds]),
+    [handledMissedHabitIds, localHandledHabitIds]
+  );
+  const missedHabits = useMemo(() => {
+    if (!habitsEnabled) return [];
+    return goodHabits.filter((h) => {
+      const startIso = h.trackingStartDate || (h.createdAt ? h.createdAt.slice(0, 10) : '');
+      if (!startIso || startIso > yesterdayIso) return false;
+      if (h.completedDates.includes(yesterdayIso)) return false;
+      if ((h.missedDates ?? []).includes(yesterdayIso)) return false;
+      if (h.completedDates.includes(todayIso)) return false;
+      if (handledHabitSet.has(h.id)) return false;
+      return true;
+    });
+  }, [habitsEnabled, goodHabits, yesterdayIso, todayIso, handledHabitSet]);
   const showAcademics = environmentConfig
     ? isCapabilityEnabled(environmentConfig, 'academics')
     : isModuleEnabled(enabledModules, 'academics');
@@ -686,8 +742,10 @@ export const OverviewView = memo(function OverviewView({
     return 'lg:col-span-6';
   };
 
-  const greeting =
-    greetingHour < 12 ? 'Good morning' : greetingHour < 18 ? 'Good afternoon' : 'Good evening';
+  const greeting = useMemo(
+    () => resolveGreetingForRhythm(greetingHour, effectiveLifeProfile),
+    [greetingHour, effectiveLifeProfile]
+  );
 
   const todayFormatted = useMemo(
     () =>
@@ -772,57 +830,310 @@ export const OverviewView = memo(function OverviewView({
           : []),
       ].slice(0, 3);
 
+  const totalMissedCount = overdueTasks.length + missedHabits.length;
+  const showMissedCard =
+    !hideChecklist &&
+    !showTourInvite &&
+    effectiveMissedDismissedIso !== todayIso &&
+    totalMissedCount > 0;
+  const rhythmCardKey = rhythmCard ? buildRhythmCardKey(todayIso, rhythmCard.moment) : '';
+  const showRhythmCard =
+    Boolean(rhythmCard) &&
+    !hideChecklist &&
+    !showTourInvite &&
+    !showMissedCard &&
+    !isRhythmCardDismissed(effectiveDismissedRhythmKey, todayIso, rhythmCard!.moment);
+
+  // Strict single-banner priority at the top of OverviewView:
+  // (1) active Onboarding Tour / Tour invite
+  // (2) "From yesterday & earlier" when unhandled missed items exist
+  // (3) dismissible rhythm card if not yet dismissed for `${todayIso}:${slot}`
+  // (4) otherwise setup banner, checklist, or quiet sync retry if needed
+  const topSlot:
+    | 'none'
+    | 'tour_invite'
+    | 'missed'
+    | 'rhythm'
+    | 'setup'
+    | 'checklist'
+    | 'sync' = hideChecklist
+    ? 'none'
+    : showTourInvite && onStartTailoredTour && onDismissTourInvite
+    ? 'tour_invite'
+    : showMissedCard
+    ? 'missed'
+    : showRhythmCard
+    ? 'rhythm'
+    : showSetupBanner && onOpenArchitect && onDismissSetupInvite
+    ? 'setup'
+    : showChecklist
+    ? 'checklist'
+    : syncPending && onRetrySync
+    ? 'sync'
+    : 'none';
+
+  const handleDismissRhythm = () => {
+    if (!rhythmCardKey) return;
+    setLocalDismissedRhythmKey(rhythmCardKey);
+    onDismissRhythmCard?.(rhythmCardKey);
+  };
+
+  const handleDismissMissed = () => {
+    setLocalMissedDismissedIso(todayIso);
+    onDismissMissedCard?.(todayIso);
+  };
+
+  const handleSkipHabit = (habitId: string) => {
+    setLocalHandledHabitIds((prev) => (prev.includes(habitId) ? prev : [...prev, habitId]));
+    onSkipMissedHabit?.(habitId);
+  };
+
+  const handleMoveAllMissed = async () => {
+    if (movingAllMissed) return;
+    setMovingAllMissed(true);
+    try {
+      const habitIds = missedHabits.map((h) => h.id);
+      if (onMoveAllMissedToToday) {
+        await onMoveAllMissedToToday(overdueTasks, habitIds);
+      } else if (onRescheduleTask) {
+        await Promise.all(overdueTasks.map((t) => onRescheduleTask(t, todayIso)));
+      }
+      if (habitIds.length > 0) {
+        setLocalHandledHabitIds((prev) => Array.from(new Set([...prev, ...habitIds])));
+      }
+    } finally {
+      setMovingAllMissed(false);
+    }
+  };
+
+  const quietAnchorCue = rhythmCard?.anchors[0] ?? null;
+
   return (
     <div className="space-y-5">
-      {/* Honest pending cloud sync banner */}
-      {syncPending && onRetrySync && (
-        <PendingSyncBanner syncing={retryingSync} onRetry={() => void onRetrySync()} />
-      )}
-
-      {/* Single calm invitation banner (never stacked with checklist) */}
-      {showTourInvite && onStartTailoredTour && onDismissTourInvite && (
+      {/* Strict single-banner slot above Today hero */}
+      {topSlot === 'tour_invite' && onStartTailoredTour && onDismissTourInvite && (
         <TourInviteBanner
           onStartTour={onStartTailoredTour}
           onDismiss={onDismissTourInvite}
         />
       )}
 
-      {showSetupBanner && onOpenArchitect && onDismissSetupInvite && (
+      {topSlot === 'missed' && (
+        <RoomCard className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <RoomMetaLine
+                items={[
+                  'From yesterday & earlier',
+                  `${totalMissedCount} item${totalMissedCount === 1 ? '' : 's'}`,
+                ]}
+              />
+              <h2 className="font-display text-lg font-semibold tracking-[-0.02em] text-ink">
+                Unfinished items ready to sort
+              </h2>
+              <p className="text-sm text-ink-secondary max-w-[60ch]">
+                Decide what moves forward today, waits for later, or drops off cleanly.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {(overdueTasks.length > 0 || missedHabits.length > 0) && (
+                <Button
+                  size="sm"
+                  disabled={movingAllMissed}
+                  onClick={() => void handleMoveAllMissed()}
+                  className="rounded-full min-h-[44px] px-4"
+                >
+                  Move all to today
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleDismissMissed}
+                className="rounded-full min-h-[44px] px-4"
+              >
+                Dismiss for today
+              </Button>
+            </div>
+          </div>
+
+          <div className="divide-y divide-rule/70">
+            {overdueTasks.map((t) => {
+              const isBusy = busyMissedId === t.id;
+              return (
+                <div
+                  key={`task-${t.id}`}
+                  className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-ink truncate">{t.title}</p>
+                    <RoomMetaLine items={['Task', `Scheduled ${t.dueDate}`]} className="mt-0.5 text-[11px]" />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {onRescheduleTask && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={async () => {
+                            setBusyMissedId(t.id);
+                            try {
+                              await onRescheduleTask(t, todayIso);
+                            } finally {
+                              setBusyMissedId(null);
+                            }
+                          }}
+                          className="min-h-[44px] px-3.5 rounded-full border border-rule-strong bg-canvas text-xs font-medium text-ink hover:bg-surface-muted transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          Today
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={async () => {
+                            setBusyMissedId(t.id);
+                            try {
+                              await onRescheduleTask(t, '');
+                            } finally {
+                              setBusyMissedId(null);
+                            }
+                          }}
+                          className="min-h-[44px] px-3.5 rounded-full border border-rule bg-surface text-xs text-ink-secondary hover:text-ink hover:border-rule-strong transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          Later
+                        </button>
+                      </>
+                    )}
+                    {onDropTask && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setBusyMissedId(t.id);
+                          try {
+                            await onDropTask(t.id);
+                          } finally {
+                            setBusyMissedId(null);
+                          }
+                        }}
+                        className="min-h-[44px] px-3.5 rounded-full border border-rule text-xs text-ink-muted hover:text-ink hover:border-rule-strong transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        Drop
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {missedHabits.map((h) => (
+              <div
+                key={`habit-${h.id}`}
+                className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-ink truncate">{h.title}</p>
+                  <RoomMetaLine items={['Habit', 'From yesterday']} className="mt-0.5 text-[11px]" />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleHabitToday(h.id, yesterdayIso);
+                      handleSkipHabit(h.id);
+                    }}
+                    className="min-h-[44px] px-3.5 rounded-full border border-rule-strong bg-canvas text-xs font-medium text-ink hover:bg-surface-muted transition-colors cursor-pointer"
+                  >
+                    Did it
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleHabitToday(h.id, todayIso);
+                      handleSkipHabit(h.id);
+                    }}
+                    className="min-h-[44px] px-3.5 rounded-full border border-rule bg-surface text-xs text-ink-secondary hover:text-ink hover:border-rule-strong transition-colors cursor-pointer"
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSkipHabit(h.id)}
+                    className="min-h-[44px] px-3.5 rounded-full border border-rule text-xs text-ink-muted hover:text-ink hover:border-rule-strong transition-colors cursor-pointer"
+                  >
+                    Skip
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </RoomCard>
+      )}
+
+      {topSlot === 'rhythm' && rhythmCard && (
+        <RoomCard className="space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="min-w-0 space-y-1">
+              <RoomMetaLine items={[rhythmCard.eyebrow, rhythmCard.energyNote]} />
+              <p className="font-display text-lg font-semibold tracking-[-0.02em] text-ink">
+                {rhythmCard.headline}
+              </p>
+              <p className="text-sm text-ink-secondary max-w-[62ch]">
+                {rhythmCard.body}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Button
+                size="sm"
+                onClick={() => onNavigate(rhythmCard.actionView)}
+                className="rounded-full min-h-[44px] px-5"
+              >
+                {rhythmCard.actionLabel}
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleDismissRhythm}
+                className="rounded-full min-h-[44px] px-4"
+              >
+                Got it
+              </Button>
+              <button
+                type="button"
+                onClick={handleDismissRhythm}
+                aria-label={`Dismiss ${rhythmCard.eyebrow}`}
+                className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-ink-muted hover:text-ink hover:bg-canvas transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {quietAnchorCue && (
+            <button
+              type="button"
+              onClick={() => onNavigate(quietAnchorCue.view)}
+              className="pt-2.5 border-t border-rule w-full flex items-center justify-between gap-2 text-left text-xs text-ink-secondary hover:text-ink transition-colors cursor-pointer min-h-[44px]"
+            >
+              <span className="truncate">
+                <span className="font-medium text-ink">{quietAnchorCue.label}</span>
+                <span className="text-ink-muted"> · {quietAnchorCue.detail}</span>
+              </span>
+              <ArrowUpRight className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+            </button>
+          )}
+        </RoomCard>
+      )}
+
+      {topSlot === 'setup' && onOpenArchitect && onDismissSetupInvite && (
         <PersonalSetupBanner
           onStartSetup={onOpenArchitect}
           onDismiss={onDismissSetupInvite}
         />
       )}
 
-      {/* Personalized check-in rhythm & peak energy window highlight */}
-      {rhythmCard && !showSetupBanner && !showTourInvite && (
-        <SpotlightCard className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="min-w-0 space-y-0.5">
-            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-              {rhythmCard.eyebrow}
-            </p>
-            <p className="text-sm font-medium text-ink">
-              {rhythmCard.headline}
-            </p>
-            <p className="text-xs text-ink-secondary">
-              {rhythmCard.body}
-              {rhythmCard.energyNote ? ` · ${rhythmCard.energyNote}` : ''}
-            </p>
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => onNavigate(rhythmCard.actionView)}
-            className="shrink-0 rounded-full min-h-[38px]"
-          >
-            {rhythmCard.actionLabel}
-            <ArrowUpRight className="w-3.5 h-3.5" />
-          </Button>
-        </SpotlightCard>
-      )}
-
-      {/* Dismissible 3-step Getting Started checklist for new accounts */}
-      {showChecklist && (
+      {topSlot === 'checklist' && (
           <SpotlightCard className="p-5 md:p-6 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
@@ -883,66 +1194,8 @@ export const OverviewView = memo(function OverviewView({
           </SpotlightCard>
       )}
 
-      {/* Calm past-due check-in with constructive next actions */}
-      {overdueTasks.length > 0 && (onRescheduleTask || onLowerTaskPriority) && (
-          <SpotlightCard className="p-4 sm:p-5 flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                  Past due · {overdueTasks.length} item{overdueTasks.length === 1 ? '' : 's'}
-                </p>
-                <p className="text-xs text-ink-secondary mt-0.5">
-                  {(environmentConfig?.feedbackTone || 'gentle') === 'direct'
-                    ? 'Decide what happens next for overdue items.'
-                    : (environmentConfig?.feedbackTone || 'gentle') === 'quiet'
-                    ? 'Past-due items ready to sort.'
-                    : 'Plans shift — move anything that no longer fits today.'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigate('tasks')}
-                className="text-xs font-medium text-ink hover:underline underline-offset-4 cursor-pointer min-h-[36px] inline-flex items-center"
-              >
-                Review all
-              </button>
-            </div>
-            <div className="divide-y divide-rule/70">
-              {overdueTasks.slice(0, 3).map((t) => (
-                <div
-                  key={t.id}
-                  className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-ink truncate">{t.title}</p>
-                    <p className="font-mono text-[10px] text-ink-muted mt-0.5">
-                      Due {t.dueDate}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {onRescheduleTask && (
-                      <button
-                        type="button"
-                        onClick={() => void onRescheduleTask(t, tomorrowIso)}
-                        className="min-h-[38px] px-3.5 rounded-full border border-rule bg-canvas text-[11px] font-medium text-ink hover:border-rule-strong transition-colors cursor-pointer"
-                      >
-                        Move to tomorrow
-                      </button>
-                    )}
-                    {onLowerTaskPriority && t.priority !== 'normal' && t.priority !== 'quick' && (
-                      <button
-                        type="button"
-                        onClick={() => void onLowerTaskPriority(t)}
-                        className="min-h-[38px] px-3.5 rounded-full border border-rule text-[11px] text-ink-secondary hover:text-ink hover:border-rule-strong transition-colors cursor-pointer"
-                      >
-                        Lower priority
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </SpotlightCard>
+      {topSlot === 'sync' && onRetrySync && (
+        <PendingSyncBanner syncing={retryingSync} onRetry={() => void onRetrySync()} />
       )}
 
       {/* Row 1: Calm Hero Today Anchor + Focus Studio */}
@@ -956,23 +1209,27 @@ export const OverviewView = memo(function OverviewView({
               className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full opacity-[0.09] forma-ambient-sheen bg-[radial-gradient(circle,var(--forma-invert-ink),transparent_68%)]"
             />
 
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-invert-muted">
-                  {todayFormatted}
-                  {' · '}
-                  {greeting}
-                </p>
-                <h1 className="mt-1.5 font-display text-4xl md:text-5xl font-semibold tracking-[-0.045em] text-invert-ink leading-none">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="min-w-0 flex-1">
+                <RoomMetaLine inverted items={[todayFormatted, greeting]} />
+                <h1 className="mt-1.5 font-display text-4xl md:text-5xl font-semibold tracking-[-0.04em] text-invert-ink leading-none text-balance">
                   Today.
                 </h1>
-                <p className="mt-2.5 text-sm text-invert-muted">
-                  {displayName} — {daily.tasksCompletedToday}/{daily.tasksTotalToday} priority actions
-                  {habitsEnabled ? ` & ${daily.habitsCompletedToday}/${daily.habitsTotal} daily habits` : ''} complete.
+                <p className="mt-2.5 text-sm text-invert-muted leading-relaxed">
+                  {lightDayActive
+                    ? `${displayName} — Light Day is active. One priority and one core habit is plenty today.`
+                    : `${displayName} — ${daily.tasksCompletedToday}/${daily.tasksTotalToday} priority actions${habitsEnabled ? ` and ${daily.habitsCompletedToday}/${daily.habitsTotal} daily habits` : ''} complete.`}
                 </p>
               </div>
-              <div className="shrink-0">
-                <MiniRing percent={daily.overallPercent} size={78} stroke={6} inverted />
+              <div className="flex items-center gap-3 shrink-0">
+                {onToggleLightDay && (
+                  <LightDaySwitch
+                    active={lightDayActive}
+                    onToggle={onToggleLightDay}
+                    inverted
+                  />
+                )}
+                <MiniRing percent={daily.overallPercent} size={74} stroke={6} inverted />
               </div>
             </div>
 
@@ -1185,14 +1442,14 @@ export const OverviewView = memo(function OverviewView({
                           <p className="text-xs text-ink-muted leading-relaxed max-w-[30ch] mx-auto">
                             Small daily actions build consistency over time. Start with one simple habit you want to keep.
                           </p>
-                          <Button variant="outline" size="sm" onClick={() => onNavigate('habits')}>
+                          <Button variant="outline" size="sm" onClick={() => onNavigate('habits')} className="min-h-[44px] px-4">
                             <Plus className="w-3.5 h-3.5" />
                             Track a habit
                           </Button>
                         </div>
                       ) : (
                         <ul className="space-y-2">
-                          {goodHabits.slice(0, 5).map((h) => {
+                          {goodHabits.slice(0, lightDayActive ? 1 : 5).map((h) => {
                             const done = h.completedDates.includes(todayIso);
                             const streak = computeHabitStreak(h.completedDates, todayIso);
                             return (
@@ -1201,20 +1458,20 @@ export const OverviewView = memo(function OverviewView({
                                   type="button"
                                   onClick={() => onToggleHabitToday(h.id, todayIso)}
                                   className={cn(
-                                    'w-full flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 min-h-[44px] text-left transition-[transform,colors] active:scale-[0.97] cursor-pointer',
+                                    'w-full flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 min-h-[48px] text-left transition-[transform,colors] duration-150 active:scale-[0.98] cursor-pointer',
                                     done
                                       ? 'bg-accent text-accent-ink border-accent'
                                       : 'bg-canvas text-ink border-rule hover:border-rule-strong'
                                   )}
                                 >
-                                  <span className="flex items-center gap-2 min-w-0">
+                                  <span className="flex items-center gap-2.5 min-w-0">
                                     <span
                                       className={cn(
-                                        'w-4 h-4 rounded-md border flex items-center justify-center shrink-0',
+                                        'w-5 h-5 rounded-md border flex items-center justify-center shrink-0',
                                         done ? 'border-accent-ink/60 bg-accent-ink/15' : 'border-rule-strong'
                                       )}
                                     >
-                                      <AnimatedCheck checked={done} className="w-2.5 h-2.5" />
+                                      <AnimatedCheck checked={done} className="w-3 h-3" />
                                     </span>
                                     <span className="text-xs font-medium truncate">{h.title}</span>
                                   </span>
@@ -1226,6 +1483,11 @@ export const OverviewView = memo(function OverviewView({
                             );
                           })}
                         </ul>
+                      )}
+                      {lightDayActive && goodHabits.length > 1 && (
+                        <p className="mt-3 text-xs text-ink-muted">
+                          {goodHabits.length - 1} other habit{goodHabits.length - 1 === 1 ? '' : 's'} resting quietly today.
+                        </p>
                       )}
                     </SpotlightCard>
                   </div>

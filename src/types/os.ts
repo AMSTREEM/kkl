@@ -133,6 +133,11 @@ export interface EnvironmentConfig {
   understandingSummary?: string;
   suggestedWorkflows?: string[];
   userLifeProfile?: UserLifeProfile;
+  lightDayIso?: string;
+  freshStartDismissedIso?: string;
+  lastActiveIso?: string;
+  dismissedRhythmKey?: string;
+  missedDismissedIso?: string;
   syncPending?: boolean;
   updatedAt: string;
 }

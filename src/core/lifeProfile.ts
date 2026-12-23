@@ -973,101 +973,242 @@ export function buildSeededTemplates(profile: UserLifeProfile): SeededTemplateIt
   return items.slice(0, 8);
 }
 
-export function buildLifeProfileAiContext(profile?: UserLifeProfile | null): string {
-  if (!profile || profile.selectedAreas.length === 0) return '';
+export function buildLifeProfileAiContext(
+  profile?: UserLifeProfile | null,
+  dailyState?: { lightDay?: boolean; activeMoment?: CheckInMomentId; freshStart?: boolean }
+): string {
   const lines: string[] = [];
-  const areas = profile.selectedAreas.map((id) => getAreaMeta(id).label).join(', ');
-  lines.push(`Selected life areas: ${areas}`);
-  if (profile.primaryAreas.length > 0) {
-    lines.push(
-      `Primary season focus: ${profile.primaryAreas.map((id) => getAreaMeta(id).label).join(', ')}`
-    );
+  if (profile && profile.selectedAreas.length > 0) {
+    const areas = profile.selectedAreas.map((id) => getAreaMeta(id).label).join(', ');
+    lines.push(`Selected life areas: ${areas}`);
+    if (profile.primaryAreas.length > 0) {
+      lines.push(
+        `Primary season focus: ${profile.primaryAreas.map((id) => getAreaMeta(id).label).join(', ')}`
+      );
+    }
+    if (profile.focusTags.length > 0) {
+      lines.push(
+        `Focus tags: ${profile.focusTags
+          .map((id) => FOCUS_TAG_CATALOG.find((t) => t.id === id)?.label || id)
+          .join(', ')}`
+      );
+    }
+    if (profile.bottleneck) {
+      lines.push(
+        `Main consistency bottleneck: ${BOTTLENECK_OPTIONS.find((o) => o.id === profile.bottleneck)?.label || profile.bottleneck}`
+      );
+    }
+    if (profile.rhythm.checkInMoments.length > 0) {
+      lines.push(`Preferred check-ins: ${profile.rhythm.checkInMoments.join(', ')}`);
+    }
+    if (profile.rhythm.energyWindow) {
+      lines.push(
+        `Peak energy window: ${ENERGY_WINDOW_OPTIONS.find((o) => o.id === profile.rhythm.energyWindow)?.label || profile.rhythm.energyWindow}`
+      );
+    }
   }
-  if (profile.focusTags.length > 0) {
-    lines.push(
-      `Focus tags: ${profile.focusTags
-        .map((id) => FOCUS_TAG_CATALOG.find((t) => t.id === id)?.label || id)
-        .join(', ')}`
-    );
+  if (dailyState?.activeMoment) {
+    lines.push(`Current rhythm window: ${dailyState.activeMoment}`);
   }
-  if (profile.bottleneck) {
-    lines.push(
-      `Main consistency bottleneck: ${BOTTLENECK_OPTIONS.find((o) => o.id === profile.bottleneck)?.label || profile.bottleneck}`
-    );
+  if (dailyState?.lightDay) {
+    lines.push('Light Day mode is active: keep suggestions calm and narrowed to 1 core habit and 1 priority.');
   }
-  if (profile.rhythm.checkInMoments.length > 0) {
-    lines.push(`Preferred check-ins: ${profile.rhythm.checkInMoments.join(', ')}`);
-  }
-  if (profile.rhythm.energyWindow) {
-    lines.push(
-      `Peak energy window: ${ENERGY_WINDOW_OPTIONS.find((o) => o.id === profile.rhythm.energyWindow)?.label || profile.rhythm.energyWindow}`
-    );
+  if (dailyState?.freshStart) {
+    lines.push('User is returning after a gap: offer one small, guilt-free step to restart gently.');
   }
   return lines.join('\n');
 }
 
+export interface DailyAnchorCue {
+  id: string;
+  label: string;
+  detail: string;
+  view: WorkspaceView;
+}
+
 export interface RhythmCheckInPrompt {
   moment: CheckInMomentId;
+  naturalMoment: CheckInMomentId;
   eyebrow: string;
   headline: string;
   body: string;
   energyNote: string | null;
   actionLabel: string;
   actionView: WorkspaceView;
+  anchors: DailyAnchorCue[];
+}
+
+/**
+ * Resolves morning / midday / evening window shifted dynamically around the user's
+ * peak energy window (early risers shift earlier; late-night builders shift later).
+ */
+export function resolveRhythmTimeWindow(
+  profile: UserLifeProfile | undefined | null,
+  hour: number
+): CheckInMomentId {
+  const energy = profile?.rhythm?.energyWindow;
+  const h = Number.isFinite(hour) ? Math.max(0, Math.min(23, Math.floor(hour))) : 12;
+
+  if (energy === 'early_morning') {
+    if (h < 11) return 'morning';
+    if (h < 16) return 'midday';
+    return 'evening';
+  }
+  if (energy === 'afternoon') {
+    if (h < 12) return 'morning';
+    if (h < 18) return 'midday';
+    return 'evening';
+  }
+  if (energy === 'late_night') {
+    if (h < 13) return 'morning';
+    if (h < 20) return 'midday';
+    return 'evening';
+  }
+  if (h < 12) return 'morning';
+  if (h < 17) return 'midday';
+  return 'evening';
+}
+
+export function resolveGreetingForRhythm(
+  hour: number,
+  profile?: UserLifeProfile | null
+): string {
+  const moment = resolveRhythmTimeWindow(profile, hour);
+  if (moment === 'morning') return 'Good morning';
+  if (moment === 'midday') return 'Good afternoon';
+  return 'Good evening';
+}
+
+/**
+ * Builds flexible daily anchors from focusTags and bottleneck instead of forcing
+ * a rigid 9-to-5 schedule.
+ */
+export function resolveDailyAnchors(
+  profile?: UserLifeProfile | null
+): DailyAnchorCue[] {
+  if (!profile) return [];
+  const anchors: DailyAnchorCue[] = [];
+  if (profile.focusTags.includes('faith')) {
+    anchors.push({
+      id: 'faith',
+      label:
+        profile.areaConfigs.faithPractice === 'evening_gratitude'
+          ? 'Evening gratitude window'
+          : profile.areaConfigs.faithPractice === 'weekly_study'
+          ? 'Quiet study & reflection'
+          : 'Prayer & grounding window',
+      detail: 'Unrushed pause whenever it fits today',
+      view: 'habits',
+    });
+  }
+  if (profile.focusTags.includes('study')) {
+    anchors.push({
+      id: 'study',
+      label: 'Flexible study block',
+      detail: 'One focused block at your natural pace',
+      view: 'student',
+    });
+  }
+  if (profile.focusTags.includes('family')) {
+    anchors.push({
+      id: 'family',
+      label: 'Presence & check-in',
+      detail: 'Keep space open for people who matter',
+      view: 'contacts',
+    });
+  }
+  if (profile.focusTags.includes('finances')) {
+    anchors.push({
+      id: 'finances',
+      label: 'Calm money check-in',
+      detail: 'Quick look at one recurring item or balance',
+      view: 'finance',
+    });
+  }
+  if (profile.bottleneck === 'shifting_schedule' && anchors.length < 3) {
+    anchors.push({
+      id: 'flex',
+      label: 'Flexible day buffer',
+      detail: 'Shift blocks freely as the day changes',
+      view: 'calendar',
+    });
+  }
+  if (profile.bottleneck === 'low_energy' && anchors.length < 3) {
+    anchors.push({
+      id: 'rest',
+      label: 'Protected rest pause',
+      detail: 'Short reset beats pushing through fatigue',
+      view: 'habits',
+    });
+  }
+  return anchors.slice(0, 3);
 }
 
 export function resolveRhythmCheckInCard(
   profile: UserLifeProfile | undefined | null,
   hour: number
 ): RhythmCheckInPrompt | null {
-  if (!profile || profile.rhythm.checkInMoments.length === 0) return null;
-  const moments = profile.rhythm.checkInMoments;
+  const naturalMoment = resolveRhythmTimeWindow(profile, hour);
+  const moments = profile?.rhythm?.checkInMoments ?? [];
   const activeMoment: CheckInMomentId =
-    hour < 12
-      ? moments.includes('morning') ? 'morning' : moments[0]
-      : hour < 17
-      ? moments.includes('midday') ? 'midday' : moments[0]
-      : moments.includes('evening') ? 'evening' : moments[0];
+    moments.length === 0
+      ? naturalMoment
+      : moments.includes(naturalMoment)
+      ? naturalMoment
+      : moments[0];
 
   const energyNote =
-    profile.rhythm.energyWindow === 'early_morning'
-      ? 'Peak energy: Early morning — protect your first focus window.'
-      : profile.rhythm.energyWindow === 'afternoon'
-      ? 'Peak energy: Afternoon — save deep work for midday onward.'
-      : profile.rhythm.energyWindow === 'late_night'
-      ? 'Peak energy: Late night — leave evenings clear for calm deep focus.'
+    profile?.rhythm?.energyWindow === 'early_morning'
+      ? 'Peak window: Early morning — shifted earlier for your rhythm'
+      : profile?.rhythm?.energyWindow === 'afternoon'
+      ? 'Peak window: Afternoon — deep focus fits midday onward'
+      : profile?.rhythm?.energyWindow === 'late_night'
+      ? 'Peak window: Late night — evenings stay open for calm focus'
       : null;
+
+  const anchors = resolveDailyAnchors(profile);
+  const primaryArea = profile?.primaryAreas?.[0];
+  const primaryView = primaryArea ? getAreaMeta(primaryArea).defaultView : undefined;
 
   if (activeMoment === 'morning') {
     return {
       moment: 'morning',
+      naturalMoment,
       eyebrow: 'Morning plan',
-      headline: 'Pick what truly moves today forward.',
-      body: 'Choose up to your top priorities before stepping into messages or noise.',
+      headline: 'Choose what truly matters today.',
+      body:
+        profile?.bottleneck === 'overwhelm'
+          ? 'Keep today gentle — start with one anchor before opening the rest.'
+          : 'Set a calm direction before stepping into messages or noise.',
       energyNote,
-      actionLabel: 'Open Tasks',
-      actionView: 'tasks',
+      actionLabel: primaryArea ? `Open ${getAreaMeta(primaryArea).shortLabel}` : 'Open Tasks',
+      actionView: primaryView ?? 'tasks',
+      anchors,
     };
   }
   if (activeMoment === 'midday') {
     return {
       moment: 'midday',
+      naturalMoment,
       eyebrow: 'Midday reset',
-      headline: 'Take two minutes to clear the afternoon.',
-      body: 'Drop anything that no longer fits and protect one calm block for what remains.',
+      headline: 'Pause briefly and lighten the rest of the day.',
+      body: 'Release anything that no longer fits and protect one clear next window.',
       energyNote,
-      actionLabel: 'Open Calendar',
+      actionLabel: 'Review schedule',
       actionView: 'calendar',
+      anchors,
     };
   }
   return {
     moment: 'evening',
-    eyebrow: 'Evening review',
+    naturalMoment,
+    eyebrow: 'Evening close',
     headline: 'Close today gently.',
     body: 'Note one small win, offload lingering thoughts, and give tomorrow a lighter start.',
     energyNote,
     actionLabel: 'Open Review',
     actionView: 'reset',
+    anchors,
   };
 }
 
@@ -1078,10 +1219,375 @@ export function resolveBottleneckTip(profile?: UserLifeProfile | null): string |
     case 'forgetting':
       return 'Anchor one tiny daily cue to a routine you already do automatically.';
     case 'shifting_schedule':
-      return 'Keep plans flexible — move unfinished items forward without friction.';
+      return 'Plans shift — move unfinished items forward without friction.';
     case 'low_energy':
       return 'Start with a 5-minute or quick-win action to build gentle momentum.';
     default:
       return null;
   }
+}
+
+export function buildRhythmCardKey(todayIso: string, slot: CheckInMomentId): string {
+  return `${todayIso}:${slot}`;
+}
+
+export function isRhythmCardDismissed(
+  dismissedKey: string | undefined | null,
+  todayIso: string,
+  slot: CheckInMomentId
+): boolean {
+  if (!dismissedKey) return false;
+  return dismissedKey === buildRhythmCardKey(todayIso, slot);
+}
+
+/**
+ * Light Day automatically resets at the start of the next local calendar day.
+ */
+export function isLightDayActive(lightDayIso: string | undefined | null, todayIso: string): boolean {
+  return Boolean(lightDayIso && lightDayIso === todayIso);
+}
+
+function diffIsoDays(fromIso: string, toIso: string): number {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fromIso) || !/^\d{4}-\d{2}-\d{2}$/.test(toIso)) return 0;
+  const fromMs = new Date(`${fromIso}T12:00:00`).getTime();
+  const toMs = new Date(`${toIso}T12:00:00`).getTime();
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return 0;
+  return Math.round((toMs - fromMs) / 86_400_000);
+}
+
+/**
+ * Detects when a user returns after missing 1 or more full calendar days
+ * (lastActiveIso <= today - 2 days), without guilt or red overdue alerts.
+ */
+export function shouldShowFreshStart(
+  lastActiveIso: string | undefined | null,
+  freshStartDismissedIso: string | undefined | null,
+  todayIso: string,
+  openItemsCount: number
+): { show: boolean; daysAway: number } {
+  if (!lastActiveIso || openItemsCount <= 0) return { show: false, daysAway: 0 };
+  if (freshStartDismissedIso === todayIso) return { show: false, daysAway: 0 };
+  const diff = diffIsoDays(lastActiveIso, todayIso);
+  if (diff >= 2) {
+    return { show: true, daysAway: diff };
+  }
+  return { show: false, daysAway: 0 };
+}
+
+export interface RoomStarterAction {
+  title: string;
+  description: string;
+  ctaLabel: string;
+  presetTitle: string;
+  category?: string;
+  cue?: string;
+}
+
+/**
+ * Provides one relevant starter action for an empty daily room based on userLifeProfile.
+ */
+export function buildRoomStarterAction(
+  room: 'habits' | 'inbox' | 'review',
+  profile?: UserLifeProfile | null
+): RoomStarterAction {
+  if (room === 'habits') {
+    if (profile?.focusTags.includes('faith')) {
+      return {
+        title: 'Start with one grounding rhythm',
+        description: 'Track a gentle daily prayer or quiet reflection window without streak pressure.',
+        ctaLabel: 'Add quiet prayer habit',
+        presetTitle: '10-min quiet prayer & grounding',
+        category: 'Faith',
+        cue: profile.areaConfigs.faithPractice === 'evening_gratitude' ? 'Before winding down' : 'Before first messages',
+      };
+    }
+    const first = profile?.areaConfigs.habitsFirst?.[0];
+    if (first === 'movement') {
+      return {
+        title: 'Start with gentle movement',
+        description: 'One small movement anchor keeps energy steady even on busy days.',
+        ctaLabel: 'Add 20m movement habit',
+        presetTitle: '20-min intentional movement',
+        category: 'Health',
+        cue: 'Midday reset or after work',
+      };
+    }
+    if (first === 'hydration') {
+      return {
+        title: 'Start with a simple anchor',
+        description: 'A single repeatable cue builds calm consistency faster than a long list.',
+        ctaLabel: 'Add morning water habit',
+        presetTitle: 'Full glass of water after waking',
+        category: 'Health',
+        cue: 'Before coffee or phone',
+      };
+    }
+    return {
+      title: 'Start with one core habit',
+      description: 'Begin gently — blank days stay neutral and never reset your worth.',
+      ctaLabel: 'Add wind-down habit',
+      presetTitle: 'Wind-down & sleep on time',
+      category: 'Sleep',
+      cue: 'Dim screens 30 min before rest',
+    };
+  }
+
+  if (room === 'inbox') {
+    if (profile?.selectedAreas.includes('creative')) {
+      return {
+        title: 'Inbox is clear and quiet',
+        description: 'Drop rough sparks, article links, or draft ideas here and shape them when you are ready.',
+        ctaLabel: 'Capture a creative spark',
+        presetTitle: 'Idea spark to explore in Create Studio',
+      };
+    }
+    if (profile?.focusTags.includes('study')) {
+      return {
+        title: 'Inbox is clear and quiet',
+        description: 'Unload study questions, reading links, or quick reminders before they scatter.',
+        ctaLabel: 'Capture a study note',
+        presetTitle: 'Question to revisit in next study block',
+      };
+    }
+    if (profile?.selectedAreas.includes('work_projects')) {
+      return {
+        title: 'Inbox is clear and quiet',
+        description: 'Drop loose commitments here first, then turn them into tasks or notes later.',
+        ctaLabel: 'Capture a quick thought',
+        presetTitle: 'Follow-up to sort during my next reset',
+      };
+    }
+    return {
+      title: 'Inbox is clear and quiet',
+      description: 'Give passing thoughts a calm landing spot before deciding where they belong.',
+      ctaLabel: 'Try one quick capture',
+      presetTitle: 'One thing I want to remember this week',
+    };
+  }
+
+  return {
+    title: 'A quiet weekly pause',
+    description:
+      profile?.selectedAreas.includes('habits_health')
+        ? 'Notice what felt steady this week and gently drop what added noise.'
+        : 'Look back softly on what moved forward and choose one calm focus next week.',
+    ctaLabel: 'Start reflection',
+    presetTitle: 'What gave me calm momentum this week?',
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Local 7-day workspace usage tracking & gentle weekly adaptation suggestions
+// ---------------------------------------------------------------------------
+
+export interface UsageDayBucket {
+  [view: string]: number;
+}
+
+export interface WorkspaceUsageLog {
+  days: Record<string, UsageDayBucket>;
+}
+
+export interface WeeklyAdaptationSuggestion {
+  id: string;
+  weekKey: string;
+  title: string;
+  body: string;
+  mostUsedView: WorkspaceView;
+  mostUsedLabel: string;
+  mostUsedVisits: number;
+  quietAreaLabel?: string;
+}
+
+export function getUsageStorageKey(ownerId: string): string {
+  return `forma.usage7d.v1.${ownerId || 'preview'}`;
+}
+
+export function getSuggestionDismissKey(ownerId: string): string {
+  return `forma.weeklySuggestionDismiss.v1.${ownerId || 'preview'}`;
+}
+
+export function getLocalWeekKey(todayIso: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(todayIso)) return todayIso;
+  const d = new Date(`${todayIso}T12:00:00`);
+  const day = d.getDay() || 7; // Mon=1..Sun=7
+  d.setDate(d.getDate() - (day - 1));
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const dt = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${dt}`;
+}
+
+export function pruneUsageLog(log: WorkspaceUsageLog, todayIso: string): WorkspaceUsageLog {
+  const days: Record<string, UsageDayBucket> = {};
+  for (const [iso, bucket] of Object.entries(log.days || {})) {
+    const diff = diffIsoDays(iso, todayIso);
+    if (diff >= 0 && diff < 7 && bucket && typeof bucket === 'object') {
+      days[iso] = { ...bucket };
+    }
+  }
+  return { days };
+}
+
+export function appendUsageVisit(
+  log: WorkspaceUsageLog,
+  view: WorkspaceView,
+  todayIso: string
+): WorkspaceUsageLog {
+  const pruned = pruneUsageLog(log, todayIso);
+  const bucket = { ...(pruned.days[todayIso] || {}) };
+  bucket[view] = Math.min(200, (bucket[view] || 0) + 1);
+  pruned.days[todayIso] = bucket;
+  return pruned;
+}
+
+export function readWorkspaceUsageLog(ownerId: string, todayIso: string): WorkspaceUsageLog {
+  if (typeof window === 'undefined' || !window.localStorage) return { days: {} };
+  try {
+    const raw = window.localStorage.getItem(getUsageStorageKey(ownerId));
+    if (!raw) return { days: {} };
+    const parsed = JSON.parse(raw) as WorkspaceUsageLog;
+    return pruneUsageLog(parsed, todayIso);
+  } catch {
+    return { days: {} };
+  }
+}
+
+export function recordWorkspaceVisit(ownerId: string, view: WorkspaceView, todayIso: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  if (view === 'settings' || view === 'command') return;
+  try {
+    const current = readWorkspaceUsageLog(ownerId, todayIso);
+    const next = appendUsageVisit(current, view, todayIso);
+    window.localStorage.setItem(getUsageStorageKey(ownerId), JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function isWeeklySuggestionDismissed(ownerId: string, weekKey: string): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    return window.localStorage.getItem(getSuggestionDismissKey(ownerId)) === weekKey;
+  } catch {
+    return false;
+  }
+}
+
+export function dismissWeeklySuggestion(ownerId: string, weekKey: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(getSuggestionDismissKey(ownerId), weekKey);
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+const VIEW_TO_LIFE_AREA: Partial<Record<WorkspaceView, LifeAreaId>> = {
+  habits: 'habits_health',
+  health: 'habits_health',
+  tasks: 'work_projects',
+  projects: 'work_projects',
+  calendar: 'work_projects',
+  create: 'creative',
+  contacts: 'people_contacts',
+  reset: 'reflection',
+  inbox: 'quick_capture',
+};
+
+const VIEW_LABEL: Partial<Record<WorkspaceView, string>> = {
+  habits: 'Habits',
+  health: 'Health',
+  tasks: 'Tasks',
+  projects: 'Projects',
+  calendar: 'Calendar',
+  create: 'Create',
+  vault: 'Vault',
+  contacts: 'People',
+  reset: 'Review',
+  inbox: 'Inbox',
+  student: 'Academics',
+  agency: 'Clients',
+  finance: 'Finance',
+};
+
+/**
+ * Surfaces one calm, dismissible adaptation suggestion when actual 7-day room visits
+ * diverge meaningfully from the user's pinned setup.
+ */
+export function computeWeeklyAdaptationSuggestion(
+  profile: UserLifeProfile | undefined | null,
+  usageLog: WorkspaceUsageLog,
+  todayIso: string
+): WeeklyAdaptationSuggestion | null {
+  if (!profile || profile.primaryAreas.length === 0) return null;
+  const pruned = pruneUsageLog(usageLog, todayIso);
+  const viewCounts: Record<string, number> = {};
+  const areaCounts: Record<string, number> = {};
+
+  let activeDays = 0;
+  for (const bucket of Object.values(pruned.days)) {
+    let dayHasValidVisit = false;
+    for (const [view, count] of Object.entries(bucket)) {
+      if (view === 'command' || view === 'settings' || count <= 0) continue;
+      dayHasValidVisit = true;
+      viewCounts[view] = (viewCounts[view] || 0) + count;
+      const area = VIEW_TO_LIFE_AREA[view as WorkspaceView];
+      if (area) {
+        areaCounts[area] = (areaCounts[area] || 0) + count;
+      }
+    }
+    if (dayHasValidVisit) activeDays += 1;
+  }
+
+  // Wait until at least 3 distinct active days are logged before suggesting layout changes.
+  if (activeDays < 3) return null;
+
+  const totalVisits = Object.values(viewCounts).reduce((sum, n) => sum + n, 0);
+  if (totalVisits < 5) return null;
+
+  const sortedViews = Object.entries(viewCounts).sort((a, b) => b[1] - a[1]);
+  const [topView, topCount] = sortedViews[0] as [WorkspaceView, number];
+  const topArea = VIEW_TO_LIFE_AREA[topView];
+  const primarySet = new Set(profile.primaryAreas);
+  const quietPrimary = profile.primaryAreas.find((id) => (areaCounts[id] || 0) === 0);
+  const weekKey = getLocalWeekKey(todayIso);
+
+  // Case 1: Frequently using an unpinned room while a pinned area sat quiet all week
+  if (topCount >= 3 && (!topArea || !primarySet.has(topArea))) {
+    const topLabel = VIEW_LABEL[topView] || topView;
+    const quietLabel = quietPrimary ? getAreaMeta(quietPrimary).shortLabel : undefined;
+    return {
+      id: `promote-${topView}-${weekKey}`,
+      weekKey,
+      title: quietLabel
+        ? `You visited ${topLabel} most — pin it next to or ahead of ${quietLabel}?`
+        : `You have been spending time in ${topLabel} lately.`,
+      body: quietLabel
+        ? `Over the past 7 days you opened ${topLabel} ${topCount} times while ${quietLabel} stayed quiet. Keep your layout as-is or adjust it gently anytime.`
+        : `Over the past 7 days you opened ${topLabel} ${topCount} times. You can pin it closer to the front or keep your current setup.`,
+      mostUsedView: topView,
+      mostUsedLabel: topLabel,
+      mostUsedVisits: topCount,
+      quietAreaLabel: quietLabel,
+    };
+  }
+
+  // Case 2: One pinned area thrived while another pinned area stayed untouched for 7 days
+  if (quietPrimary && topArea && primarySet.has(topArea) && topCount >= 3) {
+    const topLabel = getAreaMeta(topArea).shortLabel;
+    const quietLabel = getAreaMeta(quietPrimary).shortLabel;
+    return {
+      id: `simplify-${quietPrimary}-${weekKey}`,
+      weekKey,
+      title: `${topLabel} carried your week — lighten ${quietLabel} for now?`,
+      body: `You visited ${topLabel} ${topCount} times in the last 7 days while ${quietLabel} went untouched. There is no rush to use every room at once.`,
+      mostUsedView: topView,
+      mostUsedLabel: topLabel,
+      mostUsedVisits: topCount,
+      quietAreaLabel: quietLabel,
+    };
+  }
+
+  return null;
 }

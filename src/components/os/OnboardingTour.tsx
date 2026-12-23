@@ -1325,24 +1325,27 @@ export function OnboardingTour({
             </div>
 
             {/* Footer Controls */}
-            <div className="px-5 py-3 border-t border-rule bg-surface-elevated flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-1.5">
-                {!isFirst ? (
+            <div className="px-4 sm:px-5 py-3 border-t border-rule bg-surface-elevated flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-1">
+                {!isFirst && (
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => onStepChange(clampedIndex - 1)}
+                    className="min-h-[44px] sm:min-h-[36px]"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
                     Back
                   </Button>
-                ) : (
+                )}
+                {!isLast && (
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => onClose(true)}
+                    className="min-h-[44px] sm:min-h-[36px] text-ink-muted hover:text-ink"
                   >
-                    Skip for now
+                    Skip
                   </Button>
                 )}
                 {!isFirst && !isLast && (
@@ -1350,7 +1353,7 @@ export function OnboardingTour({
                     variant="ghost"
                     size="sm"
                     onClick={() => onClose(false)}
-                    className="hidden sm:inline-flex text-ink-muted"
+                    className="hidden sm:inline-flex min-h-[36px] text-ink-muted"
                   >
                     <Pause className="w-3.5 h-3.5" />
                     Pause
@@ -1364,6 +1367,7 @@ export function OnboardingTour({
                     variant="outline"
                     size="sm"
                     onClick={() => onStepChange(clampedIndex + 1)}
+                    className="min-h-[44px] sm:min-h-[36px]"
                   >
                     Skip step
                   </Button>
@@ -1372,6 +1376,7 @@ export function OnboardingTour({
                   <Button
                     size="sm"
                     onClick={() => onStepChange(1)}
+                    className="min-h-[44px] sm:min-h-[36px]"
                   >
                     Continue
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -1380,6 +1385,7 @@ export function OnboardingTour({
                   <Button
                     size="sm"
                     onClick={() => onStepChange(clampedIndex + 1)}
+                    className="min-h-[44px] sm:min-h-[36px]"
                   >
                     {track === 'essentials' ? 'Begin hands-on setup' : 'Continue'}
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -1388,6 +1394,7 @@ export function OnboardingTour({
                   <Button
                     size="sm"
                     onClick={() => onClose(true)}
+                    className="min-h-[44px] sm:min-h-[36px]"
                   >
                     Enter workspace
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -1396,6 +1403,7 @@ export function OnboardingTour({
                   <Button
                     size="sm"
                     onClick={() => onStepChange(clampedIndex + 1)}
+                    className="min-h-[44px] sm:min-h-[36px]"
                   >
                     Continue
                     <ArrowRight className="w-3.5 h-3.5" />

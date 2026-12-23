@@ -202,6 +202,16 @@ export function OsShell({
                 onOpenSync={onOpenSync}
               />
             </div>
+            {mode === 'cloud' && (saveState !== 'saved' || failedCount > 0) && (
+              <div className="md:hidden">
+                <SaveStateBadge
+                  saveState={saveState}
+                  mode={mode}
+                  failedCount={failedCount}
+                  onOpenSync={onOpenSync}
+                />
+              </div>
+            )}
           </div>
 
           {/* Center: Pinned Primary Areas (when personalized) or Five Primary Destinations + All Modules Switcher */}
@@ -610,7 +620,7 @@ export function OsShell({
                 <button
                   type="button"
                   onClick={onToggleTheme}
-                  className="min-h-[40px] px-3.5 rounded-full bg-canvas border border-rule text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[44px] px-3.5 rounded-full bg-canvas border border-rule text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                   {isDark ? 'Light mode' : 'Dark mode'}
@@ -688,7 +698,7 @@ export function OsShell({
                             onSelectView(mod.view);
                           }}
                           className={cn(
-                            'min-h-[42px] px-3 py-2 rounded-xl border text-left text-xs font-medium transition-colors cursor-pointer truncate',
+                            'min-h-[44px] px-3 py-2 rounded-xl border text-left text-xs font-medium transition-colors cursor-pointer truncate',
                             active
                               ? 'bg-accent text-accent-ink border-accent'
                               : 'bg-canvas text-ink border-rule hover:border-rule-strong'

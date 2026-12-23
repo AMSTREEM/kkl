@@ -355,6 +355,24 @@ export function migrateEnvironmentConfig(
           .slice(0, 5)
       : undefined,
     ...(obj.userLifeProfile ? { userLifeProfile: sanitizeUserLifeProfile(obj.userLifeProfile) } : {}),
+    ...(typeof obj.lightDayIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.lightDayIso)
+      ? { lightDayIso: obj.lightDayIso }
+      : {}),
+    ...(typeof obj.freshStartDismissedIso === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(obj.freshStartDismissedIso)
+      ? { freshStartDismissedIso: obj.freshStartDismissedIso }
+      : {}),
+    ...(typeof obj.lastActiveIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.lastActiveIso)
+      ? { lastActiveIso: obj.lastActiveIso }
+      : {}),
+    ...(typeof obj.dismissedRhythmKey === 'string' &&
+    /^\d{4}-\d{2}-\d{2}:(morning|midday|evening)$/.test(obj.dismissedRhythmKey)
+      ? { dismissedRhythmKey: obj.dismissedRhythmKey }
+      : {}),
+    ...(typeof obj.missedDismissedIso === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(obj.missedDismissedIso)
+      ? { missedDismissedIso: obj.missedDismissedIso }
+      : {}),
     ...(pickedLocalPending ? { syncPending: true } : {}),
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : fallback.updatedAt,
   };
@@ -392,6 +410,22 @@ export function serializeEnvironmentConfigForCloud(config: EnvironmentConfig): s
       ? { suggestedWorkflows: config.suggestedWorkflows.slice(0, 4).map((w) => w.slice(0, 120)) }
       : {}),
     ...(safeLifeProfile ? { userLifeProfile: safeLifeProfile } : {}),
+    ...(config.lightDayIso && /^\d{4}-\d{2}-\d{2}$/.test(config.lightDayIso)
+      ? { lightDayIso: config.lightDayIso }
+      : {}),
+    ...(config.freshStartDismissedIso && /^\d{4}-\d{2}-\d{2}$/.test(config.freshStartDismissedIso)
+      ? { freshStartDismissedIso: config.freshStartDismissedIso }
+      : {}),
+    ...(config.lastActiveIso && /^\d{4}-\d{2}-\d{2}$/.test(config.lastActiveIso)
+      ? { lastActiveIso: config.lastActiveIso }
+      : {}),
+    ...(config.dismissedRhythmKey &&
+    /^\d{4}-\d{2}-\d{2}:(morning|midday|evening)$/.test(config.dismissedRhythmKey)
+      ? { dismissedRhythmKey: config.dismissedRhythmKey }
+      : {}),
+    ...(config.missedDismissedIso && /^\d{4}-\d{2}-\d{2}$/.test(config.missedDismissedIso)
+      ? { missedDismissedIso: config.missedDismissedIso }
+      : {}),
     updatedAt: config.updatedAt,
   };
 
@@ -461,6 +495,11 @@ export function applyEnvironmentPatch(
     understandingSummary?: string;
     suggestedWorkflows?: string[];
     userLifeProfile?: UserLifeProfile;
+    lightDayIso?: string | null;
+    freshStartDismissedIso?: string | null;
+    lastActiveIso?: string | null;
+    dismissedRhythmKey?: string | null;
+    missedDismissedIso?: string | null;
     markArchitectCompleted?: boolean;
     markArchitectSkipped?: boolean;
     syncPending?: boolean;
@@ -524,6 +563,52 @@ export function applyEnvironmentPatch(
     ...(nextLifeProfile ? { userLifeProfile: nextLifeProfile } : {}),
     updatedAt: new Date().toISOString(),
   };
+  const isoRe = /^\d{4}-\d{2}-\d{2}$/;
+  if (patch.lightDayIso === null || patch.lightDayIso === '') {
+    delete next.lightDayIso;
+  } else if (typeof patch.lightDayIso === 'string' && isoRe.test(patch.lightDayIso)) {
+    next.lightDayIso = patch.lightDayIso;
+  } else if (current.lightDayIso && isoRe.test(current.lightDayIso)) {
+    next.lightDayIso = current.lightDayIso;
+  }
+  if (patch.freshStartDismissedIso === null || patch.freshStartDismissedIso === '') {
+    delete next.freshStartDismissedIso;
+  } else if (
+    typeof patch.freshStartDismissedIso === 'string' &&
+    isoRe.test(patch.freshStartDismissedIso)
+  ) {
+    next.freshStartDismissedIso = patch.freshStartDismissedIso;
+  } else if (current.freshStartDismissedIso && isoRe.test(current.freshStartDismissedIso)) {
+    next.freshStartDismissedIso = current.freshStartDismissedIso;
+  }
+  if (patch.lastActiveIso === null || patch.lastActiveIso === '') {
+    delete next.lastActiveIso;
+  } else if (typeof patch.lastActiveIso === 'string' && isoRe.test(patch.lastActiveIso)) {
+    next.lastActiveIso = patch.lastActiveIso;
+  } else if (current.lastActiveIso && isoRe.test(current.lastActiveIso)) {
+    next.lastActiveIso = current.lastActiveIso;
+  }
+  const rhythmKeyRe = /^\d{4}-\d{2}-\d{2}:(morning|midday|evening)$/;
+  if (patch.dismissedRhythmKey === null || patch.dismissedRhythmKey === '') {
+    delete next.dismissedRhythmKey;
+  } else if (
+    typeof patch.dismissedRhythmKey === 'string' &&
+    rhythmKeyRe.test(patch.dismissedRhythmKey)
+  ) {
+    next.dismissedRhythmKey = patch.dismissedRhythmKey;
+  } else if (current.dismissedRhythmKey && rhythmKeyRe.test(current.dismissedRhythmKey)) {
+    next.dismissedRhythmKey = current.dismissedRhythmKey;
+  }
+  if (patch.missedDismissedIso === null || patch.missedDismissedIso === '') {
+    delete next.missedDismissedIso;
+  } else if (
+    typeof patch.missedDismissedIso === 'string' &&
+    isoRe.test(patch.missedDismissedIso)
+  ) {
+    next.missedDismissedIso = patch.missedDismissedIso;
+  } else if (current.missedDismissedIso && isoRe.test(current.missedDismissedIso)) {
+    next.missedDismissedIso = current.missedDismissedIso;
+  }
   if (patch.syncPending === true) {
     next.syncPending = true;
   } else if (patch.syncPending === false) {

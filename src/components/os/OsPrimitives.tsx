@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { AlertTriangle, CheckCircle2, Keyboard, Loader2, RefreshCw, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Feather, Keyboard, Loader2, RefreshCw, Trash2 } from 'lucide-react';
 import { CollectionPageState, FailedOp } from '../../types/os';
 import { Button } from '../ui/button';
 import {
@@ -12,6 +12,94 @@ import {
   DialogTitle,
 } from '../ui/dialog';
 import { cn } from '../../lib/utils';
+
+export function RoomCard({
+  children,
+  inverted = false,
+  className,
+}: {
+  children: React.ReactNode;
+  inverted?: boolean;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        'rounded-[26px] border p-5 sm:p-6 transition-colors duration-150',
+        inverted
+          ? 'bg-invert border-invert-rule text-invert-ink'
+          : 'bg-surface border-rule text-ink',
+        className
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function RoomMetaLine({
+  items,
+  inverted = false,
+  className,
+}: {
+  items: Array<string | number | null | undefined | false>;
+  inverted?: boolean;
+  className?: string;
+}) {
+  const visible = items.filter((i): i is string | number => i !== null && i !== undefined && i !== false && String(i).trim() !== '');
+  if (visible.length === 0) return null;
+  return (
+    <p
+      className={cn(
+        'flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums',
+        inverted ? 'text-invert-muted' : 'text-ink-muted',
+        className
+      )}
+    >
+      {visible.map((item, idx) => (
+        <React.Fragment key={`${idx}-${String(item)}`}>
+          {idx > 0 && <span aria-hidden="true">·</span>}
+          <span>{item}</span>
+        </React.Fragment>
+      ))}
+    </p>
+  );
+}
+
+export function LightDaySwitch({
+  active,
+  onToggle,
+  inverted = false,
+  className,
+}: {
+  active: boolean;
+  onToggle: () => void;
+  inverted?: boolean;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-pressed={active}
+      title={active ? 'Return to full view' : 'Narrow today to 1 habit and 1 priority without losing anything'}
+      className={cn(
+        'inline-flex items-center gap-2 min-h-[44px] px-4 rounded-full border text-xs font-medium whitespace-nowrap shrink-0 transition-[transform,colors] duration-150 active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
+        active
+          ? inverted
+            ? 'bg-invert-ink text-invert border-invert-ink'
+            : 'bg-accent text-accent-ink border-accent'
+          : inverted
+          ? 'bg-invert-chip text-invert-ink border-invert-rule hover:bg-invert-rule'
+          : 'bg-surface text-ink-secondary border-rule hover:text-ink hover:border-rule-strong',
+        className
+      )}
+    >
+      <Feather className="w-3.5 h-3.5 shrink-0" />
+      <span>{active ? 'Light Day on' : 'Light Day'}</span>
+    </button>
+  );
+}
 
 export function SectionHeading({
   eyebrow,
@@ -28,15 +116,15 @@ export function SectionHeading({
     <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
       <div className="min-w-0">
         {eyebrow && (
-          <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-ink-muted mb-1">
+          <p className="text-xs font-medium text-ink-muted mb-1">
             {eyebrow}
           </p>
         )}
-        <h1 className="font-display text-3xl md:text-[2.4rem] font-semibold tracking-[-0.04em] leading-[1.02] text-ink">
+        <h1 className="font-display text-3xl md:text-[2.25rem] font-semibold tracking-[-0.035em] leading-[1.06] text-ink text-balance">
           {title}
         </h1>
         {description && (
-          <p className="mt-1.5 text-sm text-ink-secondary max-w-[60ch] leading-relaxed">
+          <p className="mt-1.5 text-sm text-ink-secondary max-w-[62ch] leading-relaxed">
             {description}
           </p>
         )}
@@ -110,10 +198,10 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="rounded-[26px] border border-dashed border-rule-strong bg-surface-elevated p-8 text-center">
+    <div className="rounded-[26px] border border-dashed border-rule-strong bg-surface p-7 sm:p-8 text-center">
       <p className="font-display text-base font-semibold text-ink">{title}</p>
-      <p className="mt-1.5 text-xs text-ink-muted max-w-sm mx-auto leading-relaxed">{description}</p>
-      {action && <div className="mt-4 flex justify-center">{action}</div>}
+      <p className="mt-1.5 text-sm text-ink-secondary max-w-md mx-auto leading-relaxed">{description}</p>
+      {action && <div className="mt-5 flex justify-center">{action}</div>}
     </div>
   );
 }
