@@ -26,6 +26,19 @@ export const TACTILE_SPRING = {
   mass: 0.6,
 };
 
+export const CHAPTER_SPRING = {
+  type: 'spring' as const,
+  stiffness: 180,
+  damping: 26,
+  mass: 0.9,
+};
+
+export const SCROLL_SMOOTH_SPRING = {
+  stiffness: 120,
+  damping: 24,
+  restDelta: 0.001,
+};
+
 interface MotionSurfaceProps {
   children: React.ReactNode;
   className?: string;
@@ -246,11 +259,12 @@ export function StaggerHeadline({
  */
 export function ScrollProgressRail() {
   const { scrollYProgress } = useScroll();
+  const smoothProgress = useSpring(scrollYProgress, SCROLL_SMOOTH_SPRING);
 
   return (
     <motion.div
       aria-hidden="true"
-      style={{ scaleX: scrollYProgress }}
+      style={{ scaleX: smoothProgress }}
       className="fixed top-0 left-0 right-0 h-[2px] bg-accent origin-left z-50 pointer-events-none will-change-transform"
     />
   );
@@ -271,8 +285,9 @@ export function ParallaxFrame({ children, className = '', offset = 28 }: Paralla
     target: ref,
     offset: ['start end', 'end start'],
   });
-  const y = useTransform(scrollYProgress, [0, 1], [-offset, offset]);
-  const scale = useTransform(scrollYProgress, [0, 0.5, 1], [1.06, 1.01, 1.06]);
+  const smoothProgress = useSpring(scrollYProgress, SCROLL_SMOOTH_SPRING);
+  const y = useTransform(smoothProgress, [0, 1], [-offset, offset]);
+  const scale = useTransform(smoothProgress, [0, 0.5, 1], [1.06, 1.01, 1.06]);
 
   return (
     <div ref={ref} className={`overflow-hidden ${className}`}>
@@ -521,20 +536,20 @@ export function SlidingPillTabs<T extends string>({
 }
 
 /**
- * Responsive capability check: enables tall sticky scroll-scrubbed VR stages only on viewports
- * wide and tall enough (>=768px wide & >=680px tall) so small mobile or short screens stack cleanly
- * with zero clipping.
+ * Responsive capability check: enables full-viewport 1-screen-per-chapter snapping and
+ * spatial tilt choreography only on desktop viewports (>=1024px wide & >=680px tall)
+ * without reduced motion so mobile and short screens scroll natively with zero clipping.
  */
 export function useVisorDesktopStage(): boolean {
   const reduced = Boolean(useReducedMotion());
   const [capable, setCapable] = useState<boolean>(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return false;
-    return window.matchMedia('(min-width: 768px) and (min-height: 680px)').matches;
+    return window.matchMedia('(min-width: 1024px) and (min-height: 680px)').matches;
   });
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
-    const mq = window.matchMedia('(min-width: 768px) and (min-height: 680px)');
+    const mq = window.matchMedia('(min-width: 1024px) and (min-height: 680px)');
     const update = () => setCapable(mq.matches);
     update();
     if (typeof mq.addEventListener === 'function') {
@@ -577,6 +592,26 @@ const CHAPTER_MOOD_RGB_DARK: ReadonlyArray<readonly [number, number, number]> = 
   [248, 248, 250],
 ];
 
+export type DepthEnergyMood = 'neutral' | 'early_morning' | 'afternoon' | 'late_night';
+
+const ENERGY_MOOD_RGB_LIGHT: Record<
+  Exclude<DepthEnergyMood, 'neutral'>,
+  readonly [number, number, number]
+> = {
+  early_morning: [120, 86, 46],
+  afternoon: [96, 82, 58],
+  late_night: [44, 58, 92],
+};
+
+const ENERGY_MOOD_RGB_DARK: Record<
+  Exclude<DepthEnergyMood, 'neutral'>,
+  readonly [number, number, number]
+> = {
+  early_morning: [248, 224, 184],
+  afternoon: [240, 228, 204],
+  late_night: [178, 202, 244],
+};
+
 /**
  * Lightweight, DPR-capped 2D canvas spatial depth starfield for the landing atmosphere layer.
  * Pauses cleanly when hidden or under reduced-motion and frees all listeners/rAF handles on unmount.
@@ -584,11 +619,13 @@ const CHAPTER_MOOD_RGB_DARK: ReadonlyArray<readonly [number, number, number]> = 
 export function DepthFieldCanvas({
   isDark,
   moodIndex = 0,
+  energyMood = 'neutral',
   scrollProgress,
   className = '',
 }: {
   isDark: boolean;
   moodIndex?: number;
+  energyMood?: DepthEnergyMood;
   scrollProgress?: MotionValue<number>;
   className?: string;
 }) {
@@ -596,6 +633,7 @@ export function DepthFieldCanvas({
   const reduced = Boolean(useReducedMotion());
   const isDarkRef = useRef(isDark);
   const moodIndexRef = useRef(moodIndex);
+  const energyMoodRef = useRef<DepthEnergyMood>(energyMood);
   const scrollValRef = useRef(0);
   const redrawRef = useRef<(() => void) | null>(null);
 
@@ -608,6 +646,11 @@ export function DepthFieldCanvas({
     moodIndexRef.current = moodIndex;
     redrawRef.current?.();
   }, [moodIndex]);
+
+  useEffect(() => {
+    energyMoodRef.current = energyMood;
+    redrawRef.current?.();
+  }, [energyMood]);
 
   useEffect(() => {
     if (!scrollProgress) return;
@@ -664,7 +707,13 @@ export function DepthFieldCanvas({
 
       const palette = isDarkRef.current ? CHAPTER_MOOD_RGB_DARK : CHAPTER_MOOD_RGB_LIGHT;
       const clampedIdx = Math.max(0, Math.min(palette.length - 1, moodIndexRef.current));
-      const [r, g, b] = palette[clampedIdx];
+      const energy = energyMoodRef.current;
+      const [r, g, b] =
+        energy !== 'neutral'
+          ? isDarkRef.current
+            ? ENERGY_MOOD_RGB_DARK[energy]
+            : ENERGY_MOOD_RGB_LIGHT[energy]
+          : palette[clampedIdx];
 
       const currentScroll = scrollValRef.current;
       const scrollDelta = Math.max(-0.025, Math.min(0.025, currentScroll - prevScroll));
@@ -837,11 +886,11 @@ interface VisorCameraStageProps {
 }
 
 /**
- * Full-screen 3D visor chapter track:
- * - On desktop viewports (>=768px x >=680px, non-reduced-motion): renders a tall 175svh track
- *   with an inner sticky top-0 h-svh w-full overflow-hidden viewport inside perspective(1200px).
- * - On small mobile viewports / short screens / reduced-motion: degrades to a safe min-h-svh
- *   stacked layout so content never clips.
+ * Clean 1-screen-per-chapter 3D visor stage:
+ * - Always renders a single full-viewport scene (min-h-svh, zero dead scroll distance).
+ * - On desktop (>=1024px x >=680px, non-reduced-motion): locks height to lg:h-svh with
+ *   lg:snap-start lg:snap-always inside a proximity scroll container.
+ * - On mobile / short viewports / reduced-motion: stacks naturally with zero clipping.
  */
 export function VisorCameraStage({
   id,
@@ -854,31 +903,24 @@ export function VisorCameraStage({
 }: VisorCameraStageProps) {
   const { scrollYProgress } = useScroll({
     target: scrollRef,
-    offset: ['start start', 'end end'],
+    offset: ['start end', 'end start'],
   });
-  const smoothProgress = useSpring(scrollYProgress, {
-    stiffness: 160,
-    damping: 26,
-    mass: 0.45,
-  });
+  const smoothProgress = useSpring(scrollYProgress, SCROLL_SMOOTH_SPRING);
 
   return (
     <section
       id={id}
       ref={scrollRef}
       className={cn(
-        'forma-snap-section relative border-t border-rule/80 first:border-t-0',
-        desktopStage ? 'h-[175svh]' : 'min-h-svh py-16 sm:py-20',
+        'min-h-svh w-full relative overflow-x-clip flex items-center justify-center scroll-mt-0 border-t border-rule/80 first:border-t-0',
+        desktopStage ? 'lg:h-svh lg:snap-start lg:snap-always pt-[70px] pb-6' : 'pt-[78px] pb-14 sm:pt-[84px] sm:pb-16',
         className
       )}
     >
       <div
         style={{ perspective: desktopStage ? '1200px' : undefined }}
         className={cn(
-          'w-full',
-          desktopStage
-            ? 'sticky top-0 h-svh overflow-hidden flex flex-col justify-center'
-            : 'relative flex flex-col justify-center',
+          'relative w-full h-full flex flex-col justify-center',
           stickyClassName
         )}
       >

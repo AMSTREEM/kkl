@@ -182,3 +182,91 @@ export function writeHandledMissedHabitIds(ownerId: string, todayIso: string, id
     // ignore storage errors
   }
 }
+
+export type LandingPullId = 'overwhelm' | 'consistency' | 'work_life_blur' | 'restart';
+export type LandingBottleneckId = 'forgetting' | 'overwhelm' | 'shifting_schedule' | 'low_energy';
+export type LandingEnergyWindowId = 'early_morning' | 'afternoon' | 'late_night';
+
+export interface LandingSeed {
+  primaryPull?: LandingPullId;
+  bottleneck?: LandingBottleneckId;
+  energyWindow?: LandingEnergyWindowId;
+  updatedAt: number;
+}
+
+const LANDING_SEED_KEY = 'forma.landingSeed.v1';
+
+const VALID_PULL_IDS = new Set<LandingPullId>([
+  'overwhelm',
+  'consistency',
+  'work_life_blur',
+  'restart',
+]);
+
+const VALID_BOTTLENECK_IDS = new Set<LandingBottleneckId>([
+  'forgetting',
+  'overwhelm',
+  'shifting_schedule',
+  'low_energy',
+]);
+
+const VALID_ENERGY_WINDOWS = new Set<LandingEnergyWindowId>([
+  'early_morning',
+  'afternoon',
+  'late_night',
+]);
+
+export function readLandingSeed(): LandingSeed | null {
+  try {
+    const raw = localStorage.getItem(LANDING_SEED_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LandingSeed> | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const seed: LandingSeed = {
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+    };
+    if (typeof parsed.primaryPull === 'string' && VALID_PULL_IDS.has(parsed.primaryPull as LandingPullId)) {
+      seed.primaryPull = parsed.primaryPull as LandingPullId;
+    }
+    if (
+      typeof parsed.bottleneck === 'string' &&
+      VALID_BOTTLENECK_IDS.has(parsed.bottleneck as LandingBottleneckId)
+    ) {
+      seed.bottleneck = parsed.bottleneck as LandingBottleneckId;
+    }
+    if (
+      typeof parsed.energyWindow === 'string' &&
+      VALID_ENERGY_WINDOWS.has(parsed.energyWindow as LandingEnergyWindowId)
+    ) {
+      seed.energyWindow = parsed.energyWindow as LandingEnergyWindowId;
+    }
+    if (!seed.primaryPull && !seed.bottleneck && !seed.energyWindow) return null;
+    return seed;
+  } catch {
+    return null;
+  }
+}
+
+export function writeLandingSeed(patch: Omit<LandingSeed, 'updatedAt'>): LandingSeed {
+  const existing = readLandingSeed();
+  const next: LandingSeed = {
+    ...existing,
+    ...patch,
+    updatedAt: Date.now(),
+  };
+  try {
+    localStorage.setItem(LANDING_SEED_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+  return next;
+}
+
+export function clearLandingSeed(): void {
+  try {
+    localStorage.removeItem(LANDING_SEED_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
