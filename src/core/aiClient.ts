@@ -8,7 +8,6 @@ import {
   PrimaryDestination,
   WorkspaceView,
 } from '../types/os';
-import { auth } from '../lib/firebase';
 
 export type AiClientErrorCode =
   | 'auth_required'
@@ -50,7 +49,8 @@ export async function checkAiHealth(): Promise<AiHealthStatus> {
 }
 
 async function buildAuthHeaders(): Promise<Record<string, string>> {
-  const user = auth.currentUser;
+  const { getCurrentAuthUser } = await import('../lib/firebaseAuth');
+  const user = getCurrentAuthUser();
   if (!user) {
     throw new AiClientError(
       'Sign in with Google to use live FORMA AI. Your workspace stays available without AI.',

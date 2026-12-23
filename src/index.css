@@ -135,7 +135,6 @@ html {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  scroll-behavior: smooth;
 }
 
 body {
@@ -192,6 +191,7 @@ body {
   display: flex;
   width: max-content;
   animation: forma-marquee 34s linear infinite;
+  will-change: transform;
 }
 
 .forma-marquee:hover .forma-marquee-track {
@@ -221,6 +221,21 @@ body {
 .forma-tour-pulse {
   animation: forma-tour-pulse 2.2s ease-in-out infinite;
   will-change: transform, opacity;
+}
+
+@keyframes forma-page-enter {
+  from {
+    opacity: 0.85;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.forma-page-enter {
+  animation: forma-page-enter 0.14s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes forma-orbit-slow {
@@ -285,6 +300,7 @@ html.forma-landing-snap {
   .forma-breathe-ring,
   .forma-ambient-sheen,
   .forma-tour-pulse,
+  .forma-page-enter,
   .forma-orbit-slow,
   .forma-orbit-reverse {
     animation: none !important;

@@ -63,7 +63,7 @@ export function TourInviteBanner({
         <button
           type="button"
           onClick={onStartTour}
-          className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-medium text-accent-ink hover:bg-accent-hover transition-colors cursor-pointer"
+          className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-medium text-accent-ink hover:bg-accent-hover transition-colors cursor-pointer"
         >
           Take tour
           <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -72,7 +72,7 @@ export function TourInviteBanner({
           type="button"
           onClick={onDismiss}
           aria-label="Dismiss tour invitation"
-          className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg border border-rule text-ink-secondary hover:text-ink hover:bg-surface-muted transition-colors cursor-pointer"
+          className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border border-rule text-ink-secondary hover:text-ink hover:bg-surface-muted transition-colors cursor-pointer"
         >
           <X size={15} strokeWidth={1.75} aria-hidden="true" />
         </button>
@@ -107,7 +107,7 @@ export function PersonalSetupBanner({
         <button
           type="button"
           onClick={onStartSetup}
-          className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-full bg-accent px-4 py-2 text-xs font-medium text-accent-ink hover:bg-accent-hover transition-colors cursor-pointer"
+          className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-accent px-4 py-2 text-xs font-medium text-accent-ink hover:bg-accent-hover transition-colors cursor-pointer"
         >
           Personalise
           <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -116,7 +116,7 @@ export function PersonalSetupBanner({
           type="button"
           onClick={onDismiss}
           aria-label="Dismiss setup invitation"
-          className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-full border border-rule text-ink-secondary hover:text-ink hover:bg-canvas transition-colors cursor-pointer"
+          className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-full border border-rule text-ink-secondary hover:text-ink hover:bg-canvas transition-colors cursor-pointer"
         >
           <X size={15} strokeWidth={1.75} aria-hidden="true" />
         </button>

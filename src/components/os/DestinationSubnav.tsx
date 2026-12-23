@@ -1,6 +1,4 @@
-import { motion } from 'framer-motion';
 import { WorkspaceView } from '../../types/os';
-import { MOTION_SPRING } from '../MotionPrimitives';
 import { cn } from '../../lib/utils';
 
 export interface SubnavItem {
@@ -13,12 +11,11 @@ export function DestinationSubnav({
   items,
   activeView,
   onSelect,
-  layoutId,
 }: {
   items: SubnavItem[];
   activeView: WorkspaceView;
   onSelect: (view: WorkspaceView) => void;
-  layoutId: string;
+  layoutId?: string;
 }) {
   if (items.length <= 1) return null;
   return (
@@ -38,22 +35,15 @@ export function DestinationSubnav({
               aria-selected={active}
               onClick={() => onSelect(item.id)}
               className={cn(
-                'relative px-3.5 py-2 min-h-[36px] rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer inline-flex items-center gap-1.5',
-                active ? 'text-accent-ink' : 'text-ink-secondary hover:text-ink'
+                'px-3.5 py-2 min-h-[36px] rounded-full text-xs font-medium whitespace-nowrap transition-[color,background-color] duration-150 cursor-pointer inline-flex items-center gap-1.5',
+                active ? 'bg-accent text-accent-ink' : 'text-ink-secondary hover:text-ink'
               )}
             >
-              {active && (
-                <motion.span
-                  layoutId={layoutId}
-                  transition={MOTION_SPRING}
-                  className="absolute inset-0 rounded-full bg-accent"
-                />
-              )}
-              <span className="relative z-10">{item.label}</span>
+              <span>{item.label}</span>
               {item.badge !== undefined && item.badge > 0 && (
                 <span
                   className={cn(
-                    'relative z-10 px-1.5 py-0.5 rounded-full font-mono text-[10px] leading-none tabular-nums',
+                    'px-1.5 py-0.5 rounded-full font-mono text-[10px] leading-none tabular-nums',
                     active ? 'bg-invert-chip text-accent-ink' : 'bg-surface-muted text-ink'
                   )}
                 >

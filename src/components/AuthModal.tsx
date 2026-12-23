@@ -64,7 +64,7 @@ export function AuthModal({
                 type="button"
                 onClick={onClose}
                 aria-label="Close sign-in dialog"
-                className="p-1.5 rounded-full text-ink-muted hover:text-ink hover:bg-surface-muted transition-colors cursor-pointer"
+                className="h-11 w-11 sm:h-9 sm:w-9 rounded-full text-ink-muted hover:text-ink hover:bg-surface-muted inline-flex items-center justify-center transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -96,7 +96,7 @@ export function AuthModal({
                 whileTap={{ scale: 0.975 }}
                 onClick={onGoogleSignIn}
                 disabled={signingIn}
-                className="w-full py-3 px-5 text-sm font-medium bg-accent text-accent-ink rounded-full hover:bg-accent-hover disabled:opacity-60 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[46px] py-3 px-5 text-sm font-medium bg-accent text-accent-ink rounded-full hover:bg-accent-hover disabled:opacity-60 transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 <span>{signingIn ? 'Signing in…' : 'Continue with Google'}</span>
                 {!signingIn && <ArrowRight className="w-4 h-4" />}
@@ -116,7 +116,7 @@ export function AuthModal({
                   onClose();
                   onEnterPreview();
                 }}
-                className="w-full py-3 px-5 text-sm font-medium bg-canvas border border-rule-strong text-ink hover:bg-surface-muted rounded-full transition-colors cursor-pointer"
+                className="w-full min-h-[46px] py-3 px-5 text-sm font-medium bg-canvas border border-rule-strong text-ink hover:bg-surface-muted rounded-full transition-colors cursor-pointer"
               >
                 Explore local preview workspace
               </motion.button>

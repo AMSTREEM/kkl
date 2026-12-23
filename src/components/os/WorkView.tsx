@@ -44,7 +44,6 @@ import {
 import { validateEventTimeRange } from '../../core/osValidation';
 import {
   AnimatedCheck,
-  MOTION_EASE,
   SlidingPillTabs,
   SpotlightCard,
   SpringProgressBar,
@@ -196,7 +195,6 @@ export function WorkView({
   // Calendar state
   const [calMode, setCalMode] = useState<CalendarMode>('month');
   const [calAnchor, setCalAnchor] = useState(todayIso);
-  const [calDirection, setCalDirection] = useState<1 | -1>(1);
   const [selectedDayIso, setSelectedDayIso] = useState<string | null>(null);
   const [evtModalOpen, setEvtModalOpen] = useState(false);
   const [editingEvt, setEditingEvt] = useState<OsCalendarEvent | null>(null);
@@ -452,7 +450,6 @@ export function WorkView({
   };
 
   const shiftAnchor = (dir: -1 | 1) => {
-    setCalDirection(dir);
     if (calMode === 'month') {
       const [y, m] = calAnchor.split('-').map(Number);
       setCalAnchor(toLocalIsoDate(new Date(y, m - 1 + dir, 1)));
@@ -521,12 +518,7 @@ export function WorkView({
 
         {/* PROJECTS TAB */}
         {activeTab === 'projects' && (
-          <motion.div
-            key="tab-projects"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16, ease: MOTION_EASE }}
-          >
+          <div>
             <div data-tour="work-projects" className="flex flex-wrap items-center justify-between gap-3 mb-5">
               <SlidingPillTabs
                 layoutId="forma-quarter-pill"
@@ -711,18 +703,12 @@ export function WorkView({
               pageState={projectsPage}
               onLoadMore={onLoadMoreProjects}
             />
-          </motion.div>
+          </div>
         )}
 
         {/* TASKS TAB */}
         {activeTab === 'tasks' && (
-          <motion.div
-            key="tab-tasks"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16, ease: MOTION_EASE }}
-            className="space-y-4"
-          >
+          <div className="space-y-4">
             <div data-tour="work-tasks">
             <SpotlightCard className="p-4 sm:p-5">
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
@@ -904,12 +890,7 @@ export function WorkView({
             </div>
 
               {taskLayout === 'list' ? (
-                <motion.div
-                  key="task-list"
-                  initial={{ opacity: 0, y: 5 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.14 }}
-                >
+                <div>
                   {filteredTasks.length === 0 ? (
                     <EmptyState
                       title="No matching tasks"
@@ -1063,15 +1044,9 @@ export function WorkView({
                       })}
                     </SpotlightCard>
                   )}
-                </motion.div>
+                </div>
               ) : (
-                <motion.div
-                  key="task-board"
-                  initial={{ opacity: 0, y: 5 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.14 }}
-                  className="grid grid-cols-1 md:grid-cols-3 gap-4"
-                >
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   {KANBAN_COLUMNS.map((col, colIdx) => {
                     const colTasks = filteredTasks.filter((t) => t.status === col.id);
                     const isOver = dragOverCol === col.id;
@@ -1181,22 +1156,16 @@ export function WorkView({
                       </div>
                     );
                   })}
-                </motion.div>
+                </div>
               )}
 
             <LoadMoreBar label="tasks" loadedCount={tasks.length} pageState={tasksPage} onLoadMore={onLoadMoreTasks} />
-          </motion.div>
+          </div>
         )}
 
         {/* CALENDAR TAB */}
         {activeTab === 'calendar' && (
-          <motion.div
-            key="tab-calendar"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16, ease: MOTION_EASE }}
-            className="space-y-4"
-          >
+          <div className="space-y-4">
             <div data-tour="work-calendar" className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <Button variant="outline" size="icon" onClick={() => shiftAnchor(-1)} aria-label="Previous period">
@@ -1233,12 +1202,7 @@ export function WorkView({
               </div>
             </div>
 
-              <motion.div
-                key={`${calMode}-${calAnchor}`}
-                initial={{ opacity: 0, x: calDirection * 12 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.15, ease: MOTION_EASE }}
-              >
+              <div>
                 {calMode === 'month' && (
                   <div className="space-y-4">
                     <SpotlightCard className="p-3 sm:p-5 overflow-x-auto">
@@ -1517,7 +1481,7 @@ export function WorkView({
                     )}
                   </SpotlightCard>
                 )}
-              </motion.div>
+              </div>
 
             <LoadMoreBar
               label="calendar events"
@@ -1525,7 +1489,7 @@ export function WorkView({
               pageState={eventsPage}
               onLoadMore={onLoadMoreEvents}
             />
-          </motion.div>
+          </div>
         )}
 
       {/* New Project Modal */}

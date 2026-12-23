@@ -347,9 +347,13 @@ export function EnvironmentArchitectFullScreen({
 
   const moveSection = (secId: OverviewSectionId, dir: -1 | 1) => {
     setApprovedSections((prev) => {
+      if (secId === 'today' || secId === 'focus') return prev;
       const idx = prev.indexOf(secId);
       if (idx < 0) return prev;
-      const target = idx + dir;
+      let target = idx + dir;
+      while (target >= 0 && target < prev.length && (prev[target] === 'today' || prev[target] === 'focus')) {
+        target += dir;
+      }
       if (target < 0 || target >= prev.length) return prev;
       const copy = [...prev];
       [copy[idx], copy[target]] = [copy[target], copy[idx]];
@@ -522,7 +526,7 @@ export function EnvironmentArchitectFullScreen({
                 disabled={stage === 'building'}
                 onClick={onClose}
                 aria-label="Close personal setup"
-                className="h-9 w-9 rounded-full border border-rule bg-surface text-ink-secondary hover:text-ink hover:border-rule-strong inline-flex items-center justify-center transition-colors disabled:opacity-40 cursor-pointer"
+                className="h-11 w-11 sm:h-9 sm:w-9 rounded-full border border-rule bg-surface text-ink-secondary hover:text-ink hover:border-rule-strong inline-flex items-center justify-center transition-colors disabled:opacity-40 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -727,10 +731,42 @@ export function EnvironmentArchitectFullScreen({
                         {error && (
                           <div
                             role="alert"
-                            className="rounded-2xl border border-danger/35 bg-danger/10 p-3 flex items-start gap-2 text-xs text-danger"
+                            className="rounded-2xl border border-danger/35 bg-danger/10 p-3 flex flex-col gap-2 text-xs text-danger"
                           >
-                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                            <span>{error}</span>
+                            <div className="flex items-start gap-2">
+                              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                              <span>{error}</span>
+                            </div>
+                            {authNeeded && (
+                              <div className="flex flex-wrap gap-2 pl-6">
+                                {onOpenAuth && (
+                                  <Button
+                                    size="sm"
+                                    onClick={() => {
+                                      onClose();
+                                      onOpenAuth();
+                                    }}
+                                    className="min-h-[36px] rounded-full"
+                                  >
+                                    <LogIn className="w-3.5 h-3.5" />
+                                    Sign in with Google
+                                  </Button>
+                                )}
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => {
+                                    setError(null);
+                                    setAuthNeeded(false);
+                                    setManualMode(true);
+                                    setStage('approval');
+                                  }}
+                                  className="min-h-[36px] rounded-full bg-surface text-ink"
+                                >
+                                  Quick manual setup
+                                </Button>
+                              </div>
+                            )}
                           </div>
                         )}
 
@@ -1280,28 +1316,36 @@ export function EnvironmentArchitectFullScreen({
                                     </p>
                                   </div>
                                 </button>
-                                {visible && !blocked && (
-                                  <div className="flex items-center gap-1 shrink-0">
-                                    <button
-                                      type="button"
-                                      disabled={idx <= 0}
-                                      onClick={() => moveSection(sec.id, -1)}
-                                      aria-label={`Move ${sec.label} up`}
-                                      className="h-7 w-7 rounded-full border border-rule bg-surface text-ink-secondary hover:text-ink disabled:opacity-30 inline-flex items-center justify-center cursor-pointer"
-                                    >
-                                      <ArrowUp className="w-3 h-3" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={idx >= approvedSections.length - 1}
-                                      onClick={() => moveSection(sec.id, 1)}
-                                      aria-label={`Move ${sec.label} down`}
-                                      className="h-7 w-7 rounded-full border border-rule bg-surface text-ink-secondary hover:text-ink disabled:opacity-30 inline-flex items-center justify-center cursor-pointer"
-                                    >
-                                      <ArrowDown className="w-3 h-3" />
-                                    </button>
-                                  </div>
-                                )}
+                                {visible && !blocked && sec.id !== 'today' && sec.id !== 'focus' && (() => {
+                                  const canMoveUp = approvedSections
+                                    .slice(0, idx)
+                                    .some((s) => s !== 'today' && s !== 'focus');
+                                  const canMoveDown = approvedSections
+                                    .slice(idx + 1)
+                                    .some((s) => s !== 'today' && s !== 'focus');
+                                  return (
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      <button
+                                        type="button"
+                                        disabled={!canMoveUp}
+                                        onClick={() => moveSection(sec.id, -1)}
+                                        aria-label={`Move ${sec.label} up`}
+                                        className="h-10 w-10 sm:h-8 sm:w-8 rounded-full border border-rule bg-surface text-ink-secondary hover:text-ink disabled:opacity-30 inline-flex items-center justify-center cursor-pointer"
+                                      >
+                                        <ArrowUp className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={!canMoveDown}
+                                        onClick={() => moveSection(sec.id, 1)}
+                                        aria-label={`Move ${sec.label} down`}
+                                        className="h-10 w-10 sm:h-8 sm:w-8 rounded-full border border-rule bg-surface text-ink-secondary hover:text-ink disabled:opacity-30 inline-flex items-center justify-center cursor-pointer"
+                                      >
+                                        <ArrowDown className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                                      </button>
+                                    </div>
+                                  );
+                                })()}
                               </div>
                             );
                           })}

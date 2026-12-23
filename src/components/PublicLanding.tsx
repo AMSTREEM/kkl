@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AnimatePresence,
   motion,
@@ -7,7 +7,6 @@ import {
   useMotionValueEvent,
   useReducedMotion,
   useScroll,
-  useSpring,
   useTransform,
 } from 'framer-motion';
 import {
@@ -16,6 +15,7 @@ import {
   BookOpen,
   Check,
   CheckSquare,
+  ChevronDown,
   Compass,
   Feather,
   FolderKanban,
@@ -241,10 +241,7 @@ function DepthPlaneRow({
   const Icon = plane.icon;
   const x = useTransform(progress, [0.06, 0.72], [plane.spreadX, 0]);
   const y = useTransform(progress, [0.06, 0.72], [plane.spreadY * 0.42, 0]);
-  const scale = useTransform(progress, [0.06, 0.72], [plane.scaleStart, 1]);
   const planeOpacity = useTransform(progress, [0, 0.25, 0.72], [plane.depthOpacity, 0.92, 1]);
-  const cueOpacity = useTransform(progress, [0.08, 0.55], [0.95, 0.45]);
-  const roleOpacity = useTransform(progress, [0.38, 0.76], [0.25, 1]);
 
   if (reduced) {
     return (
@@ -271,7 +268,7 @@ function DepthPlaneRow({
     <motion.button
       type="button"
       onClick={() => onSelect(index)}
-      style={{ x, y, scale, opacity: planeOpacity }}
+      style={{ x, y, opacity: planeOpacity }}
       className="group w-full min-h-[58px] flex items-center justify-between gap-3 sm:gap-5 rounded-xl border border-rule/90 bg-surface/96 px-4 sm:px-6 py-3 text-left transition-colors hover:border-rule-strong hover:bg-surface will-change-transform cursor-pointer"
     >
       <div className="flex items-center gap-3 sm:gap-4 min-w-0">
@@ -287,21 +284,15 @@ function DepthPlaneRow({
           <span className="font-display text-base sm:text-lg font-medium tracking-[-0.015em] text-ink whitespace-nowrap">
             {plane.label}
           </span>
-          <motion.span
-            style={{ opacity: roleOpacity }}
-            className="text-xs sm:text-[13px] text-ink-secondary truncate"
-          >
+          <span className="text-xs sm:text-[13px] text-ink-secondary truncate">
             {plane.role}
-          </motion.span>
+          </span>
         </div>
       </div>
 
-      <motion.span
-        style={{ opacity: cueOpacity }}
-        className="hidden sm:inline font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted shrink-0"
-      >
+      <span className="hidden sm:inline font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted shrink-0">
         {plane.cue}
-      </motion.span>
+      </span>
     </motion.button>
   );
 }
@@ -315,11 +306,11 @@ function MaskedHeadline({ text, className }: { text: string; className?: string 
         <span key={`${word}-${idx}`} className="inline-block overflow-hidden align-bottom mr-[0.26em] last:mr-0">
           <motion.span
             className="inline-block"
-            initial={reduced ? { opacity: 1, y: 0 } : { opacity: 0, y: '105%' }}
+            initial={reduced ? false : { opacity: 1, y: '28%' }}
             animate={{ opacity: 1, y: 0 }}
             transition={{
-              duration: 0.65,
-              delay: 0.08 + idx * 0.065,
+              duration: 0.36,
+              delay: idx * 0.03,
               ease: MOTION_EASE,
             }}
           >
@@ -331,68 +322,33 @@ function MaskedHeadline({ text, className }: { text: string; className?: string 
   );
 }
 
-export function PublicLanding({
-  isAuthenticated,
+const LandingNavChrome = memo(function LandingNavChrome({
   isDark,
   onToggleTheme,
-  onOpenAuth,
-  onEnterPreview,
-  onEnterWorkspace,
-}: PublicLandingProps) {
-  const reduced = Boolean(useReducedMotion());
+  primaryCta,
+  primaryLabel,
+  reduced,
+  onJumpToSection,
+  onScrollToTop,
+}: {
+  isDark: boolean;
+  onToggleTheme: () => void;
+  primaryCta: () => void;
+  primaryLabel: string;
+  reduced: boolean;
+  onJumpToSection: (id: string) => void;
+  onScrollToTop: () => void;
+}) {
   const [activeSection, setActiveSection] = useState<string>('hero');
   const [showTopBtn, setShowTopBtn] = useState(false);
 
-  // Interactive scene states
-  const [compassIdx, setCompassIdx] = useState(0);
-  const [preset, setPreset] = useState<PresetId>('student');
-  const [demoPlaying, setDemoPlaying] = useState(true);
-  const [demoTick, setDemoTick] = useState(0);
-
-  const heroRef = useRef<HTMLElement | null>(null);
-  const convergenceRef = useRef<HTMLElement | null>(null);
-  const systemRef = useRef<HTMLElement | null>(null);
-  const journeyRef = useRef<HTMLElement | null>(null);
-  const systemInView = useInView(systemRef, { amount: 0.1 });
-
   const { scrollYProgress: pageProgress } = useScroll();
-  const smoothPage = useSpring(pageProgress, { stiffness: 220, damping: 32, restDelta: 0.001 });
-
-  const { scrollYProgress: heroScroll } = useScroll({
-    target: heroRef,
-    offset: ['start start', 'end start'],
-  });
-  const heroGridY = useTransform(heroScroll, [0, 1], [0, 84]);
-  const heroRingScale = useTransform(heroScroll, [0, 1], [1, 1.18]);
-
-  const { scrollYProgress: convergeProgress } = useScroll({
-    target: convergenceRef,
-    offset: ['start end', 'end end'],
-  });
-  const convergeHeadlineOpacity = useTransform(convergeProgress, [0.58, 0.88], [0, 1]);
-  const convergeHeadlineY = useTransform(convergeProgress, [0.58, 0.88], [14, 0]);
-  const planeGlowOpacity = useTransform(convergeProgress, [0.25, 0.82], [0.04, 0.14]);
-
-  const { scrollYProgress: journeyProgress } = useScroll({
-    target: journeyRef,
-    offset: ['start 75%', 'end 65%'],
-  });
-  const spineScaleY = useSpring(journeyProgress, { stiffness: 180, damping: 28 });
 
   useMotionValueEvent(pageProgress, 'change', (latest) => {
     const shouldShow = latest > 0.1;
     setShowTopBtn((prev) => (prev === shouldShow ? prev : shouldShow));
   });
 
-  // Enable gentle proximity scroll snapping exclusively while landing page is mounted.
-  useEffect(() => {
-    document.documentElement.classList.add('forma-landing-snap');
-    return () => {
-      document.documentElement.classList.remove('forma-landing-snap');
-    };
-  }, []);
-
-  // Track active section cleanly via IntersectionObserver.
   useEffect(() => {
     const elements = SECTIONS.map((s) => document.getElementById(s.id)).filter(
       (el): el is HTMLElement => Boolean(el)
@@ -413,45 +369,41 @@ export function PublicLanding({
     return () => observer.disconnect();
   }, []);
 
-  // Live representative system demo loop (runs only while #system is visible)
+  const activeIndex = SECTIONS.findIndex((s) => s.id === activeSection);
+  const nextSection = activeIndex >= 0 && activeIndex < SECTIONS.length - 1 ? SECTIONS[activeIndex + 1] : null;
+  const prevSection = activeIndex > 0 ? SECTIONS[activeIndex - 1] : null;
+
   useEffect(() => {
-    if (!demoPlaying || reduced || !systemInView) return;
-    const id = window.setInterval(() => {
-      setDemoTick((t) => (t + 1) % 4);
-    }, 2400);
-    return () => window.clearInterval(id);
-  }, [demoPlaying, reduced, systemInView]);
-
-  const jumpToSection = (id: string) => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
-  };
-
-  const scrollToTop = () => {
-    window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
-  };
-
-  const primaryCta = isAuthenticated ? onEnterWorkspace : onOpenAuth;
-  const primaryLabel = isAuthenticated ? 'Open Workspace' : 'Start Free';
-
-  const activeCompass = COMPASS_DESTINATIONS[compassIdx];
-  const activePreset = ADAPT_PRESETS[preset];
-
-  const completedDemoTasks = demoTick === 0 ? 1 : demoTick === 1 ? 2 : demoTick === 2 ? 3 : 2;
-  const projectPercent = Math.round((completedDemoTasks / 3) * 100);
-  const ringCircumference = 2 * Math.PI * 24;
-  const topBtnRadius = 19;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target;
+      if (target instanceof HTMLElement) {
+        const tag = target.tagName.toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable) {
+          return;
+        }
+      }
+      if (e.altKey && e.key === 'ArrowDown' && nextSection) {
+        e.preventDefault();
+        onJumpToSection(nextSection.id);
+      } else if (e.altKey && e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (prevSection) onJumpToSection(prevSection.id);
+        else onScrollToTop();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [nextSection, prevSection, onJumpToSection, onScrollToTop]);
 
   return (
-    <div className="min-h-screen bg-canvas text-ink selection:bg-accent selection:text-accent-ink">
+    <>
       {/* Sticky Minimal Header */}
       <header className="sticky top-0 z-40 h-[64px] sm:h-[72px] border-b border-rule/80 bg-canvas/96">
         <div className="mx-auto max-w-6xl h-full px-4 sm:px-8 flex items-center justify-between gap-3">
           <button
             type="button"
-            onClick={scrollToTop}
-            className="flex items-center gap-2.5 shrink-0 cursor-pointer"
+            onClick={onScrollToTop}
+            className="flex items-center gap-2.5 shrink-0 min-h-[44px] cursor-pointer"
           >
             <span className="h-7 w-7 rounded-full bg-accent text-accent-ink inline-flex items-center justify-center font-display text-xs font-semibold">
               F
@@ -466,20 +418,15 @@ export function PublicLanding({
               <button
                 key={s.id}
                 type="button"
-                onClick={() => jumpToSection(s.id)}
+                onClick={() => onJumpToSection(s.id)}
                 className={cn(
-                  'transition-colors cursor-pointer relative py-1 whitespace-nowrap shrink-0',
-                  activeSection === s.id ? 'text-ink font-medium' : 'hover:text-ink'
+                  'transition-colors cursor-pointer relative py-2 whitespace-nowrap shrink-0 border-b-[1.5px]',
+                  activeSection === s.id
+                    ? 'text-ink font-medium border-ink'
+                    : 'border-transparent hover:text-ink'
                 )}
               >
                 {s.label}
-                {activeSection === s.id && (
-                  <motion.span
-                    layoutId="landing-top-nav"
-                    transition={MOTION_SPRING}
-                    className="absolute left-0 right-0 -bottom-0.5 h-[1.5px] bg-ink rounded-full"
-                  />
-                )}
               </button>
             ))}
           </nav>
@@ -494,11 +441,11 @@ export function PublicLanding({
               type="button"
               onClick={onToggleTheme}
               aria-label="Toggle theme"
-              className="h-10 w-10 sm:h-9 sm:w-9 rounded-full border border-rule bg-surface text-ink-secondary hover:text-ink inline-flex items-center justify-center transition-colors cursor-pointer"
+              className="h-11 w-11 sm:h-9 sm:w-9 rounded-full border border-rule bg-surface text-ink-secondary hover:text-ink inline-flex items-center justify-center transition-colors cursor-pointer"
             >
               {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
-            <Button size="sm" onClick={primaryCta} className="min-h-[40px] sm:min-h-[36px] rounded-full px-4 whitespace-nowrap shrink-0">
+            <Button size="sm" onClick={primaryCta} className="min-h-[44px] sm:min-h-[36px] rounded-full px-4 whitespace-nowrap shrink-0">
               {primaryLabel}
             </Button>
           </div>
@@ -506,8 +453,8 @@ export function PublicLanding({
 
         {/* Continuous hairline scroll progress */}
         <motion.div
-          style={{ scaleX: smoothPage }}
-          className="h-[1.5px] bg-ink origin-left"
+          style={{ scaleX: pageProgress }}
+          className="h-[1.5px] bg-ink origin-left will-change-transform"
           aria-hidden="true"
         />
       </header>
@@ -517,16 +464,25 @@ export function PublicLanding({
         aria-label="Section navigation"
         className="hidden xl:flex fixed right-6 top-1/2 -translate-y-1/2 z-30 flex-col gap-3"
       >
-        {SECTIONS.map((sec) => {
+        {SECTIONS.map((sec, idx) => {
           const isActive = activeSection === sec.id;
           return (
             <button
               key={sec.id}
               type="button"
-              onClick={() => jumpToSection(sec.id)}
+              onClick={() => onJumpToSection(sec.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown' && idx < SECTIONS.length - 1) {
+                  e.preventDefault();
+                  onJumpToSection(SECTIONS[idx + 1].id);
+                } else if (e.key === 'ArrowUp' && idx > 0) {
+                  e.preventDefault();
+                  onJumpToSection(SECTIONS[idx - 1].id);
+                }
+              }}
               aria-label={`Jump to ${sec.label}`}
               aria-current={isActive ? 'location' : undefined}
-              className="group relative flex items-center justify-end gap-2.5 h-5 cursor-pointer"
+              className="group relative flex items-center justify-end gap-2.5 h-6 cursor-pointer"
             >
               <span
                 className={cn(
@@ -540,11 +496,7 @@ export function PublicLanding({
               </span>
               <span className="relative flex items-center justify-center w-3.5 h-3.5">
                 {isActive && (
-                  <motion.span
-                    layoutId="landing-rail-ring"
-                    transition={MOTION_SPRING}
-                    className="absolute inset-0 rounded-full border border-ink"
-                  />
+                  <span className="absolute inset-0 rounded-full border border-ink" />
                 )}
                 <span
                   className={cn(
@@ -560,50 +512,318 @@ export function PublicLanding({
         })}
       </nav>
 
-      {/* Floating Circular Back-to-Top Button with Scroll Progress Ring */}
-      <AnimatePresence>
-        {showTopBtn && (
-          <motion.button
+      {/* Floating Section Stepper & Back-to-Top Controls */}
+      <div className="fixed right-4 bottom-4 sm:right-6 sm:bottom-6 z-30 flex items-center gap-2 pointer-events-none">
+        {nextSection && (
+          <button
             type="button"
-            onClick={scrollToTop}
-            aria-label="Back to top"
-            initial={{ opacity: 0, scale: 0.85, y: 10 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.85, y: 10 }}
-            whileHover={reduced ? undefined : { y: -2 }}
-            whileTap={reduced ? undefined : { scale: 0.94 }}
-            transition={{ duration: 0.22, ease: MOTION_EASE }}
-            className="fixed right-4 bottom-4 sm:right-6 sm:bottom-6 z-30 h-11 w-11 rounded-full bg-surface/96 border border-rule-strong text-ink inline-flex items-center justify-center forma-float-shadow hover:bg-canvas transition-colors cursor-pointer"
+            onClick={() => onJumpToSection(nextSection.id)}
+            aria-label={`Next section: ${nextSection.label}`}
+            className={cn(
+              'pointer-events-auto h-11 px-3.5 rounded-full bg-surface/96 border border-rule-strong text-ink inline-flex items-center gap-1.5 forma-float-shadow hover:bg-canvas transition-[opacity,transform,colors] duration-200 cursor-pointer text-xs font-medium',
+              !reduced && 'active:scale-[0.95]'
+            )}
           >
-            <svg
-              className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
-              viewBox="0 0 44 44"
-              aria-hidden="true"
-            >
-              <circle
-                cx="22"
-                cy="22"
-                r={topBtnRadius}
-                fill="none"
-                stroke="currentColor"
-                strokeOpacity="0.14"
-                strokeWidth="1.5"
-              />
-              <motion.circle
-                cx="22"
-                cy="22"
-                r={topBtnRadius}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                style={{ pathLength: smoothPage }}
-              />
-            </svg>
-            <ArrowUp className="w-4 h-4 relative z-10" />
-          </motion.button>
+            <span className="hidden sm:inline text-ink-secondary">{nextSection.label}</span>
+            <ChevronDown className="w-4 h-4" />
+          </button>
         )}
-      </AnimatePresence>
+        <button
+          type="button"
+          onClick={onScrollToTop}
+          aria-label="Back to top"
+          aria-hidden={!showTopBtn}
+          tabIndex={showTopBtn ? 0 : -1}
+          className={cn(
+            'h-11 w-11 rounded-full bg-surface/96 border border-rule-strong text-ink inline-flex items-center justify-center forma-float-shadow hover:bg-canvas transition-[opacity,transform,colors] duration-200 cursor-pointer',
+            showTopBtn
+              ? 'opacity-100 translate-y-0 pointer-events-auto'
+              : 'opacity-0 translate-y-2 pointer-events-none',
+            !reduced && 'active:scale-[0.94]'
+          )}
+        >
+          <ArrowUp className="w-4 h-4" />
+        </button>
+      </div>
+    </>
+  );
+});
+
+const LandingInteractiveDemo = memo(function LandingInteractiveDemo({ reduced }: { reduced: boolean }) {
+  const [demoPlaying, setDemoPlaying] = useState(true);
+  const [demoTick, setDemoTick] = useState(0);
+  const systemRef = useRef<HTMLElement | null>(null);
+  const systemInView = useInView(systemRef, { amount: 0.1 });
+
+  useEffect(() => {
+    if (!demoPlaying || reduced || !systemInView) return;
+    const id = window.setInterval(() => {
+      setDemoTick((t) => (t + 1) % 4);
+    }, 2400);
+    return () => window.clearInterval(id);
+  }, [demoPlaying, reduced, systemInView]);
+
+  const completedDemoTasks = demoTick === 0 ? 1 : demoTick === 1 ? 2 : demoTick === 2 ? 3 : 2;
+  const projectPercent = Math.round((completedDemoTasks / 3) * 100);
+  const ringCircumference = 2 * Math.PI * 24;
+
+  return (
+    <section id="system" ref={systemRef} className="forma-snap-section py-20 sm:py-28 px-4 sm:px-8 border-t border-rule">
+      <div className="mx-auto max-w-6xl space-y-10">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="space-y-2 max-w-2xl">
+            <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted">
+              One connected environment
+            </p>
+            <h2 className="font-display text-3xl sm:text-5xl font-semibold tracking-[-0.035em] leading-[1.08]">
+              Watch work, ideas, and rhythm move together.
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDemoPlaying((v) => !v)}
+            className="self-start sm:self-auto h-9 px-4 rounded-full bg-surface border border-rule text-xs font-medium text-ink inline-flex items-center gap-2 hover:border-rule-strong transition-colors cursor-pointer"
+          >
+            {demoPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            {demoPlaying ? 'Pause preview' : 'Play preview'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          {/* Demo Card 1: Tasks -> Project Ring */}
+          <div className="rounded-[28px] bg-surface border border-rule p-6 space-y-5 flex flex-col justify-between">
+            <div className="space-y-1">
+              <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted flex items-center gap-1.5">
+                <FolderKanban className="w-3.5 h-3.5" />
+                Organise
+              </p>
+              <p className="font-display text-lg font-semibold">Tasks feed project progress</p>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 rounded-2xl bg-canvas border border-rule p-4">
+              <div className="space-y-2 flex-1 min-w-0">
+                {['Outline key argument', 'Draft section two', 'Review final notes'].map(
+                  (task, idx) => {
+                    const done = idx < completedDemoTasks;
+                    return (
+                      <div key={task} className="flex items-center gap-2 text-xs">
+                        <span className="relative h-4 w-4 rounded-full border border-rule-strong flex items-center justify-center text-accent-ink shrink-0 overflow-hidden">
+                          <motion.span
+                            aria-hidden="true"
+                            initial={false}
+                            animate={{ scale: done ? 1 : 0, opacity: done ? 1 : 0 }}
+                            transition={reduced ? { duration: 0 } : { duration: 0.22, ease: MOTION_EASE }}
+                            className="absolute inset-0 rounded-full bg-accent"
+                          />
+                          {done && <Check className="w-2.5 h-2.5 relative z-10" />}
+                        </span>
+                        <span
+                          className={cn(
+                            'truncate',
+                            done ? 'line-through text-ink-muted' : 'text-ink'
+                          )}
+                        >
+                          {task}
+                        </span>
+                      </div>
+                    );
+                  }
+                )}
+              </div>
+              <div className="relative h-14 w-14 shrink-0 flex items-center justify-center">
+                <svg viewBox="0 0 56 56" className="w-full h-full -rotate-90" aria-hidden="true">
+                  <circle
+                    cx="28"
+                    cy="28"
+                    r="24"
+                    fill="none"
+                    stroke="var(--color-rule)"
+                    strokeWidth="4"
+                  />
+                  <motion.circle
+                    cx="28"
+                    cy="28"
+                    r="24"
+                    fill="none"
+                    stroke="var(--color-ink)"
+                    strokeWidth="4"
+                    strokeLinecap="round"
+                    strokeDasharray={ringCircumference}
+                    animate={{
+                      strokeDashoffset: ringCircumference * (1 - projectPercent / 100),
+                    }}
+                    transition={{ duration: 0.45, ease: MOTION_EASE }}
+                  />
+                </svg>
+                <span className="absolute font-mono text-[11px] font-semibold tabular-nums">
+                  {projectPercent}%
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Demo Card 2: Knowledge [[wikilink]] -> Create */}
+          <div className="rounded-[28px] bg-surface border border-rule p-6 space-y-5 flex flex-col justify-between">
+            <div className="space-y-1">
+              <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted flex items-center gap-1.5">
+                <Feather className="w-3.5 h-3.5" />
+                Knowledge → Create
+              </p>
+              <p className="font-display text-lg font-semibold">Research flows into drafts</p>
+            </div>
+
+            <div className="rounded-2xl bg-canvas border border-rule p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="px-2.5 py-1 rounded-full bg-surface border border-rule font-mono text-[10px]">
+                  [[Systems Note]]
+                </span>
+                <motion.div
+                  animate={demoTick % 2 === 1 ? { x: [0, 6, 0], opacity: [0.5, 1, 0.5] } : undefined}
+                  transition={{ duration: 1.2, repeat: demoPlaying ? Infinity : 0 }}
+                  className="h-px flex-1 bg-rule-strong relative"
+                >
+                  <span className="absolute right-0 -top-1 h-2 w-2 rounded-full bg-ink" />
+                </motion.div>
+                <span className="px-2.5 py-1 rounded-full bg-invert text-invert-ink font-mono text-[10px]">
+                  Draft
+                </span>
+              </div>
+              <div className="space-y-1.5 pt-1">
+                <div className="h-2.5 w-3/4 rounded-full bg-ink/80" />
+                <motion.div
+                  initial={false}
+                  animate={{ scaleX: demoTick >= 2 ? 1 : 0.587 }}
+                  transition={{ duration: 0.45, ease: MOTION_EASE }}
+                  className="h-2 w-[92%] rounded-full bg-rule-strong origin-left will-change-transform"
+                />
+                <motion.div
+                  initial={false}
+                  animate={{ scaleX: demoTick >= 3 ? 1 : 0.487 }}
+                  transition={{ duration: 0.45, ease: MOTION_EASE }}
+                  className="h-2 w-[78%] rounded-full bg-rule origin-left will-change-transform"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Demo Card 3: Growth habits */}
+          <div className="rounded-[28px] bg-surface border border-rule p-6 space-y-5 flex flex-col justify-between">
+            <div className="space-y-1">
+              <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted flex items-center gap-1.5">
+                <Sprout className="w-3.5 h-3.5" />
+                Growth
+              </p>
+              <p className="font-display text-lg font-semibold">Gentle daily consistency</p>
+            </div>
+
+            <div className="rounded-2xl bg-canvas border border-rule p-4 space-y-2.5">
+              {['Morning walk', 'Read 20 pages', 'Evening reset'].map((habit, idx) => {
+                const checked = (demoTick + idx) % 3 !== 0;
+                return (
+                  <div
+                    key={habit}
+                    className="flex items-center justify-between gap-2 text-xs py-1 border-b border-rule/60 last:border-b-0"
+                  >
+                    <span className="text-ink font-medium">{habit}</span>
+                    <motion.span
+                      animate={{ opacity: checked ? 1 : 0.45 }}
+                      className={cn(
+                        'font-mono text-[10px] uppercase tracking-[0.1em]',
+                        checked ? 'text-ink font-medium' : 'text-ink-muted'
+                      )}
+                    >
+                      {checked ? 'Done' : 'Open'}
+                    </motion.span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        <p className="text-[11px] font-mono text-ink-muted">
+          Representative interactive preview — real workspaces start clean and adapt to your own data.
+        </p>
+      </div>
+    </section>
+  );
+});
+
+export function PublicLanding({
+  isAuthenticated,
+  isDark,
+  onToggleTheme,
+  onOpenAuth,
+  onEnterPreview,
+  onEnterWorkspace,
+}: PublicLandingProps) {
+  const reduced = Boolean(useReducedMotion());
+
+  // Interactive scene states
+  const [compassIdx, setCompassIdx] = useState(0);
+  const [preset, setPreset] = useState<PresetId>('student');
+
+  const heroRef = useRef<HTMLElement | null>(null);
+  const convergenceRef = useRef<HTMLElement | null>(null);
+  const journeyRef = useRef<HTMLElement | null>(null);
+
+  const { scrollYProgress: heroScroll } = useScroll({
+    target: heroRef,
+    offset: ['start start', 'end start'],
+  });
+  const heroGridY = useTransform(heroScroll, [0, 1], [0, 84]);
+  const heroRingScale = useTransform(heroScroll, [0, 1], [1, 1.18]);
+
+  const { scrollYProgress: convergeProgress } = useScroll({
+    target: convergenceRef,
+    offset: ['start end', 'end end'],
+  });
+  const convergeHeadlineOpacity = useTransform(convergeProgress, [0.58, 0.88], [0, 1]);
+  const convergeHeadlineY = useTransform(convergeProgress, [0.58, 0.88], [14, 0]);
+
+  const { scrollYProgress: journeyProgress } = useScroll({
+    target: journeyRef,
+    offset: ['start 75%', 'end 65%'],
+  });
+
+  // Enable gentle proximity scroll snapping exclusively while landing page is mounted.
+  useEffect(() => {
+    document.documentElement.classList.add('forma-landing-snap');
+    return () => {
+      document.documentElement.classList.remove('forma-landing-snap');
+    };
+  }, []);
+
+  const jumpToSection = useCallback(
+    (id: string) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+    },
+    [reduced]
+  );
+
+  const scrollToTop = useCallback(() => {
+    window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
+  }, [reduced]);
+
+  const primaryCta = isAuthenticated ? onEnterWorkspace : onOpenAuth;
+  const primaryLabel = isAuthenticated ? 'Open Workspace' : 'Start Free';
+
+  const activeCompass = COMPASS_DESTINATIONS[compassIdx];
+  const activePreset = ADAPT_PRESETS[preset];
+
+  return (
+    <div className="min-h-screen bg-canvas text-ink selection:bg-accent selection:text-accent-ink">
+      <LandingNavChrome
+        isDark={isDark}
+        onToggleTheme={onToggleTheme}
+        primaryCta={primaryCta}
+        primaryLabel={primaryLabel}
+        reduced={reduced}
+        onJumpToSection={jumpToSection}
+        onScrollToTop={scrollToTop}
+      />
 
       <main>
         {/* SCENE 01 — HERO (Word-by-word masked reveal + orbital geometry + parallax) */}
@@ -631,36 +851,21 @@ export function PublicLanding({
           </motion.div>
 
           <div className="relative z-10 mx-auto max-w-4xl text-center space-y-7">
-            <motion.p
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45, ease: MOTION_EASE }}
-              className="font-mono text-[11px] uppercase tracking-[0.18em] text-ink-muted"
-            >
+            <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-ink-muted">
               Personal Operating Environment
-            </motion.p>
+            </p>
 
             <MaskedHeadline
               text="A calmer place to think, plan, create, and grow."
               className="font-display text-4xl sm:text-6xl lg:text-[68px] font-semibold tracking-[-0.04em] leading-[1.03] text-ink text-balance"
             />
 
-            <motion.p
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.55, delay: 0.36, ease: MOTION_EASE }}
-              className="mx-auto max-w-2xl text-sm sm:text-lg text-ink-secondary leading-relaxed"
-            >
+            <p className="mx-auto max-w-2xl text-sm sm:text-lg text-ink-secondary leading-relaxed">
               FORMA replaces scattered notes, anxious task apps, and rigid dashboards with one
               thoughtful environment that adapts to the way you actually live.
-            </motion.p>
+            </p>
 
-            <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.5, delay: 0.48, ease: MOTION_EASE }}
-              className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2"
-            >
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
               <Button size="lg" onClick={primaryCta} className="w-full sm:w-auto min-h-[46px] rounded-full px-8">
                 {primaryLabel}
                 <ArrowRight className="w-4 h-4" />
@@ -673,15 +878,10 @@ export function PublicLanding({
               >
                 Explore live preview
               </Button>
-            </motion.div>
+            </div>
 
             {/* Restrained typographic index for the five destinations */}
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.6, delay: 0.62 }}
-              className="pt-8 flex flex-wrap items-center justify-center gap-y-2 text-xs text-ink-secondary"
-            >
+            <div className="pt-8 flex flex-wrap items-center justify-center gap-y-2 text-xs text-ink-secondary">
               {COMPASS_DESTINATIONS.map((dest, idx) => (
                 <span key={dest.id} className="inline-flex items-center">
                   <button
@@ -701,7 +901,7 @@ export function PublicLanding({
                   )}
                 </span>
               ))}
-            </motion.div>
+            </div>
           </div>
         </section>
 
@@ -722,17 +922,6 @@ export function PublicLanding({
                 : 'sticky top-[64px] sm:top-[72px] h-[calc(100svh-64px)] sm:h-[calc(100svh-72px)] flex flex-col items-center justify-center'
             )}
           >
-            {/* Subtle atmospheric plane wash behind the aligning layers */}
-            {!reduced && (
-              <motion.div
-                aria-hidden="true"
-                style={{
-                  opacity: planeGlowOpacity,
-                  background: 'radial-gradient(closest-side, var(--forma-accent), transparent 72%)',
-                }}
-                className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 h-[360px]"
-              />
-            )}
 
             <div className="relative z-10 text-center space-y-2.5 mb-6 sm:mb-9 max-w-2xl mx-auto">
               <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted">
@@ -909,184 +1098,7 @@ export function PublicLanding({
         </section>
 
         {/* SCENE 04 — ONE ENVIRONMENT (Live active animated demos) */}
-        <section id="system" ref={systemRef} className="forma-snap-section py-20 sm:py-28 px-4 sm:px-8 border-t border-rule">
-          <div className="mx-auto max-w-6xl space-y-10">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-              <div className="space-y-2 max-w-2xl">
-                <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted">
-                  One connected environment
-                </p>
-                <h2 className="font-display text-3xl sm:text-5xl font-semibold tracking-[-0.035em] leading-[1.08]">
-                  Watch work, ideas, and rhythm move together.
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDemoPlaying((v) => !v)}
-                className="self-start sm:self-auto h-9 px-4 rounded-full bg-surface border border-rule text-xs font-medium text-ink inline-flex items-center gap-2 hover:border-rule-strong transition-colors cursor-pointer"
-              >
-                {demoPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                {demoPlaying ? 'Pause preview' : 'Play preview'}
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-              {/* Demo Card 1: Tasks -> Project Ring */}
-              <div className="rounded-[28px] bg-surface border border-rule p-6 space-y-5 flex flex-col justify-between">
-                <div className="space-y-1">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted flex items-center gap-1.5">
-                    <FolderKanban className="w-3.5 h-3.5" />
-                    Organise
-                  </p>
-                  <p className="font-display text-lg font-semibold">Tasks feed project progress</p>
-                </div>
-
-                <div className="flex items-center justify-between gap-4 rounded-2xl bg-canvas border border-rule p-4">
-                  <div className="space-y-2 flex-1 min-w-0">
-                    {['Outline key argument', 'Draft section two', 'Review final notes'].map(
-                      (task, idx) => {
-                        const done = idx < completedDemoTasks;
-                        return (
-                          <div key={task} className="flex items-center gap-2 text-xs">
-                            <span className="relative h-4 w-4 rounded-full border border-rule-strong flex items-center justify-center text-accent-ink shrink-0 overflow-hidden">
-                              <motion.span
-                                aria-hidden="true"
-                                initial={false}
-                                animate={{ scale: done ? 1 : 0, opacity: done ? 1 : 0 }}
-                                transition={reduced ? { duration: 0 } : { duration: 0.22, ease: MOTION_EASE }}
-                                className="absolute inset-0 rounded-full bg-accent"
-                              />
-                              {done && <Check className="w-2.5 h-2.5 relative z-10" />}
-                            </span>
-                            <span
-                              className={cn(
-                                'truncate',
-                                done ? 'line-through text-ink-muted' : 'text-ink'
-                              )}
-                            >
-                              {task}
-                            </span>
-                          </div>
-                        );
-                      }
-                    )}
-                  </div>
-                  <div className="relative h-14 w-14 shrink-0 flex items-center justify-center">
-                    <svg viewBox="0 0 56 56" className="w-full h-full -rotate-90" aria-hidden="true">
-                      <circle
-                        cx="28"
-                        cy="28"
-                        r="24"
-                        fill="none"
-                        stroke="var(--color-rule)"
-                        strokeWidth="4"
-                      />
-                      <motion.circle
-                        cx="28"
-                        cy="28"
-                        r="24"
-                        fill="none"
-                        stroke="var(--color-ink)"
-                        strokeWidth="4"
-                        strokeLinecap="round"
-                        strokeDasharray={ringCircumference}
-                        animate={{
-                          strokeDashoffset: ringCircumference * (1 - projectPercent / 100),
-                        }}
-                        transition={{ duration: 0.45, ease: MOTION_EASE }}
-                      />
-                    </svg>
-                    <span className="absolute font-mono text-[11px] font-semibold tabular-nums">
-                      {projectPercent}%
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Demo Card 2: Knowledge [[wikilink]] -> Create */}
-              <div className="rounded-[28px] bg-surface border border-rule p-6 space-y-5 flex flex-col justify-between">
-                <div className="space-y-1">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted flex items-center gap-1.5">
-                    <Feather className="w-3.5 h-3.5" />
-                    Knowledge → Create
-                  </p>
-                  <p className="font-display text-lg font-semibold">Research flows into drafts</p>
-                </div>
-
-                <div className="rounded-2xl bg-canvas border border-rule p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="px-2.5 py-1 rounded-full bg-surface border border-rule font-mono text-[10px]">
-                      [[Systems Note]]
-                    </span>
-                    <motion.div
-                      animate={demoTick % 2 === 1 ? { x: [0, 6, 0], opacity: [0.5, 1, 0.5] } : undefined}
-                      transition={{ duration: 1.2, repeat: demoPlaying ? Infinity : 0 }}
-                      className="h-px flex-1 bg-rule-strong relative"
-                    >
-                      <span className="absolute right-0 -top-1 h-2 w-2 rounded-full bg-ink" />
-                    </motion.div>
-                    <span className="px-2.5 py-1 rounded-full bg-invert text-invert-ink font-mono text-[10px]">
-                      Draft
-                    </span>
-                  </div>
-                  <div className="space-y-1.5 pt-1">
-                    <div className="h-2.5 w-3/4 rounded-full bg-ink/80" />
-                    <motion.div
-                      initial={false}
-                      animate={{ scaleX: demoTick >= 2 ? 1 : 0.587 }}
-                      transition={{ duration: 0.45, ease: MOTION_EASE }}
-                      className="h-2 w-[92%] rounded-full bg-rule-strong origin-left will-change-transform"
-                    />
-                    <motion.div
-                      initial={false}
-                      animate={{ scaleX: demoTick >= 3 ? 1 : 0.487 }}
-                      transition={{ duration: 0.45, ease: MOTION_EASE }}
-                      className="h-2 w-[78%] rounded-full bg-rule origin-left will-change-transform"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Demo Card 3: Growth habits */}
-              <div className="rounded-[28px] bg-surface border border-rule p-6 space-y-5 flex flex-col justify-between">
-                <div className="space-y-1">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted flex items-center gap-1.5">
-                    <Sprout className="w-3.5 h-3.5" />
-                    Growth
-                  </p>
-                  <p className="font-display text-lg font-semibold">Gentle daily consistency</p>
-                </div>
-
-                <div className="rounded-2xl bg-canvas border border-rule p-4 space-y-2.5">
-                  {['Morning walk', 'Read 20 pages', 'Evening reset'].map((habit, idx) => {
-                    const checked = (demoTick + idx) % 3 !== 0;
-                    return (
-                      <div
-                        key={habit}
-                        className="flex items-center justify-between gap-2 text-xs py-1 border-b border-rule/60 last:border-b-0"
-                      >
-                        <span className="text-ink font-medium">{habit}</span>
-                        <motion.span
-                          animate={{ opacity: checked ? 1 : 0.45 }}
-                          className={cn(
-                            'font-mono text-[10px] uppercase tracking-[0.1em]',
-                            checked ? 'text-ink font-medium' : 'text-ink-muted'
-                          )}
-                        >
-                          {checked ? 'Done' : 'Open'}
-                        </motion.span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            <p className="text-[11px] font-mono text-ink-muted">
-              Representative interactive preview — real workspaces start clean and adapt to your own data.
-            </p>
-          </div>
-        </section>
+        <LandingInteractiveDemo reduced={reduced} />
 
         {/* SCENE 05 — BUILT AROUND YOU (Adaptive morphing wireframe) */}
         <section
@@ -1164,28 +1176,32 @@ export function PublicLanding({
                   <span>{activePreset.label} Configuration</span>
                 </div>
                 <div className="grid grid-cols-2 gap-3 flex-1">
-                  <AnimatePresence mode="popLayout">
-                    {activePreset.tiles.map((tile) => (
-                      <motion.div
-                        key={`${preset}-${tile.id}`}
-                        layout
-                        initial={{ opacity: 0, scale: 0.94 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.94 }}
-                        transition={MOTION_SPRING}
-                        className={cn(
-                          tile.span,
-                          'rounded-2xl bg-surface border border-rule p-4 flex flex-col justify-between min-h-[96px]'
-                        )}
-                      >
-                        <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-ink-muted">
-                          Section
-                        </span>
-                        <span className="font-display text-sm sm:text-base font-semibold text-ink">
-                          {tile.title}
-                        </span>
-                      </motion.div>
-                    ))}
+                  <AnimatePresence mode="wait">
+                    <motion.div
+                      key={preset}
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.2, ease: MOTION_EASE }}
+                      className="col-span-2 grid grid-cols-2 gap-3"
+                    >
+                      {activePreset.tiles.map((tile) => (
+                        <div
+                          key={tile.id}
+                          className={cn(
+                            tile.span,
+                            'rounded-2xl bg-surface border border-rule p-4 flex flex-col justify-between min-h-[96px]'
+                          )}
+                        >
+                          <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-ink-muted">
+                            Section
+                          </span>
+                          <span className="font-display text-sm sm:text-base font-semibold text-ink">
+                            {tile.title}
+                          </span>
+                        </div>
+                      ))}
+                    </motion.div>
                   </AnimatePresence>
                 </div>
               </div>
@@ -1218,8 +1234,8 @@ export function PublicLanding({
               {/* Scroll-linked animated progress spine */}
               <motion.span
                 aria-hidden="true"
-                style={reduced ? undefined : { scaleY: spineScaleY }}
-                className="absolute left-3 sm:left-4 top-2 bottom-2 w-[2px] bg-ink rounded-full origin-top"
+                style={reduced ? undefined : { scaleY: journeyProgress }}
+                className="absolute left-3 sm:left-4 top-2 bottom-2 w-[2px] bg-ink rounded-full origin-top will-change-transform"
               />
 
               <div className="space-y-8">

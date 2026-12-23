@@ -1,8 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { AlertTriangle, CheckCircle2, CloudOff, Keyboard, Loader2, RefreshCw, Trash2 } from 'lucide-react';
-import { CollectionPageState, FailedOp, SaveState } from '../../types/os';
-import { MOTION_EASE } from '../MotionPrimitives';
+import { AlertTriangle, CheckCircle2, Keyboard, Loader2, RefreshCw, Trash2 } from 'lucide-react';
+import { CollectionPageState, FailedOp } from '../../types/os';
 import { Button } from '../ui/button';
 import {
   Dialog,
@@ -26,12 +25,7 @@ export function SectionHeading({
   actions?: React.ReactNode;
 }) {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.34, ease: MOTION_EASE }}
-      className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6"
-    >
+    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
       <div className="min-w-0">
         {eyebrow && (
           <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-ink-muted mb-1">
@@ -48,7 +42,7 @@ export function SectionHeading({
         )}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
-    </motion.div>
+    </div>
   );
 }
 
@@ -167,61 +161,7 @@ export function LoadMoreBar({
   );
 }
 
-export function SaveStateBadge({
-  saveState,
-  mode,
-  failedCount,
-  onOpenSync,
-}: {
-  saveState: SaveState;
-  mode: 'preview' | 'cloud';
-  failedCount: number;
-  onOpenSync: () => void;
-}) {
-  if (mode === 'preview') {
-    return (
-      <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-canvas border border-rule font-mono text-[10px] uppercase tracking-[0.08em] text-ink-muted">
-        Local Preview
-      </span>
-    );
-  }
-  const hasErr = failedCount > 0 || saveState === 'error' || saveState === 'offline';
-  return (
-    <button
-      type="button"
-      onClick={onOpenSync}
-      className={cn(
-        'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-mono text-[10px] uppercase tracking-[0.08em] transition-colors cursor-pointer whitespace-nowrap',
-        hasErr
-          ? 'border-danger/40 text-danger bg-danger/5 hover:bg-danger/10'
-          : 'border-rule bg-canvas text-ink-secondary hover:text-ink'
-      )}
-      aria-label="Inspect sync status"
-    >
-      {saveState === 'saving' ? (
-        <>
-          <Loader2 className="w-3 h-3 animate-spin" />
-          Saving
-        </>
-      ) : saveState === 'offline' ? (
-        <>
-          <CloudOff className="w-3 h-3" />
-          Offline
-        </>
-      ) : hasErr ? (
-        <>
-          <AlertTriangle className="w-3 h-3" />
-          {failedCount} issue{failedCount === 1 ? '' : 's'}
-        </>
-      ) : (
-        <>
-          <CheckCircle2 className="w-3 h-3" />
-          Synced
-        </>
-      )}
-    </button>
-  );
-}
+export { SaveStateBadge } from './SaveStateBadge';
 
 export function SignOutGuardDialog({
   open,

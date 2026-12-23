@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
+  ArrowUp,
   BookOpen,
   CheckSquare,
   Feather,
@@ -33,7 +34,7 @@ import {
 } from '../../core/environment';
 import { FormaMark } from '../FormaMark';
 import { MOTION_SPRING, ScrollProgressRail } from '../MotionPrimitives';
-import { SaveStateBadge } from './OsPrimitives';
+import { SaveStateBadge } from './SaveStateBadge';
 import { cn } from '../../lib/utils';
 
 interface OsShellProps {
@@ -97,8 +98,19 @@ export function OsShell({
 }: OsShellProps) {
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [showTopBtn, setShowTopBtn] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const activeDest = viewToDestination(activeView);
+
+  useEffect(() => {
+    const onScroll = () => {
+      const next = window.scrollY > 420;
+      setShowTopBtn((prev) => (prev === next ? prev : next));
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     if (!mobileSheetOpen && !moreMenuOpen) return;
@@ -147,7 +159,7 @@ export function OsShell({
             <button
               type="button"
               onClick={onGoLanding}
-              className="h-10 sm:h-11 px-3.5 rounded-full bg-surface/96 border border-rule forma-float-shadow flex items-center gap-2 text-ink whitespace-nowrap cursor-pointer hover:bg-surface transition-colors"
+              className="h-11 px-3.5 rounded-full bg-surface/96 border border-rule forma-float-shadow flex items-center gap-2 text-ink whitespace-nowrap cursor-pointer hover:bg-surface transition-colors"
               aria-label="FORMA home"
             >
               <FormaMark className="w-4 h-4 text-ink" />
@@ -179,22 +191,15 @@ export function OsShell({
                   type="button"
                   onClick={() => onSelectView(defaultViewForDest(dest.id))}
                   className={cn(
-                    'relative px-4 py-1.5 rounded-full transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5',
-                    active ? 'text-accent-ink' : 'text-ink-secondary hover:text-ink hover:bg-canvas'
+                    'px-4 py-1.5 rounded-full transition-[color,background-color] duration-150 whitespace-nowrap cursor-pointer flex items-center gap-1.5',
+                    active ? 'bg-accent text-accent-ink' : 'text-ink-secondary hover:text-ink hover:bg-canvas'
                   )}
                 >
-                  {active && (
-                    <motion.span
-                      layoutId="forma-os-nav-pill"
-                      transition={MOTION_SPRING}
-                      className="absolute inset-0 rounded-full bg-accent"
-                    />
-                  )}
-                  <span className="relative z-10">{dest.label}</span>
+                  <span>{dest.label}</span>
                   {dest.id === 'knowledge' && inboxCount > 0 && (
                     <span
                       className={cn(
-                        'relative z-10 px-1.5 py-0.5 rounded-full font-mono text-[10px] leading-none tabular-nums',
+                        'px-1.5 py-0.5 rounded-full font-mono text-[10px] leading-none tabular-nums',
                         active ? 'bg-invert-chip text-accent-ink' : 'bg-surface-muted text-ink'
                       )}
                     >
@@ -214,7 +219,7 @@ export function OsShell({
               onClick={onOpenSearch}
               aria-label="Search workspace"
               title="Search everything (⌘K)"
-              className="h-10 w-10 sm:h-11 sm:w-auto sm:px-3.5 rounded-full bg-surface/96 border border-rule forma-float-shadow text-ink-secondary hover:text-ink inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="h-11 w-11 sm:w-auto sm:px-3.5 rounded-full bg-surface/96 border border-rule forma-float-shadow text-ink-secondary hover:text-ink inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <Search className="w-4 h-4 shrink-0" />
               <span className="hidden xl:inline text-xs font-medium">Search</span>
@@ -226,24 +231,23 @@ export function OsShell({
               onClick={onOpenAi}
               aria-label="Open FORMA AI"
               title="FORMA AI (⌘J)"
-              className="h-10 w-10 sm:h-11 sm:w-auto sm:px-3.5 rounded-full bg-surface/96 border border-rule forma-float-shadow text-ink hover:bg-surface inline-flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer"
+              className="h-11 w-11 sm:w-auto sm:px-3.5 rounded-full bg-surface/96 border border-rule forma-float-shadow text-ink hover:bg-surface inline-flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer"
             >
               <Sparkles className="w-4 h-4 shrink-0" />
               <span className="hidden sm:inline">AI</span>
             </button>
 
-            <motion.button
+            <button
               type="button"
               data-tour="capture-btn"
-              whileTap={{ scale: 0.95 }}
               onClick={onOpenCapture}
               aria-label="Quick capture"
               title="Capture anything (C)"
-              className="h-10 sm:h-11 px-3 sm:px-4 rounded-full bg-accent text-accent-ink forma-float-shadow hover:bg-accent-hover inline-flex items-center gap-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer"
+              className="h-11 px-3.5 sm:px-4 rounded-full bg-accent text-accent-ink forma-float-shadow hover:bg-accent-hover inline-flex items-center gap-1.5 text-xs font-medium transition-[transform,colors] active:scale-[0.95] whitespace-nowrap cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span className="hidden sm:inline">Capture</span>
-            </motion.button>
+            </button>
 
             {/* Desktop Consolidated More Menu */}
             <div ref={moreMenuRef} className="relative hidden lg:block">
@@ -264,16 +268,11 @@ export function OsShell({
                 <MoreHorizontal className="w-4 h-4" />
               </button>
 
-              <AnimatePresence>
-                {moreMenuOpen && (
-                  <motion.div
-                    role="menu"
-                    initial={{ opacity: 0, y: 6, scale: 0.97 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 4, scale: 0.97 }}
-                    transition={{ duration: 0.14 }}
-                    className="absolute right-0 mt-2 w-60 rounded-2xl border border-rule-strong bg-surface p-2 forma-float-shadow z-50 space-y-1"
-                  >
+              {moreMenuOpen && (
+                <div
+                  role="menu"
+                  className="forma-page-enter absolute right-0 mt-2 w-60 rounded-2xl border border-rule-strong bg-surface p-2 forma-float-shadow z-50 space-y-1"
+                >
                     {showResumeTour && onResumeTour && (
                       <button
                         type="button"
@@ -353,16 +352,15 @@ export function OsShell({
                       </span>
                       <kbd className="font-mono text-[10px] text-ink-muted">D</kbd>
                     </button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                </div>
+              )}
             </div>
 
             <button
               type="button"
               onClick={() => setMobileSheetOpen(true)}
               aria-label="Open menu and settings"
-              className="lg:hidden h-10 w-10 rounded-full bg-surface/96 border border-rule forma-float-shadow text-ink inline-flex items-center justify-center cursor-pointer"
+              className="lg:hidden h-11 w-11 rounded-full bg-surface/96 border border-rule forma-float-shadow text-ink inline-flex items-center justify-center cursor-pointer"
             >
               <Menu className="w-4 h-4" />
             </button>
@@ -379,6 +377,18 @@ export function OsShell({
       >
         {children}
       </main>
+
+      {/* Calm Return-to-Top button for long workspace views */}
+      {showTopBtn && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          aria-label="Return to top"
+          className="forma-page-enter fixed right-4 bottom-20 lg:right-6 lg:bottom-6 z-20 h-11 w-11 rounded-full bg-surface/96 border border-rule-strong text-ink inline-flex items-center justify-center forma-float-shadow hover:bg-canvas transition-colors active:scale-[0.94] cursor-pointer"
+        >
+          <ArrowUp className="w-4 h-4" />
+        </button>
+      )}
 
       {/* Mobile-First Bottom Navigation for the 5 Primary Destinations */}
       <nav
@@ -401,9 +411,8 @@ export function OsShell({
                 aria-current={active ? 'page' : undefined}
               >
                 {active && (
-                  <motion.span
-                    layoutId="forma-mobile-nav-indicator"
-                    transition={MOTION_SPRING}
+                  <span
+                    aria-hidden="true"
                     className="absolute inset-x-2 top-0.5 h-0.5 rounded-full bg-accent"
                   />
                 )}

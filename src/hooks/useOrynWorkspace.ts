@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import type { User } from 'firebase/auth';
 import {
   AgencyClient,
   CurrencyCode,
@@ -22,28 +22,17 @@ import {
   UserProfileData,
   VaultEntry,
 } from '../types/os';
-import { auth, googleProvider, isQuotaError, testFirestoreConnection } from '../lib/firebase';
+import type { OsCursorMap } from '../lib/osStore';
 import {
-  deleteOsDoc,
-  deleteWithRelationshipCleanup,
   emptyOsPagination,
-  ensureCloudOsWorkspace,
-  executeCloudSafeMerge,
-  executeCloudStagedReplace,
-  fetchAllRemoteIds,
-  fetchOsCollectionPage,
   loadPreviewOsWorkspace,
-  OsCursorMap,
+  readCloudSessionHint,
   readThemePreference,
   resetPreviewOsWorkspace,
-  retryPruneStaleDocs,
   savePreviewOsWorkspace,
-  seedCloudOsStarter,
-  switchCloudCurrency,
-  updateCloudProfile,
-  upsertOsDoc,
+  writeCloudSessionHint,
   writeThemePreference,
-} from '../lib/osStore';
+} from '../lib/osLocalStore';
 import {
   clearRefField,
   DEFAULT_ENABLED_MODULES,
@@ -69,6 +58,55 @@ interface RetryEntry {
   retryFn: () => Promise<void>;
 }
 
+let cloudStorePromise: Promise<typeof import('../lib/osStore')> | null = null;
+function getCloudStore() {
+  if (!cloudStorePromise) cloudStorePromise = import('../lib/osStore');
+  return cloudStorePromise;
+}
+
+let firebaseAuthPromise: Promise<typeof import('../lib/firebaseAuth')> | null = null;
+function getFirebaseAuth() {
+  if (!firebaseAuthPromise) firebaseAuthPromise = import('../lib/firebaseAuth');
+  return firebaseAuthPromise;
+}
+
+function isQuotaError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  return msg.toLowerCase().includes('quota exceeded');
+}
+
+const upsertOsDoc = async (...args: Parameters<typeof import('../lib/osStore').upsertOsDoc>) =>
+  (await getCloudStore()).upsertOsDoc(...args);
+const deleteOsDoc = async (...args: Parameters<typeof import('../lib/osStore').deleteOsDoc>) =>
+  (await getCloudStore()).deleteOsDoc(...args);
+const deleteWithRelationshipCleanup = async (
+  ...args: Parameters<typeof import('../lib/osStore').deleteWithRelationshipCleanup>
+) => (await getCloudStore()).deleteWithRelationshipCleanup(...args);
+const updateCloudProfile = async (...args: Parameters<typeof import('../lib/osStore').updateCloudProfile>) =>
+  (await getCloudStore()).updateCloudProfile(...args);
+const ensureCloudOsWorkspace = async (
+  ...args: Parameters<typeof import('../lib/osStore').ensureCloudOsWorkspace>
+) => (await getCloudStore()).ensureCloudOsWorkspace(...args);
+const fetchOsCollectionPage = async (
+  ...args: Parameters<typeof import('../lib/osStore').fetchOsCollectionPage>
+) => (await getCloudStore()).fetchOsCollectionPage(...args);
+const switchCloudCurrency = async (
+  ...args: Parameters<typeof import('../lib/osStore').switchCloudCurrency>
+) => (await getCloudStore()).switchCloudCurrency(...args);
+const fetchAllRemoteIds = async (...args: Parameters<typeof import('../lib/osStore').fetchAllRemoteIds>) =>
+  (await getCloudStore()).fetchAllRemoteIds(...args);
+const executeCloudSafeMerge = async (
+  ...args: Parameters<typeof import('../lib/osStore').executeCloudSafeMerge>
+) => (await getCloudStore()).executeCloudSafeMerge(...args);
+const executeCloudStagedReplace = async (
+  ...args: Parameters<typeof import('../lib/osStore').executeCloudStagedReplace>
+) => (await getCloudStore()).executeCloudStagedReplace(...args);
+const retryPruneStaleDocs = async (
+  ...args: Parameters<typeof import('../lib/osStore').retryPruneStaleDocs>
+) => (await getCloudStore()).retryPruneStaleDocs(...args);
+const seedCloudOsStarter = async (...args: Parameters<typeof import('../lib/osStore').seedCloudOsStarter>) =>
+  (await getCloudStore()).seedCloudOsStarter(...args);
+
 const EMPTY_PROFILE: UserProfileData = {
   ownerId: 'preview',
   displayName: 'Member',
@@ -88,6 +126,41 @@ const EMPTY_PROFILE: UserProfileData = {
   onboardingCompletedSteps: [],
 };
 
+function computeInitialBootState() {
+  const hasCloudHint = typeof window !== 'undefined' && readCloudSessionHint();
+  const wantsAutostart =
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('autostart') === '1';
+  if (!hasCloudHint && wantsAutostart) {
+    const snap = loadPreviewOsWorkspace();
+    return {
+      authReady: true,
+      mode: 'preview' as AppMode,
+      profile: snap as UserProfileData,
+      tasks: snap.tasks,
+      habits: snap.habits,
+      projects: snap.projects,
+      courses: snap.courses,
+      clients: snap.clients,
+      finance: snap.finance,
+      vault: snap.vault,
+      events: snap.events,
+    };
+  }
+  return {
+    authReady: !hasCloudHint,
+    mode: 'landing' as AppMode,
+    profile: EMPTY_PROFILE,
+    tasks: [] as TaskItem[],
+    habits: [] as HabitItem[],
+    projects: [] as ProjectOrGoal[],
+    courses: [] as StudentCourse[],
+    clients: [] as AgencyClient[],
+    finance: [] as FinanceEntry[],
+    vault: [] as VaultEntry[],
+    events: [] as OsCalendarEvent[],
+  };
+}
+
 export function useOrynWorkspace(
   pushToast: (msg: string, tone?: ToastItem['tone'], actionLabel?: string, onAction?: () => void) => void,
   onConfirmedAction?: (action: ConfirmedWorkspaceAction) => void
@@ -96,22 +169,25 @@ export function useOrynWorkspace(
   useEffect(() => {
     onConfirmedActionRef.current = onConfirmedAction;
   }, [onConfirmedAction]);
-  const [authReady, setAuthReady] = useState(false);
+  const [initialBoot] = useState(computeInitialBootState);
+  const [authReady, setAuthReady] = useState(initialBoot.authReady);
   const [user, setUser] = useState<User | null>(null);
-  const [mode, setMode] = useState<AppMode>('landing');
+  const [mode, setMode] = useState<AppMode>(initialBoot.mode);
+  const modeRef = useRef<AppMode>(mode);
+  useEffect(() => { modeRef.current = mode; }, [mode]);
   const [loadingCloud, setLoadingCloud] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [profile, setProfile] = useState<UserProfileData>(EMPTY_PROFILE);
-  const [tasks, setTasks] = useState<TaskItem[]>([]);
-  const [habits, setHabits] = useState<HabitItem[]>([]);
-  const [projects, setProjects] = useState<ProjectOrGoal[]>([]);
-  const [courses, setCourses] = useState<StudentCourse[]>([]);
-  const [clients, setClients] = useState<AgencyClient[]>([]);
-  const [finance, setFinance] = useState<FinanceEntry[]>([]);
-  const [vault, setVault] = useState<VaultEntry[]>([]);
-  const [events, setEvents] = useState<OsCalendarEvent[]>([]);
+  const [profile, setProfile] = useState<UserProfileData>(initialBoot.profile);
+  const [tasks, setTasks] = useState<TaskItem[]>(initialBoot.tasks);
+  const [habits, setHabits] = useState<HabitItem[]>(initialBoot.habits);
+  const [projects, setProjects] = useState<ProjectOrGoal[]>(initialBoot.projects);
+  const [courses, setCourses] = useState<StudentCourse[]>(initialBoot.courses);
+  const [clients, setClients] = useState<AgencyClient[]>(initialBoot.clients);
+  const [finance, setFinance] = useState<FinanceEntry[]>(initialBoot.finance);
+  const [vault, setVault] = useState<VaultEntry[]>(initialBoot.vault);
+  const [events, setEvents] = useState<OsCalendarEvent[]>(initialBoot.events);
 
   const [saveState, setSaveState] = useState<SaveState>('saved');
   const [pendingCount, setPendingCount] = useState(0);
@@ -390,99 +466,114 @@ export function useOrynWorkspace(
     writeThemePreference(profile.theme);
   }, [profile.theme]);
 
-  // Auth subscription (ignores stale async auth loads via authGenRef)
+  // Auth subscription (lazy-loaded so Landing & Preview paint immediately without Firebase blocking)
   useEffect(() => {
-    void testFirestoreConnection();
+    let disposed = false;
+    let unsub: (() => void) | undefined;
     const wantsAutostart = new URLSearchParams(window.location.search).get('autostart') === '1';
 
-    const unsub = onAuthStateChanged(auth, async (nextUser) => {
-      const gen = ++authGenRef.current;
-      setUser(nextUser);
-      if (nextUser) {
-        prevSignedInUidRef.current = nextUser.uid;
-        setLoadingCloud(true);
-        try {
-          const data = await ensureCloudOsWorkspace(
-            nextUser.uid,
-            nextUser.displayName || 'Workspace Member',
-            nextUser.email
-          );
-          if (gen !== authGenRef.current) return;
-          setProfile(data.profile);
-          setTasks(data.tasks);
-          setHabits(data.habits);
-          setProjects(data.projects);
-          setCourses(data.courses);
-          setClients(data.clients);
-          setFinance(data.finance);
-          setVault(data.vault);
-          setEvents(data.events);
-          cursorsRef.current = data.cursors;
-          setPagination(data.pagination);
-          setMode('cloud');
-          setSaveState('saved');
-        } catch (err) {
-          if (gen !== authGenRef.current) return;
-          pushToast(formatErr(err, 'Could not load cloud workspace. Please refresh or retry.'), 'danger');
-          setSaveState('error');
-        } finally {
-          if (gen === authGenRef.current) {
-            setLoadingCloud(false);
+    void getFirebaseAuth()
+      .then(({ subscribeAuthState }) => {
+        if (disposed) return;
+        unsub = subscribeAuthState(async (nextUser) => {
+          const gen = ++authGenRef.current;
+          setUser(nextUser);
+          if (nextUser) {
+            writeCloudSessionHint(true);
+            prevSignedInUidRef.current = nextUser.uid;
+            setLoadingCloud(true);
+            try {
+              const store = await getCloudStore();
+              void store.testFirestoreConnection();
+              const data = await store.ensureCloudOsWorkspace(
+                nextUser.uid,
+                nextUser.displayName || 'Workspace Member',
+                nextUser.email
+              );
+              if (gen !== authGenRef.current) return;
+              setProfile(data.profile);
+              setTasks(data.tasks);
+              setHabits(data.habits);
+              setProjects(data.projects);
+              setCourses(data.courses);
+              setClients(data.clients);
+              setFinance(data.finance);
+              setVault(data.vault);
+              setEvents(data.events);
+              cursorsRef.current = data.cursors;
+              setPagination(data.pagination);
+              setMode('cloud');
+              setSaveState('saved');
+            } catch (err) {
+              if (gen !== authGenRef.current) return;
+              pushToast(formatErr(err, 'Could not load cloud workspace. Please refresh or retry.'), 'danger');
+              setSaveState('error');
+            } finally {
+              if (gen === authGenRef.current) {
+                setLoadingCloud(false);
+                setAuthReady(true);
+              }
+            }
+          } else {
+            writeCloudSessionHint(false);
+            // Clear any previously authenticated user's in-memory records on external sign-out/session loss
+            if (prevSignedInUidRef.current !== null) {
+              prevSignedInUidRef.current = null;
+              pendingVaultMapRef.current.clear();
+              pendingProfilePatchRef.current = null;
+              retryMapRef.current.clear();
+              setFailedOps([]);
+              setPendingCleanup([]);
+              const resetProf: UserProfileData = { ...EMPTY_PROFILE, theme: readThemePreference() };
+              profileRef.current = resetProf;
+              tasksRef.current = [];
+              habitsRef.current = [];
+              projectsRef.current = [];
+              coursesRef.current = [];
+              clientsRef.current = [];
+              financeRef.current = [];
+              vaultRef.current = [];
+              eventsRef.current = [];
+              setProfile(resetProf);
+              setTasks([]);
+              setHabits([]);
+              setProjects([]);
+              setCourses([]);
+              setClients([]);
+              setFinance([]);
+              setVault([]);
+              setEvents([]);
+              cursorsRef.current = {};
+              setPagination(emptyOsPagination());
+              setMode('landing');
+              setSaveState('saved');
+            }
+            if (wantsAutostart && modeRef.current !== 'preview') {
+              const snap = loadPreviewOsWorkspace();
+              setProfile(snap);
+              setTasks(snap.tasks);
+              setHabits(snap.habits);
+              setProjects(snap.projects);
+              setCourses(snap.courses);
+              setClients(snap.clients);
+              setFinance(snap.finance);
+              setVault(snap.vault);
+              setEvents(snap.events);
+              setPagination(emptyOsPagination());
+              setMode('preview');
+            }
             setAuthReady(true);
           }
-        }
-      } else {
-        // Clear any previously authenticated user's in-memory records on external sign-out/session loss
-        if (prevSignedInUidRef.current !== null) {
-          prevSignedInUidRef.current = null;
-          pendingVaultMapRef.current.clear();
-          pendingProfilePatchRef.current = null;
-          retryMapRef.current.clear();
-          setFailedOps([]);
-          setPendingCleanup([]);
-          const resetProf: UserProfileData = { ...EMPTY_PROFILE, theme: readThemePreference() };
-          profileRef.current = resetProf;
-          tasksRef.current = [];
-          habitsRef.current = [];
-          projectsRef.current = [];
-          coursesRef.current = [];
-          clientsRef.current = [];
-          financeRef.current = [];
-          vaultRef.current = [];
-          eventsRef.current = [];
-          setProfile(resetProf);
-          setTasks([]);
-          setHabits([]);
-          setProjects([]);
-          setCourses([]);
-          setClients([]);
-          setFinance([]);
-          setVault([]);
-          setEvents([]);
-          cursorsRef.current = {};
-          setPagination(emptyOsPagination());
-          setMode('landing');
-          setSaveState('saved');
-        }
-        if (wantsAutostart) {
-          const snap = loadPreviewOsWorkspace();
-          setProfile(snap);
-          setTasks(snap.tasks);
-          setHabits(snap.habits);
-          setProjects(snap.projects);
-          setCourses(snap.courses);
-          setClients(snap.clients);
-          setFinance(snap.finance);
-          setVault(snap.vault);
-          setEvents(snap.events);
-          setPagination(emptyOsPagination());
-          setMode('preview');
-        }
-        setAuthReady(true);
-      }
-    });
+        });
+      })
+      .catch(() => {
+        if (!disposed) setAuthReady(true);
+      });
 
-    return () => unsub();
+    return () => {
+      disposed = true;
+      unsub?.();
+    };
   }, [formatErr, pushToast]);
 
   // Persist local preview changes with debouncing and guaranteed flush on page hide/unload
@@ -605,7 +696,8 @@ export function useOrynWorkspace(
     setSigningIn(true);
     setAuthError(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      const { signInWithGooglePopup } = await getFirebaseAuth();
+      await signInWithGooglePopup();
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -630,7 +722,9 @@ export function useOrynWorkspace(
         window.clearTimeout(pendingProfileTimerRef.current);
         pendingProfileTimerRef.current = null;
       }
-      await signOut(auth);
+      const { signOutFirebase } = await getFirebaseAuth();
+      await signOutFirebase();
+      writeCloudSessionHint(false);
       const resetProf: UserProfileData = { ...EMPTY_PROFILE, theme: readThemePreference() };
       profileRef.current = resetProf;
       tasksRef.current = [];

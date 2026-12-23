@@ -1,15 +1,6 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Sparkles } from 'lucide-react';
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 import { HabitItem, OsCalendarEvent, ProjectOrGoal, TaskItem } from '../../types/os';
 import {
   calculateAreaBalance,
@@ -33,15 +24,6 @@ interface ReviewViewProps {
   events: OsCalendarEvent[];
 }
 
-const TOOLTIP_STYLE = {
-  backgroundColor: 'var(--forma-invert-bg)',
-  borderColor: 'var(--forma-invert-rule)',
-  borderRadius: '14px',
-  fontSize: '12px',
-  color: 'var(--forma-invert-ink)',
-  padding: '6px 12px',
-};
-
 export function ReviewView({
   doneIds,
   onToggleStep,
@@ -52,6 +34,7 @@ export function ReviewView({
   habits = [],
   events,
 }: ReviewViewProps) {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const todayIso = toLocalIsoDate();
   const completedCount = WEEKLY_RESET_STEPS.filter((s) => doneIds.includes(s.id)).length;
   const pct = Math.round((completedCount / WEEKLY_RESET_STEPS.length) * 100);
@@ -143,12 +126,11 @@ export function ReviewView({
               const checked = doneIds.includes(step.id);
               return (
                 <li key={step.id}>
-                  <motion.button
+                  <button
                     type="button"
-                    whileTap={{ scale: 0.985 }}
                     onClick={() => onToggleStep(step.id)}
                     className={cn(
-                      'w-full flex items-start gap-3 rounded-2xl border px-4 py-3 text-left transition-colors cursor-pointer',
+                      'w-full flex items-start gap-3 rounded-2xl border px-4 py-3 text-left transition-[transform,colors] active:scale-[0.985] cursor-pointer',
                       checked
                         ? 'bg-accent text-accent-ink border-accent'
                         : 'bg-canvas text-ink border-rule hover:border-rule-strong'
@@ -168,7 +150,7 @@ export function ReviewView({
                         {step.detail}
                       </p>
                     </div>
-                  </motion.button>
+                  </button>
                 </li>
               );
             })}
@@ -193,24 +175,75 @@ export function ReviewView({
           </SpotlightCard>
 
           <SpotlightCard className="p-6">
-            <h2 className="font-display text-lg font-semibold text-ink mb-3">Execution Balance</h2>
-            <div className="w-full h-[210px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={balance}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--forma-rule)" />
-                  <XAxis
-                    dataKey="area"
-                    interval={0}
-                    tickFormatter={(v: string) => (v.length > 9 ? `${v.slice(0, 8)}…` : v)}
-                    tick={{ fontSize: 9.5, fill: 'var(--forma-ink-muted)' }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: 'var(--forma-ink-muted)' }} axisLine={false} tickLine={false} />
-                  <Tooltip contentStyle={TOOLTIP_STYLE} />
-                  <Bar dataKey="score" fill="var(--forma-chart-1)" radius={[8, 8, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h2 className="font-display text-lg font-semibold text-ink">Execution Balance</h2>
+              {hoveredIdx !== null && balance[hoveredIdx] && (
+                <span
+                  className="rounded-[12px] px-2.5 py-1 text-[11px] font-mono tabular-nums"
+                  style={{
+                    backgroundColor: 'var(--forma-invert-bg)',
+                    color: 'var(--forma-invert-ink)',
+                  }}
+                >
+                  {balance[hoveredIdx].area}: {balance[hoveredIdx].score}%
+                </span>
+              )}
+            </div>
+            <div
+              className="relative w-full h-[210px] flex flex-col justify-between pt-2 select-none"
+              role="img"
+              aria-label="Execution Balance across 8 domains"
+            >
+              <div className="relative flex-1 flex items-end gap-2 sm:gap-3 pl-7 pb-1 border-b border-rule">
+                {/* Horizontal gridlines */}
+                {[25, 50, 75, 100].map((tick) => (
+                  <div
+                    key={tick}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-0 right-0 flex items-center"
+                    style={{ bottom: `${tick}%` }}
+                  >
+                    <span className="w-6 text-right pr-1.5 font-mono text-[9px] text-ink-muted tabular-nums">
+                      {tick}
+                    </span>
+                    <span className="flex-1 border-t border-dashed border-rule" />
+                  </div>
+                ))}
+                {balance.map((item, idx) => {
+                  const pctScore = Math.max(0, Math.min(100, item.score));
+                  return (
+                    <button
+                      key={item.area}
+                      type="button"
+                      onMouseEnter={() => setHoveredIdx(idx)}
+                      onMouseLeave={() => setHoveredIdx((c) => (c === idx ? null : c))}
+                      onFocus={() => setHoveredIdx(idx)}
+                      onBlur={() => setHoveredIdx((c) => (c === idx ? null : c))}
+                      aria-label={`${item.area}: ${pctScore}%`}
+                      className="relative z-10 flex-1 h-full flex items-end justify-center group cursor-pointer outline-none"
+                    >
+                      <span
+                        className="w-full max-w-[28px] rounded-t-lg transition-[opacity,transform] duration-150 group-hover:opacity-85"
+                        style={{
+                          height: `${Math.max(pctScore > 0 ? 4 : 1, pctScore)}%`,
+                          backgroundColor: 'var(--forma-chart-1)',
+                        }}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-2 sm:gap-3 pl-7 pt-2">
+                {balance.map((item) => (
+                  <span
+                    key={`${item.area}-lbl`}
+                    className="flex-1 text-center font-sans text-[9.5px] text-ink-muted truncate"
+                    title={item.area}
+                  >
+                    {item.area.length > 9 ? `${item.area.slice(0, 8)}…` : item.area}
+                  </span>
+                ))}
+              </div>
             </div>
           </SpotlightCard>
         </div>

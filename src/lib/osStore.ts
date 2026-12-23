@@ -26,21 +26,29 @@ import {
   OsCalendarEvent,
   OsCollectionName,
   OsPaginationMap,
-  OsWorkspaceData,
   ProjectOrGoal,
   StudentCourse,
   TaskItem,
   UserProfileData,
   VaultEntry,
 } from '../types/os';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { db, handleFirestoreError, OperationType, testFirestoreConnection } from './firebase';
+import {
+  emptyOsPagination,
+  loadPreviewOsWorkspace,
+  OS_PAGE_SIZES,
+  readThemePreference,
+  resetPreviewOsWorkspace,
+  savePreviewOsWorkspace,
+  writeThemePreference,
+} from './osLocalStore';
 import {
   clampNumber,
   DEFAULT_ENABLED_MODULES,
   normalizeEnabledModules,
   resolveDisplayedAmount,
 } from '../core/osEngine';
-import { createCleanOsWorkspace, createStarterOsWorkspace } from '../core/osSeed';
+import { createStarterOsWorkspace } from '../core/osSeed';
 import {
   isOptionalIsoDate,
   OS_LIMITS,
@@ -56,20 +64,18 @@ import {
   ValidatedOsImportBundle,
 } from '../core/safeImport';
 
-export const OS_PAGE_SIZES: Record<OsCollectionName, number> = {
-  tasks: 120,
-  habits: 50,
-  projects: 60,
-  courses: 40,
-  clients: 60,
-  finance: 120,
-  vault: 100,
-  events: 120,
+export {
+  emptyOsPagination,
+  loadPreviewOsWorkspace,
+  OS_PAGE_SIZES,
+  readThemePreference,
+  resetPreviewOsWorkspace,
+  savePreviewOsWorkspace,
+  testFirestoreConnection,
+  writeThemePreference,
 };
 
 const BATCH_LIMIT = 400;
-const LOCAL_PREVIEW_KEY = 'forma_oryn_preview_v1';
-const THEME_KEY = 'forma_theme_preference_v1';
 
 export type OsCursorMap = Partial<Record<OsCollectionName, QueryDocumentSnapshot<DocumentData> | null>>;
 
@@ -85,82 +91,6 @@ export interface OsCloudLoadResult {
   events: OsCalendarEvent[];
   cursors: OsCursorMap;
   pagination: OsPaginationMap;
-}
-
-export function emptyOsPagination(): OsPaginationMap {
-  return {
-    tasks: { hasMore: false, loading: false, error: null },
-    habits: { hasMore: false, loading: false, error: null },
-    projects: { hasMore: false, loading: false, error: null },
-    courses: { hasMore: false, loading: false, error: null },
-    clients: { hasMore: false, loading: false, error: null },
-    finance: { hasMore: false, loading: false, error: null },
-    vault: { hasMore: false, loading: false, error: null },
-    events: { hasMore: false, loading: false, error: null },
-  };
-}
-
-export function readThemePreference(): 'light' | 'dark' | 'system' {
-  try {
-    const v = localStorage.getItem(THEME_KEY);
-    if (v === 'light' || v === 'dark' || v === 'system') return v;
-  } catch {
-    // ignore storage errors
-  }
-  return 'light';
-}
-
-export function writeThemePreference(theme: 'light' | 'dark' | 'system'): void {
-  try {
-    localStorage.setItem(THEME_KEY, theme);
-  } catch {
-    // ignore storage errors
-  }
-}
-
-export function loadPreviewOsWorkspace(): OsWorkspaceData {
-  const clean = createCleanOsWorkspace('preview');
-  try {
-    const raw = localStorage.getItem(LOCAL_PREVIEW_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<OsWorkspaceData>;
-      if (parsed && Array.isArray(parsed.tasks) && Array.isArray(parsed.habits)) {
-        return {
-          ...clean,
-          ...parsed,
-          ownerId: 'preview',
-          enabledModules: normalizeEnabledModules(parsed.enabledModules),
-          tasks: parsed.tasks,
-          habits: parsed.habits,
-          projects: Array.isArray(parsed.projects) ? parsed.projects : [],
-          courses: Array.isArray(parsed.courses) ? parsed.courses : [],
-          clients: Array.isArray(parsed.clients) ? parsed.clients : [],
-          finance: Array.isArray(parsed.finance) ? parsed.finance : [],
-          vault: Array.isArray(parsed.vault) ? parsed.vault : [],
-          events: Array.isArray(parsed.events) ? parsed.events : [],
-        };
-      }
-    }
-  } catch {
-    // fall back to clean workspace
-  }
-  clean.theme = readThemePreference();
-  return clean;
-}
-
-export function savePreviewOsWorkspace(data: OsWorkspaceData): void {
-  try {
-    localStorage.setItem(LOCAL_PREVIEW_KEY, JSON.stringify(data));
-  } catch {
-    // ignore storage quota errors in preview mode
-  }
-}
-
-export function resetPreviewOsWorkspace(): OsWorkspaceData {
-  const clean = createCleanOsWorkspace('preview');
-  clean.theme = readThemePreference();
-  savePreviewOsWorkspace(clean);
-  return clean;
 }
 
 // ------------------------------------------------------------------

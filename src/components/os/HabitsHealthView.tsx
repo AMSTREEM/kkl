@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { motion } from 'framer-motion';
 import { Activity, BarChart3, Check, ChevronDown, ChevronUp, Flame, HeartPulse, Plus, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import {
   Bar,
@@ -18,7 +17,7 @@ import {
   computeHabitStreak,
   toLocalIsoDate,
 } from '../../core/osEngine';
-import { MOTION_EASE, SlidingPillTabs, SpotlightCard } from '../MotionPrimitives';
+import { SlidingPillTabs, SpotlightCard } from '../MotionPrimitives';
 import { ConfirmActionDialog, EmptyState, LoadMoreBar, SectionHeading } from './OsPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -109,26 +108,28 @@ export function HabitsHealthView({
   const [healthTopic, setHealthTopic] = useState('Training');
 
   const insights = useMemo(
-    () => calculateHabitBehaviorInsights(habits, todayIso, 28),
-    [habits, todayIso]
+    () => (insightsOpen ? calculateHabitBehaviorInsights(habits, todayIso, 28) : null),
+    [insightsOpen, habits, todayIso]
   );
 
   const heatmap = useMemo(
-    () => calculateActivityHeatmap(habits, todayIso, 70),
-    [habits, todayIso]
+    () => (insightsOpen ? calculateActivityHeatmap(habits, todayIso, 70) : []),
+    [insightsOpen, habits, todayIso]
   );
 
   const goodHabitsCount = useMemo(() => habits.filter((h) => h.polarity === 'good').length, [habits]);
 
   const chartData = useMemo(
     () =>
-      insights.records.map((r) => ({
-        name: r.title.length > 14 ? `${r.title.slice(0, 14)}…` : r.title,
-        completed: r.completed,
-        missed: r.missed,
-        unknown: r.unknown,
-      })),
-    [insights.records]
+      insights
+        ? insights.records.map((r) => ({
+            name: r.title.length > 14 ? `${r.title.slice(0, 14)}…` : r.title,
+            completed: r.completed,
+            missed: r.missed,
+            unknown: r.unknown,
+          }))
+        : [],
+    [insights]
   );
 
   const healthLogs = useMemo(
@@ -203,13 +204,7 @@ export function HabitsHealthView({
       />
 
         {activeTab === 'habits' && (
-          <motion.div
-            key="tab-habits"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16, ease: MOTION_EASE }}
-            className="space-y-5"
-          >
+          <div className="space-y-5">
             {/* Quick add habit */}
             <SpotlightCard className="p-4 sm:p-5">
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
@@ -386,6 +381,8 @@ export function HabitsHealthView({
                       {habits.map((h) => {
                         const streak = computeHabitStreak(h.completedDates, todayIso);
                         const milestone = getStreakMilestone(streak);
+                        const doneSet = new Set(h.completedDates);
+                        const missedSet = new Set(h.missedDates ?? []);
                         return (
                           <tr key={h.id}>
                             <td className="pr-4 py-1">
@@ -403,8 +400,8 @@ export function HabitsHealthView({
                               </p>
                             </td>
                             {recentDays.map((iso) => {
-                              const isDone = h.completedDates.includes(iso);
-                              const isMissed = (h.missedDates ?? []).includes(iso);
+                              const isDone = doneSet.has(iso);
+                              const isMissed = missedSet.has(iso);
                               return (
                                 <td key={iso} className="text-center">
                                   <button
@@ -459,11 +456,9 @@ export function HabitsHealthView({
                                   title={`${iso}: ${doneCount}/${goodHabitsCount} (${pct}%)`}
                                   className="mx-auto w-2 h-7 rounded-full bg-surface-muted overflow-hidden flex items-end"
                                 >
-                                  <motion.div
-                                    initial={{ scaleY: 0 }}
-                                    animate={{ scaleY: pct / 100 }}
-                                    transition={{ type: 'spring', stiffness: 260, damping: 28 }}
-                                    className="w-full h-full bg-accent origin-bottom rounded-full"
+                                  <div
+                                    style={{ transform: `scaleY(${pct / 100})` }}
+                                    className="w-full h-full bg-accent origin-bottom rounded-full transition-transform duration-200"
                                   />
                                 </div>
                               </td>
@@ -486,7 +481,7 @@ export function HabitsHealthView({
               </div>
             )}
 
-            {(goodHabitsCount > 0 || insights.records.length > 0) && (
+            {habits.length > 0 && (
               <div className="space-y-4">
                 <div className="flex justify-start">
                   <Button
@@ -536,7 +531,7 @@ export function HabitsHealthView({
                       </SpotlightCard>
                     )}
 
-                    {insights.records.length > 0 && (
+                    {insights && insights.records.length > 0 && (
                       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                         <SpotlightCard className="lg:col-span-7 p-6">
                           <h2 className="font-display text-lg font-semibold text-ink mb-1">28-Day Classification</h2>
@@ -600,17 +595,11 @@ export function HabitsHealthView({
               pageState={habitsPage}
               onLoadMore={onLoadMoreHabits}
             />
-          </motion.div>
+          </div>
         )}
 
         {activeTab === 'health' && (
-          <motion.div
-            key="tab-health"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16, ease: MOTION_EASE }}
-            className="space-y-5"
-          >
+          <div className="space-y-5">
             <SpotlightCard className="p-5 space-y-2.5">
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
                 <Input
@@ -693,7 +682,7 @@ export function HabitsHealthView({
                 )}
               </SpotlightCard>
             </div>
-          </motion.div>
+          </div>
         )}
 
       <ConfirmActionDialog

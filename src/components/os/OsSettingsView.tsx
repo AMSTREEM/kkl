@@ -1,6 +1,8 @@
 import React, { useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   Compass,
   Download,
@@ -95,6 +97,7 @@ interface OsSettingsViewProps {
   environmentConfig?: EnvironmentConfig;
   onToggleCapability?: (cap: CapabilityId) => void;
   onToggleOverviewSection?: (section: OverviewSectionId) => void;
+  onMoveOverviewSection?: (section: OverviewSectionId, dir: -1 | 1) => void;
   onSetFeedbackTone?: (tone: FeedbackTone) => void;
   onRetryEnvironmentSync?: () => Promise<void>;
   retryingEnvSync?: boolean;
@@ -141,6 +144,7 @@ export function OsSettingsView({
   environmentConfig,
   onToggleCapability,
   onToggleOverviewSection,
+  onMoveOverviewSection,
   onSetFeedbackTone,
   onRetryEnvironmentSync,
   retryingEnvSync = false,
@@ -493,41 +497,86 @@ export function OsSettingsView({
             {onToggleOverviewSection && (
               <div className="pt-4 border-t border-rule space-y-3">
                 <div>
-                  <p className="text-xs font-semibold text-ink">Overview Sections</p>
+                  <p className="text-xs font-semibold text-ink">Overview Sections &amp; Order</p>
                   <p className="text-[11px] text-ink-muted mt-0.5">
-                    Choose which panels appear on your Overview screen. Daily Summary stays pinned as your anchor.
+                    Choose which panels appear on your Overview screen and reorder them anytime. Daily Summary stays pinned as your anchor.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {OVERVIEW_SECTION_CATALOG.map((sec) => {
+                  {[
+                    ...environmentConfig.overviewSections
+                      .map((id) => OVERVIEW_SECTION_CATALOG.find((s) => s.id === id))
+                      .filter((s): s is (typeof OVERVIEW_SECTION_CATALOG)[number] => Boolean(s)),
+                    ...OVERVIEW_SECTION_CATALOG.filter(
+                      (s) => !environmentConfig.overviewSections.includes(s.id)
+                    ),
+                  ].map((sec) => {
                     const locked = sec.id === 'today';
                     const capBlocked =
                       sec.requiresCapability !== undefined &&
                       !isCapabilityEnabled(environmentConfig, sec.requiresCapability);
                     const active = !capBlocked && environmentConfig.overviewSections.includes(sec.id);
+                    const activeIdx = environmentConfig.overviewSections.indexOf(sec.id);
                     return (
-                      <button
+                      <div
                         key={sec.id}
-                        type="button"
-                        disabled={locked || capBlocked}
-                        title={
-                          locked
-                            ? 'Daily Summary stays visible on Overview'
-                            : capBlocked
-                            ? `Enable ${sec.requiresCapability} above first`
-                            : sec.description
-                        }
-                        onClick={() => onToggleOverviewSection(sec.id)}
                         className={cn(
-                          'px-3.5 py-2 min-h-[38px] rounded-full border text-xs font-medium transition-colors',
-                          locked || capBlocked ? 'cursor-not-allowed opacity-55' : 'cursor-pointer',
+                          'inline-flex items-center rounded-full border transition-colors',
+                          locked || capBlocked ? 'opacity-55' : '',
                           active
                             ? 'bg-accent text-accent-ink border-accent'
                             : 'bg-canvas text-ink-secondary border-rule hover:text-ink hover:border-rule-strong'
                         )}
                       >
-                        {sec.label}
-                      </button>
+                        <button
+                          type="button"
+                          disabled={locked || capBlocked}
+                          title={
+                            locked
+                              ? 'Daily Summary stays visible on Overview'
+                              : capBlocked
+                              ? `Enable ${sec.requiresCapability} above first`
+                              : sec.description
+                          }
+                          onClick={() => onToggleOverviewSection(sec.id)}
+                          className={cn(
+                            'px-3.5 py-2 min-h-[38px] text-xs font-medium',
+                            locked || capBlocked ? 'cursor-not-allowed' : 'cursor-pointer'
+                          )}
+                        >
+                          {sec.label}
+                        </button>
+                        {active && onMoveOverviewSection && sec.id !== 'today' && sec.id !== 'focus' && (() => {
+                          const canEarlier = environmentConfig.overviewSections
+                            .slice(0, activeIdx)
+                            .some((s) => s !== 'today' && s !== 'focus');
+                          const canLater = environmentConfig.overviewSections
+                            .slice(activeIdx + 1)
+                            .some((s) => s !== 'today' && s !== 'focus');
+                          return (
+                            <div className="flex items-center pr-1.5 gap-0.5">
+                              <button
+                                type="button"
+                                disabled={!canEarlier}
+                                onClick={() => onMoveOverviewSection(sec.id, -1)}
+                                aria-label={`Move ${sec.label} earlier`}
+                                className="h-7 w-7 rounded-full hover:bg-invert-chip disabled:opacity-30 inline-flex items-center justify-center cursor-pointer"
+                              >
+                                <ArrowUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!canLater}
+                                onClick={() => onMoveOverviewSection(sec.id, 1)}
+                                aria-label={`Move ${sec.label} later`}
+                                className="h-7 w-7 rounded-full hover:bg-invert-chip disabled:opacity-30 inline-flex items-center justify-center cursor-pointer"
+                              >
+                                <ArrowDown className="w-3 h-3" />
+                              </button>
+                            </div>
+                          );
+                        })()}
+                      </div>
                     );
                   })}
                 </div>

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   motion,
   useMotionValue,
@@ -61,7 +61,6 @@ export function SpotlightCard({
   children,
   className = '',
   inverted = false,
-  delay = 0,
   hoverLift = false,
   onClick,
   ariaLabel,
@@ -119,18 +118,17 @@ export function SpotlightCard({
     : {};
 
   return (
-    <motion.div
+    <div
       ref={ref}
-      initial={{ opacity: 0, y: 12, scale: 0.99 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      whileHover={hoverLift ? { y: -3, scale: 1.004 } : undefined}
-      whileTap={onClick ? { scale: 0.985 } : undefined}
-      transition={{ duration: 0.26, delay, ease: MOTION_EASE }}
       onMouseMove={handleMove}
       onMouseLeave={handleLeave}
-      className={`relative overflow-hidden rounded-[32px] forma-card-shadow transition-colors [&>*:not([data-spotlight])]:relative [&>*:not([data-spotlight])]:z-[1] ${baseClasses} ${
-        onClick ? 'cursor-pointer' : ''
-      } ${className}`}
+      className={cn(
+        'relative overflow-hidden rounded-[32px] forma-card-shadow transition-[transform,colors] duration-150 [&>*:not([data-spotlight])]:relative [&>*:not([data-spotlight])]:z-[1]',
+        baseClasses,
+        hoverLift && 'hover:-translate-y-[3px]',
+        onClick && 'cursor-pointer active:scale-[0.985]',
+        className
+      )}
       {...interactiveProps}
     >
       <div
@@ -144,7 +142,7 @@ export function SpotlightCard({
         }}
       />
       {children}
-    </motion.div>
+    </div>
   );
 }
 
@@ -246,17 +244,12 @@ export function StaggerHeadline({
  */
 export function ScrollProgressRail() {
   const { scrollYProgress } = useScroll();
-  const scaleX = useSpring(scrollYProgress, {
-    stiffness: 220,
-    damping: 34,
-    restDelta: 0.001,
-  });
 
   return (
     <motion.div
       aria-hidden="true"
-      style={{ scaleX }}
-      className="fixed top-0 left-0 right-0 h-[2.5px] bg-accent origin-left z-50 pointer-events-none"
+      style={{ scaleX: scrollYProgress }}
+      className="fixed top-0 left-0 right-0 h-[2px] bg-accent origin-left z-50 pointer-events-none will-change-transform"
     />
   );
 }
@@ -298,45 +291,49 @@ interface AnimatedCounterProps {
  * Smoothly counts numbers up on mount/change using requestAnimationFrame.
  */
 export function AnimatedCounter({ value, suffix = '', className = '' }: AnimatedCounterProps) {
-  const [display, setDisplay] = useState(value);
+  const spanRef = useRef<HTMLSpanElement>(null);
   const prevRef = useRef(value);
 
   useEffect(() => {
+    const startVal = prevRef.current;
+    prevRef.current = value;
+    const el = spanRef.current;
+    if (!el) return;
+
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const startVal = prevRef.current;
-    prevRef.current = value;
     if (prefersReduced || value === startVal) {
-      const id = requestAnimationFrame(() => setDisplay(value));
-      return () => cancelAnimationFrame(id);
+      el.textContent = `${value.toLocaleString()}${suffix}`;
+      return;
     }
 
     const diff = value - startVal;
-    const duration = 520;
+    const duration = 380;
     const startTime = performance.now();
     let frame = 0;
 
     const tick = (now: number) => {
       const t = Math.min(1, (now - startTime) / duration);
       const eased = 1 - Math.pow(1 - t, 3);
-      setDisplay(Math.round(startVal + diff * eased));
+      const next = Math.round(startVal + diff * eased);
+      el.textContent = `${next.toLocaleString()}${suffix}`;
       if (t < 1) frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [value]);
+  }, [value, suffix]);
 
   return (
-    <span className={`tabular-nums ${className}`}>
-      {display.toLocaleString()}
+    <span ref={spanRef} className={`tabular-nums ${className}`}>
+      {value.toLocaleString()}
       {suffix}
     </span>
   );
 }
 
 /**
- * Animated route/view transition container.
+ * Animated route/view transition container using GPU-only CSS keyframes.
  */
 export function PageTransition({
   children,
@@ -345,17 +342,7 @@ export function PageTransition({
   children: React.ReactNode;
   className?: string;
 }) {
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -4 }}
-      transition={{ duration: 0.16, ease: MOTION_EASE }}
-      className={className}
-    >
-      {children}
-    </motion.div>
-  );
+  return <div className={cn('forma-page-enter', className)}>{children}</div>;
 }
 
 /**
@@ -411,7 +398,7 @@ export function StaggerItem({
 }
 
 /**
- * Compositor-only progress bar animated with spring scaleX from origin-left.
+ * Compositor-only progress bar animated with CSS scaleX from origin-left.
  */
 export function SpringProgressBar({
   percent,
@@ -427,18 +414,19 @@ export function SpringProgressBar({
   const safe = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0));
   return (
     <div className={cn('w-full rounded-full bg-surface-muted overflow-hidden', heightClass, className)}>
-      <motion.div
-        initial={{ scaleX: 0 }}
-        animate={{ scaleX: safe / 100 }}
-        transition={{ type: 'spring', stiffness: 280, damping: 30, mass: 0.7 }}
-        className={cn('h-full w-full rounded-full bg-accent origin-left will-change-transform', barClassName)}
+      <div
+        style={{ transform: `scaleX(${safe / 100})` }}
+        className={cn(
+          'h-full w-full rounded-full bg-accent origin-left transition-transform duration-300 ease-out will-change-transform',
+          barClassName
+        )}
       />
     </div>
   );
 }
 
 /**
- * Tactile SVG checkmark that draws its stroke when toggled on.
+ * Tactile SVG checkmark that draws its stroke smoothly via CSS transition when toggled on.
  */
 export function AnimatedCheck({
   checked,
@@ -449,18 +437,16 @@ export function AnimatedCheck({
 }) {
   return (
     <svg viewBox="0 0 16 16" fill="none" className={className} aria-hidden="true">
-      <motion.path
+      <path
         d="M3.2 8.4L6.4 11.6L12.8 4.8"
         stroke="currentColor"
         strokeWidth="2.1"
         strokeLinecap="round"
         strokeLinejoin="round"
-        initial={false}
-        animate={{
-          pathLength: checked ? 1 : 0,
-          opacity: checked ? 1 : 0,
-        }}
-        transition={{ duration: 0.22, ease: MOTION_EASE }}
+        strokeDasharray={16}
+        strokeDashoffset={checked ? 0 : 16}
+        style={{ opacity: checked ? 1 : 0 }}
+        className="transition-[stroke-dashoffset,opacity] duration-150 ease-out"
       />
     </svg>
   );
@@ -474,20 +460,19 @@ export interface PillTabOption<T extends string> {
 }
 
 /**
- * Shared-element layoutId segmented control with smooth spring pill sliding.
+ * Tactile pill segmented control using zero-reflow CSS transitions.
  */
 export function SlidingPillTabs<T extends string>({
   options,
   value,
   onChange,
-  layoutId,
   className = '',
   size = 'md',
 }: {
   options: PillTabOption<T>[];
   value: T;
   onChange: (id: T) => void;
-  layoutId: string;
+  layoutId?: string;
   className?: string;
   size?: 'sm' | 'md';
 }) {
@@ -507,24 +492,19 @@ export function SlidingPillTabs<T extends string>({
             type="button"
             onClick={() => onChange(opt.id)}
             className={cn(
-              'relative inline-flex items-center gap-1.5 rounded-full font-medium cursor-pointer transition-colors whitespace-nowrap',
+              'relative inline-flex items-center gap-1.5 rounded-full font-medium cursor-pointer transition-[color,background-color,box-shadow] duration-150 whitespace-nowrap',
               size === 'sm' ? 'px-2.5 py-1 text-[11px]' : 'px-3.5 py-1.5 text-xs',
-              active ? 'text-accent-ink' : 'text-ink-secondary hover:text-ink'
+              active
+                ? 'bg-accent text-accent-ink shadow-xs'
+                : 'text-ink-secondary hover:text-ink'
             )}
           >
-            {active && (
-              <motion.span
-                layoutId={layoutId}
-                transition={TACTILE_SPRING}
-                className="absolute inset-0 rounded-full bg-accent shadow-xs"
-              />
-            )}
-            {Icon && <Icon className="relative z-10 w-3.5 h-3.5 shrink-0" />}
-            <span className="relative z-10">{opt.label}</span>
+            {Icon && <Icon className="w-3.5 h-3.5 shrink-0" />}
+            <span>{opt.label}</span>
             {opt.badge !== undefined && opt.badge > 0 && (
               <span
                 className={cn(
-                  'relative z-10 px-1.5 py-0.5 rounded-full font-mono text-[9px] leading-none tabular-nums',
+                  'px-1.5 py-0.5 rounded-full font-mono text-[9px] leading-none tabular-nums',
                   active ? 'bg-invert-chip text-accent-ink' : 'bg-surface-muted text-ink'
                 )}
               >

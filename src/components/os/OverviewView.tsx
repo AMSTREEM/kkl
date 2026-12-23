@@ -1,5 +1,4 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowUpRight,
   Calendar,
@@ -14,14 +13,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import {
-  PolarAngleAxis,
-  PolarGrid,
-  Radar,
-  RadarChart,
-  ResponsiveContainer,
-  Tooltip,
-} from 'recharts';
+import { LifeBalanceRadar } from './LifeBalanceRadar';
 import {
   AgencyClient,
   CurrencyCode,
@@ -31,6 +23,7 @@ import {
   HabitItem,
   OptionalModuleId,
   OsCalendarEvent,
+  OverviewSectionId,
   ProjectOrGoal,
   StudentCourse,
   TaskItem,
@@ -53,13 +46,9 @@ import {
 import {
   AnimatedCheck,
   AnimatedCounter,
-  MOTION_EASE,
   SlidingPillTabs,
   SpotlightCard,
   SpringProgressBar,
-  StaggerGrid,
-  StaggerItem,
-  TACTILE_SPRING,
 } from '../MotionPrimitives';
 import { getFocusSessionsStorageKey } from '../../core/onboarding';
 import {
@@ -176,15 +165,6 @@ function playGentleChime() {
     // Audio playback unavailable — ignore silently
   }
 }
-
-const TOOLTIP_STYLE = {
-  backgroundColor: 'var(--forma-invert-bg)',
-  borderColor: 'var(--forma-invert-rule)',
-  borderRadius: '14px',
-  fontSize: '12px',
-  color: 'var(--forma-invert-ink)',
-  padding: '6px 12px',
-};
 
 interface FocusStudioCardProps {
   ownerId: string;
@@ -375,7 +355,7 @@ const FocusStudioCard = memo(function FocusStudioCard({
             stroke="var(--forma-surface-muted)"
             strokeWidth={FOCUS_RING_STROKE}
           />
-          <motion.circle
+          <circle
             cx={FOCUS_RING_SIZE / 2}
             cy={FOCUS_RING_SIZE / 2}
             r={FOCUS_RING_R}
@@ -384,8 +364,8 @@ const FocusStudioCard = memo(function FocusStudioCard({
             strokeWidth={FOCUS_RING_STROKE}
             strokeLinecap="round"
             strokeDasharray={FOCUS_RING_CIRC}
-            animate={{ strokeDashoffset: ringOffset }}
-            transition={{ duration: 0.45, ease: MOTION_EASE }}
+            strokeDashoffset={ringOffset}
+            className="transition-[stroke-dashoffset] duration-300 ease-out"
           />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
@@ -442,25 +422,23 @@ const FocusStudioCard = memo(function FocusStudioCard({
             ))}
           </div>
           <div className="flex items-center gap-1.5">
-            <motion.div whileTap={{ scale: 0.94 }}>
-              <Button
-                onClick={() => {
-                  if (timerRunning) {
-                    setTimerRunning(false);
-                    onFocusStateChangeRef.current?.(activeTaskIdRef.current, false);
-                    return;
-                  }
-                  if (secondsLeft <= 0) setSecondsLeft(focusDuration);
-                  setTimerRunning(true);
-                  onFocusStateChangeRef.current?.(activeTaskIdRef.current, true);
-                }}
-                size="sm"
-                className="px-4"
-              >
-                {timerRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                {timerRunning ? 'Pause' : 'Start'}
-              </Button>
-            </motion.div>
+            <Button
+              onClick={() => {
+                if (timerRunning) {
+                  setTimerRunning(false);
+                  onFocusStateChangeRef.current?.(activeTaskIdRef.current, false);
+                  return;
+                }
+                if (secondsLeft <= 0) setSecondsLeft(focusDuration);
+                setTimerRunning(true);
+                onFocusStateChangeRef.current?.(activeTaskIdRef.current, true);
+              }}
+              size="sm"
+              className="px-4 active:scale-[0.95] transition-transform"
+            >
+              {timerRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              {timerRunning ? 'Pause' : 'Start'}
+            </Button>
             <Button
               variant="outline"
               size="icon"
@@ -481,7 +459,7 @@ const FocusStudioCard = memo(function FocusStudioCard({
   );
 });
 
-export function OverviewView({
+export const OverviewView = memo(function OverviewView({
   ownerId = 'preview',
   displayName,
   currencyCode,
@@ -631,17 +609,60 @@ export function OverviewView({
   const showProjects = environmentConfig ? isOverviewSectionVisible(environmentConfig, 'projects') : !simpleMode;
   const showScratchpad = environmentConfig ? isOverviewSectionVisible(environmentConfig, 'scratchpad') : !simpleMode;
 
-  const row2Count = [showPriorities, showHabits, showUpcoming].filter(Boolean).length;
-  const row2Span = (kind: 'priorities' | 'habits' | 'upcoming') => {
-    if (row2Count === 1) return 'lg:col-span-12';
-    if (row2Count === 2) {
-      if (kind === 'priorities') return 'lg:col-span-7';
-      return showPriorities ? 'lg:col-span-5' : 'lg:col-span-6';
+  const hasAnyBalanceScore = useMemo(() => areaBalance.some((d) => d.score > 0), [areaBalance]);
+
+  const configuredOverviewSections = environmentConfig?.overviewSections;
+
+  const orderedSecondarySections = useMemo(() => {
+    const baseOrder: OverviewSectionId[] =
+      configuredOverviewSections ??
+      ['today', 'focus', 'priorities', 'upcoming', 'habits', 'projects', 'lifeBalance', 'scratchpad'];
+    const hasConfiguredProjects = Boolean(configuredOverviewSections?.includes('projects'));
+    const hasConfiguredBalance = Boolean(configuredOverviewSections?.includes('lifeBalance'));
+    const visibility: Record<Exclude<OverviewSectionId, 'today' | 'focus'>, boolean> = {
+      priorities: showPriorities,
+      upcoming: showUpcoming,
+      habits: showHabits,
+      projects: showProjects && (activeProjects.length > 0 || hasConfiguredProjects),
+      lifeBalance: showLifeBalance && (hasAnyBalanceScore || hasConfiguredBalance),
+      scratchpad: showScratchpad,
+    };
+    const seen = new Set<string>();
+    const out: Array<Exclude<OverviewSectionId, 'today' | 'focus'>> = [];
+    for (const id of baseOrder) {
+      if (id === 'today' || id === 'focus' || seen.has(id)) continue;
+      if (visibility[id]) {
+        seen.add(id);
+        out.push(id);
+      }
     }
-    return kind === 'priorities' ? 'lg:col-span-5' : kind === 'habits' ? 'lg:col-span-3' : 'lg:col-span-4';
+    for (const id of ['priorities', 'habits', 'upcoming', 'lifeBalance', 'projects', 'scratchpad'] as const) {
+      if (!seen.has(id) && visibility[id]) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    return out;
+  }, [
+    configuredOverviewSections,
+    showPriorities,
+    showUpcoming,
+    showHabits,
+    showProjects,
+    showLifeBalance,
+    showScratchpad,
+    activeProjects.length,
+    hasAnyBalanceScore,
+  ]);
+
+  const getSecondarySpan = (index: number, total: number): string => {
+    if (total === 1) return 'lg:col-span-12';
+    if (total === 2) return 'lg:col-span-6';
+    if (total === 3 || total === 6) return 'lg:col-span-4';
+    if (total === 4) return 'lg:col-span-6';
+    if (total === 5) return index < 3 ? 'lg:col-span-4' : 'lg:col-span-6';
+    return 'lg:col-span-6';
   };
-  const row3Count = [showLifeBalance, showProjects, showScratchpad].filter(Boolean).length;
-  const row3Span = row3Count === 1 ? 'lg:col-span-12' : row3Count === 2 ? 'lg:col-span-6' : 'lg:col-span-4';
 
   const greeting =
     greetingHour < 12 ? 'Good morning' : greetingHour < 18 ? 'Good afternoon' : 'Good evening';
@@ -729,40 +750,30 @@ export function OverviewView({
           : []),
       ].slice(0, 3);
 
-  const hasSecondaryActivity =
-    areaBalance.some((d) => d.score > 0) || activeProjects.length > 0 || scratchpad.trim().length > 0;
-
   return (
-    <StaggerGrid className="space-y-5" stagger={0.05}>
+    <div className="space-y-5">
       {/* Honest pending cloud sync banner */}
       {syncPending && onRetrySync && (
-        <StaggerItem>
-          <PendingSyncBanner syncing={retryingSync} onRetry={() => void onRetrySync()} />
-        </StaggerItem>
+        <PendingSyncBanner syncing={retryingSync} onRetry={() => void onRetrySync()} />
       )}
 
       {/* Single calm invitation banner (never stacked with checklist) */}
       {showTourInvite && onStartTailoredTour && onDismissTourInvite && (
-        <StaggerItem>
-          <TourInviteBanner
-            onStartTour={onStartTailoredTour}
-            onDismiss={onDismissTourInvite}
-          />
-        </StaggerItem>
+        <TourInviteBanner
+          onStartTour={onStartTailoredTour}
+          onDismiss={onDismissTourInvite}
+        />
       )}
 
       {showSetupBanner && onOpenArchitect && onDismissSetupInvite && (
-        <StaggerItem>
-          <PersonalSetupBanner
-            onStartSetup={onOpenArchitect}
-            onDismiss={onDismissSetupInvite}
-          />
-        </StaggerItem>
+        <PersonalSetupBanner
+          onStartSetup={onOpenArchitect}
+          onDismiss={onDismissSetupInvite}
+        />
       )}
 
       {/* Dismissible 3-step Getting Started checklist for new accounts */}
       {showChecklist && (
-        <StaggerItem>
           <SpotlightCard className="p-5 md:p-6 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
@@ -821,12 +832,10 @@ export function OverviewView({
               ))}
             </div>
           </SpotlightCard>
-        </StaggerItem>
       )}
 
       {/* Calm past-due check-in with constructive next actions */}
       {overdueTasks.length > 0 && (onRescheduleTask || onLowerTaskPriority) && (
-        <StaggerItem>
           <SpotlightCard className="p-4 sm:p-5 flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -885,12 +894,11 @@ export function OverviewView({
               ))}
             </div>
           </SpotlightCard>
-        </StaggerItem>
       )}
 
       {/* Row 1: Calm Hero Today Anchor + Focus Studio */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <StaggerItem className={showFocus ? 'lg:col-span-8' : 'lg:col-span-12'}>
+        <div className={showFocus ? 'lg:col-span-8' : 'lg:col-span-12'}>
           <div data-tour="hero-today" className="h-full">
             <SpotlightCard inverted className="h-full p-6 sm:p-7 md:p-8 flex flex-col justify-between gap-6">
             <div
@@ -940,13 +948,11 @@ export function OverviewView({
                 )}
               >
                 {heroKpis.map((kpi) => (
-                  <motion.button
+                  <button
                     key={kpi.id}
                     type="button"
-                    whileHover={{ y: -2 }}
-                    whileTap={{ scale: 0.97 }}
                     onClick={() => onNavigate(kpi.view)}
-                    className="rounded-2xl bg-invert-chip px-4 py-3 text-left cursor-pointer transition-colors hover:bg-invert-rule"
+                    className="rounded-2xl bg-invert-chip px-4 py-3 text-left cursor-pointer transition-[transform,colors] duration-150 hover:bg-invert-rule hover:-translate-y-0.5 active:scale-[0.97]"
                   >
                     <p className="font-mono text-[10px] uppercase text-invert-muted">{kpi.label}</p>
                     <p className="mt-1 font-display text-2xl font-semibold text-invert-ink tabular-nums truncate">
@@ -956,17 +962,17 @@ export function OverviewView({
                         kpi.value
                       )}
                     </p>
-                  </motion.button>
+                  </button>
                 ))}
               </div>
             </div>
           </SpotlightCard>
           </div>
-        </StaggerItem>
+        </div>
 
         {/* Upgraded Focus Studio Card */}
         {showFocus && (
-        <StaggerItem className="lg:col-span-4">
+        <div className="lg:col-span-4">
           <div data-tour="focus-studio" className="h-full">
             <FocusStudioCard
               ownerId={ownerId}
@@ -977,342 +983,339 @@ export function OverviewView({
               onFocusStateChange={handleFocusStateChange}
             />
           </div>
-        </StaggerItem>
+        </div>
         )}
       </div>
 
-      {/* Row 2: Next Actions + Daily Habits + Upcoming Schedule */}
-      {row2Count > 0 && (
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {showPriorities && (
-        <StaggerItem className={row2Span('priorities')}>
-          <div data-tour="next-actions" className="h-full">
-            <SpotlightCard hoverLift className="h-full p-6">
-              <div className="flex items-center justify-between mb-3.5">
-                <h2 className="font-display text-lg font-semibold text-ink">Next Actions</h2>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('tasks')}
-                  className="inline-flex items-center gap-1 text-xs font-mono text-ink-muted hover:text-ink cursor-pointer"
-                >
-                  All tasks <ArrowUpRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              {onQuickCreateTask && (
-                <form onSubmit={(e) => void handleInlineQuickTask(e)} className="flex items-center gap-1.5 mb-3">
-                  <Input
-                    value={quickTaskDraft}
-                    onChange={(e) => setQuickTaskDraft(e.target.value)}
-                    placeholder="Quick add a task & press Enter…"
-                    aria-label="Quick add task"
-                    className="min-h-0 h-9 py-1.5 text-xs flex-1"
-                  />
-                  <Button
-                    type="submit"
-                    size="icon"
-                    disabled={!quickTaskDraft.trim() || quickTaskSaving}
-                    aria-label="Save quick task"
-                    className="h-9 w-9 shrink-0 rounded-full"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </Button>
-                </form>
-              )}
-            {nextActions.length === 0 ? (
-              <div className="py-6 text-center space-y-2.5">
-                <p className="text-xs text-ink-muted leading-relaxed max-w-[34ch] mx-auto">
-                  {tasks.length === 0
-                    ? 'No commitments here yet. Capture something you need to do and turn it into your first task.'
-                    : 'All caught up. Add another next action whenever something new needs your attention.'}
-                </p>
-                <Button variant="outline" size="sm" onClick={() => (onOpenCapture ? onOpenCapture() : onNavigate('tasks'))}>
-                  <Plus className="w-3.5 h-3.5" />
-                  Add a task
-                </Button>
-              </div>
-            ) : (
-              <ul className="space-y-2">
-                <AnimatePresence initial={false}>
-                  {nextActions.map((t) => {
-                    const isFocused = activeLinkedTask?.id === t.id;
-                    return (
-                      <motion.li
-                        key={t.id}
-                        layout
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, x: -16, transition: { duration: 0.16 } }}
-                        transition={TACTILE_SPRING}
-                        className={cn(
-                          'flex items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 min-h-[48px] transition-colors',
-                          isFocused ? 'bg-surface-elevated border-rule-strong' : 'bg-canvas border-rule'
-                        )}
-                      >
-                        <motion.button
-                          type="button"
-                          whileTap={{ scale: 0.85 }}
-                          onClick={() => onSetTaskStatus(t.id, t.status === 'done' ? 'todo' : 'done')}
-                          aria-label={`Mark ${t.title} complete`}
-                          className="w-5 h-5 rounded-full border border-rule-strong flex items-center justify-center shrink-0 hover:bg-accent hover:text-accent-ink hover:border-accent transition-colors cursor-pointer"
-                        >
-                          <AnimatedCheck checked={t.status === 'done'} />
-                        </motion.button>
+      {/* Ordered Overview Sections (strictly follows Personalise / Architect section order) */}
+      {orderedSecondarySections.length > 0 && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {orderedSecondarySections.map((secId, idx) => {
+            const spanClass = getSecondarySpan(idx, orderedSecondarySections.length);
+
+            if (secId === 'priorities') {
+              return (
+                <div key={secId} className={spanClass}>
+                  <div data-tour="next-actions" className="h-full">
+                    <SpotlightCard hoverLift className="h-full p-6">
+                      <div className="flex items-center justify-between mb-3.5">
+                        <h2 className="font-display text-lg font-semibold text-ink">Next Actions</h2>
                         <button
                           type="button"
-                          onClick={() => setLinkedTaskId(t.id)}
-                          className="min-w-0 flex-1 text-left cursor-pointer"
+                          onClick={() => onNavigate('tasks')}
+                          className="inline-flex items-center gap-1 text-xs font-mono text-ink-muted hover:text-ink cursor-pointer"
                         >
-                          <p className="text-xs font-medium text-ink truncate">{t.title}</p>
-                          <p className="text-[10px] font-mono text-ink-muted uppercase">
-                            {t.priority} {t.dueDate ? `· ${t.dueDate}` : ''} {t.isExam ? '· Exam' : ''}
-                          </p>
+                          All tasks <ArrowUpRight className="w-3.5 h-3.5" />
                         </button>
-                        {showFocus && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setLinkedTaskId(t.id);
-                              setLocalFocusSignal((n) => n + 1);
-                            }}
-                            aria-label={`Focus on ${t.title}`}
-                            className={cn(
-                              'shrink-0 px-2.5 py-1 rounded-full font-mono text-[10px] transition-colors cursor-pointer inline-flex items-center gap-1',
-                              isFocused && focusRunning
-                                ? 'bg-accent text-accent-ink'
-                                : 'bg-surface border border-rule text-ink-secondary hover:text-ink hover:border-rule-strong'
-                            )}
+                      </div>
+                      {onQuickCreateTask && (
+                        <form onSubmit={(e) => void handleInlineQuickTask(e)} className="flex items-center gap-1.5 mb-3">
+                          <Input
+                            value={quickTaskDraft}
+                            onChange={(e) => setQuickTaskDraft(e.target.value)}
+                            placeholder="Quick add a task & press Enter…"
+                            aria-label="Quick add task"
+                            className="min-h-0 h-9 py-1.5 text-xs flex-1"
+                          />
+                          <Button
+                            type="submit"
+                            size="icon"
+                            disabled={!quickTaskDraft.trim() || quickTaskSaving}
+                            aria-label="Save quick task"
+                            className="h-9 w-9 shrink-0 rounded-full"
                           >
-                            <Play className="w-2.5 h-2.5" />
-                            {isFocused ? 'Focused' : 'Focus'}
-                          </button>
-                        )}
-                      </motion.li>
-                    );
-                  })}
-                </AnimatePresence>
-              </ul>
-            )}
-          </SpotlightCard>
-          </div>
-        </StaggerItem>
-        )}
-
-        {showHabits && (
-        <StaggerItem className={row2Span('habits')}>
-          <div data-tour="overview-habits" className="h-full">
-            <SpotlightCard hoverLift className="h-full p-6">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="font-display text-lg font-semibold text-ink">Habits</h2>
-              <button
-                type="button"
-                onClick={() => onNavigate('habits')}
-                className="inline-flex items-center gap-1 text-xs font-mono text-ink-muted hover:text-ink cursor-pointer"
-              >
-                Matrix <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            {goodHabits.length === 0 ? (
-              <div className="py-6 text-center space-y-2.5">
-                <p className="text-xs text-ink-muted leading-relaxed max-w-[30ch] mx-auto">
-                  Small daily actions build consistency over time. Start with one simple habit you want to keep.
-                </p>
-                <Button variant="outline" size="sm" onClick={() => onNavigate('habits')}>
-                  <Plus className="w-3.5 h-3.5" />
-                  Track a habit
-                </Button>
-              </div>
-            ) : (
-              <ul className="space-y-2">
-                {goodHabits.slice(0, 5).map((h) => {
-                  const done = h.completedDates.includes(todayIso);
-                  const streak = computeHabitStreak(h.completedDates, todayIso);
-                  return (
-                    <li key={h.id}>
-                      <motion.button
-                        type="button"
-                        whileTap={{ scale: 0.96 }}
-                        onClick={() => onToggleHabitToday(h.id, todayIso)}
-                        className={cn(
-                          'w-full flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-left transition-colors cursor-pointer',
-                          done
-                            ? 'bg-accent text-accent-ink border-accent'
-                            : 'bg-canvas text-ink border-rule hover:border-rule-strong'
-                        )}
-                      >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <span
-                            className={cn(
-                              'w-4 h-4 rounded-md border flex items-center justify-center shrink-0',
-                              done ? 'border-accent-ink/60 bg-accent-ink/15' : 'border-rule-strong'
-                            )}
-                          >
-                            <AnimatedCheck checked={done} className="w-2.5 h-2.5" />
-                          </span>
-                          <span className="text-xs font-medium truncate">{h.title}</span>
-                        </span>
-                        <span className={cn('font-mono text-[10px] shrink-0 tabular-nums', done ? 'opacity-80' : 'text-ink-muted')}>
-                          {streak}d
-                        </span>
-                      </motion.button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            </SpotlightCard>
-          </div>
-        </StaggerItem>
-        )}
-
-        {showUpcoming && (
-          <StaggerItem className={row2Span('upcoming')}>
-            <SpotlightCard hoverLift className="h-full p-6">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="font-display text-lg font-semibold text-ink">Upcoming</h2>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('calendar')}
-                  className="inline-flex items-center gap-1 text-xs font-mono text-ink-muted hover:text-ink cursor-pointer"
-                >
-                  Calendar <ArrowUpRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              {upcomingSchedule.length === 0 ? (
-                <div className="py-6 text-center space-y-2.5">
-                  <p className="text-xs text-ink-muted leading-relaxed max-w-[32ch] mx-auto">
-                    Your schedule is clear. Add a focus block or deadline on the Calendar to give important work a place in your time.
-                  </p>
-                  <Button variant="outline" size="sm" onClick={() => onNavigate('calendar')}>
-                    Open Calendar
-                  </Button>
+                            <Plus className="w-3.5 h-3.5" />
+                          </Button>
+                        </form>
+                      )}
+                      {nextActions.length === 0 ? (
+                        <div className="py-6 text-center space-y-2.5">
+                          <p className="text-xs text-ink-muted leading-relaxed max-w-[34ch] mx-auto">
+                            {tasks.length === 0
+                              ? 'No commitments here yet. Capture something you need to do and turn it into your first task.'
+                              : 'All caught up. Add another next action whenever something new needs your attention.'}
+                          </p>
+                          <Button variant="outline" size="sm" onClick={() => (onOpenCapture ? onOpenCapture() : onNavigate('tasks'))}>
+                            <Plus className="w-3.5 h-3.5" />
+                            Add a task
+                          </Button>
+                        </div>
+                      ) : (
+                        <ul className="space-y-2">
+                          {nextActions.map((t) => {
+                            const isFocused = activeLinkedTask?.id === t.id;
+                            return (
+                              <li
+                                key={t.id}
+                                className={cn(
+                                  'flex items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 min-h-[48px] transition-colors',
+                                  isFocused ? 'bg-surface-elevated border-rule-strong' : 'bg-canvas border-rule'
+                                )}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => onSetTaskStatus(t.id, t.status === 'done' ? 'todo' : 'done')}
+                                  aria-label={`Mark ${t.title} complete`}
+                                  className="w-5 h-5 rounded-full border border-rule-strong flex items-center justify-center shrink-0 hover:bg-accent hover:text-accent-ink hover:border-accent transition-[transform,colors] active:scale-[0.86] cursor-pointer"
+                                >
+                                  <AnimatedCheck checked={t.status === 'done'} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setLinkedTaskId(t.id)}
+                                  className="min-w-0 flex-1 text-left cursor-pointer"
+                                >
+                                  <p className="text-xs font-medium text-ink truncate">{t.title}</p>
+                                  <p className="text-[10px] font-mono text-ink-muted uppercase">
+                                    {t.priority} {t.dueDate ? `· ${t.dueDate}` : ''} {t.isExam ? '· Exam' : ''}
+                                  </p>
+                                </button>
+                                {showFocus && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setLinkedTaskId(t.id);
+                                      setLocalFocusSignal((n) => n + 1);
+                                    }}
+                                    aria-label={`Focus on ${t.title}`}
+                                    className={cn(
+                                      'shrink-0 px-2.5 py-1 rounded-full font-mono text-[10px] transition-colors cursor-pointer inline-flex items-center gap-1',
+                                      isFocused && focusRunning
+                                        ? 'bg-accent text-accent-ink'
+                                        : 'bg-surface border border-rule text-ink-secondary hover:text-ink hover:border-rule-strong'
+                                    )}
+                                  >
+                                    <Play className="w-2.5 h-2.5" />
+                                    {isFocused ? 'Focused' : 'Focus'}
+                                  </button>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </SpotlightCard>
+                  </div>
                 </div>
-              ) : (
-                <ul className="space-y-2">
-                  {upcomingSchedule.map((item) => (
-                    <motion.li
-                      key={item.id}
-                      whileHover={{ x: 2 }}
-                      transition={{ duration: 0.14 }}
-                      className="flex items-center justify-between gap-3 rounded-2xl border border-rule bg-canvas px-3.5 py-2.5"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <Calendar className="w-3.5 h-3.5 text-ink-muted shrink-0" />
-                        <div className="min-w-0">
-                          <p className="text-xs font-medium text-ink truncate">{item.title}</p>
-                          <p className="text-[10px] font-mono text-ink-muted uppercase">
-                            {item.kind} · {item.time}
+              );
+            }
+
+            if (secId === 'habits') {
+              return (
+                <div key={secId} className={spanClass}>
+                  <div data-tour="overview-habits" className="h-full">
+                    <SpotlightCard hoverLift className="h-full p-6">
+                      <div className="flex items-center justify-between mb-4">
+                        <h2 className="font-display text-lg font-semibold text-ink">Habits</h2>
+                        <button
+                          type="button"
+                          onClick={() => onNavigate('habits')}
+                          className="inline-flex items-center gap-1 text-xs font-mono text-ink-muted hover:text-ink cursor-pointer"
+                        >
+                          Matrix <ArrowUpRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      {goodHabits.length === 0 ? (
+                        <div className="py-6 text-center space-y-2.5">
+                          <p className="text-xs text-ink-muted leading-relaxed max-w-[30ch] mx-auto">
+                            Small daily actions build consistency over time. Start with one simple habit you want to keep.
+                          </p>
+                          <Button variant="outline" size="sm" onClick={() => onNavigate('habits')}>
+                            <Plus className="w-3.5 h-3.5" />
+                            Track a habit
+                          </Button>
+                        </div>
+                      ) : (
+                        <ul className="space-y-2">
+                          {goodHabits.slice(0, 5).map((h) => {
+                            const done = h.completedDates.includes(todayIso);
+                            const streak = computeHabitStreak(h.completedDates, todayIso);
+                            return (
+                              <li key={h.id}>
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleHabitToday(h.id, todayIso)}
+                                  className={cn(
+                                    'w-full flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 min-h-[44px] text-left transition-[transform,colors] active:scale-[0.97] cursor-pointer',
+                                    done
+                                      ? 'bg-accent text-accent-ink border-accent'
+                                      : 'bg-canvas text-ink border-rule hover:border-rule-strong'
+                                  )}
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <span
+                                      className={cn(
+                                        'w-4 h-4 rounded-md border flex items-center justify-center shrink-0',
+                                        done ? 'border-accent-ink/60 bg-accent-ink/15' : 'border-rule-strong'
+                                      )}
+                                    >
+                                      <AnimatedCheck checked={done} className="w-2.5 h-2.5" />
+                                    </span>
+                                    <span className="text-xs font-medium truncate">{h.title}</span>
+                                  </span>
+                                  <span className={cn('font-mono text-[10px] shrink-0 tabular-nums', done ? 'opacity-80' : 'text-ink-muted')}>
+                                    {streak}d
+                                  </span>
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </SpotlightCard>
+                  </div>
+                </div>
+              );
+            }
+
+            if (secId === 'upcoming') {
+              return (
+                <div key={secId} className={spanClass}>
+                  <SpotlightCard hoverLift className="h-full p-6">
+                    <div className="flex items-center justify-between mb-4">
+                      <h2 className="font-display text-lg font-semibold text-ink">Upcoming</h2>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('calendar')}
+                        className="inline-flex items-center gap-1 text-xs font-mono text-ink-muted hover:text-ink cursor-pointer"
+                      >
+                        Calendar <ArrowUpRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    {upcomingSchedule.length === 0 ? (
+                      <div className="py-6 text-center space-y-2.5">
+                        <p className="text-xs text-ink-muted leading-relaxed max-w-[32ch] mx-auto">
+                          Your schedule is clear. Add a focus block or deadline on the Calendar to give important work a place in your time.
+                        </p>
+                        <Button variant="outline" size="sm" onClick={() => onNavigate('calendar')}>
+                          Open Calendar
+                        </Button>
+                      </div>
+                    ) : (
+                      <ul className="space-y-2">
+                        {upcomingSchedule.map((item) => (
+                          <li
+                            key={item.id}
+                            className="flex items-center justify-between gap-3 rounded-2xl border border-rule bg-canvas px-3.5 py-2.5 transition-transform duration-150 hover:translate-x-0.5"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <Calendar className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium text-ink truncate">{item.title}</p>
+                                <p className="text-[10px] font-mono text-ink-muted uppercase">
+                                  {item.kind} · {item.time}
+                                </p>
+                              </div>
+                            </div>
+                            <span className="font-mono text-[10px] text-ink-secondary shrink-0 tabular-nums">
+                              {item.date.slice(5)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </SpotlightCard>
+                </div>
+              );
+            }
+
+            if (secId === 'lifeBalance') {
+              return (
+                <div key={secId} className={spanClass}>
+                  <div data-tour="life-radar" className="h-full">
+                    <SpotlightCard hoverLift className="h-full p-6">
+                      <div className="flex items-center justify-between mb-2">
+                        <h2 className="font-display text-lg font-semibold text-ink">Life Balance</h2>
+                        <span className="font-mono text-[10px] uppercase text-ink-muted">8 Domains</span>
+                      </div>
+                      {hasAnyBalanceScore ? (
+                        <LifeBalanceRadar data={areaBalance} />
+                      ) : (
+                        <div className="py-8 text-center space-y-2">
+                          <p className="text-xs text-ink-muted leading-relaxed max-w-[30ch] mx-auto">
+                            Add tasks, projects, or events across your areas to map how your time and energy are distributed.
                           </p>
                         </div>
-                      </div>
-                      <span className="font-mono text-[10px] text-ink-secondary shrink-0 tabular-nums">
-                        {item.date.slice(5)}
-                      </span>
-                    </motion.li>
-                  ))}
-                </ul>
-              )}
-            </SpotlightCard>
-          </StaggerItem>
-        )}
-      </div>
-      )}
-
-      {/* Row 3: Active Secondary Insights (only rendered when user has real activity or active scratchpad) */}
-      {row3Count > 0 && hasSecondaryActivity && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {showLifeBalance && areaBalance.some((d) => d.score > 0) && (
-            <StaggerItem className={row3Span}>
-              <div data-tour="life-radar" className="h-full">
-                <SpotlightCard hoverLift className="h-full p-6">
-                  <div className="flex items-center justify-between mb-2">
-                    <h2 className="font-display text-lg font-semibold text-ink">Life Balance</h2>
-                    <span className="font-mono text-[10px] uppercase text-ink-muted">8 Domains</span>
+                      )}
+                    </SpotlightCard>
                   </div>
-                  <div className="w-full h-[220px]" data-testid="overview-area-radar">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <RadarChart data={areaBalance} outerRadius="68%">
-                        <PolarGrid stroke="var(--forma-rule-strong)" strokeDasharray="3 3" />
-                        <PolarAngleAxis
-                          dataKey="area"
-                          tick={{ fontSize: 10, fill: 'var(--forma-ink-secondary)', fontFamily: 'var(--font-sans)' }}
-                        />
-                        <Tooltip contentStyle={TOOLTIP_STYLE} />
-                        <Radar
-                          name="Score"
-                          dataKey="score"
-                          stroke="var(--forma-chart-1)"
-                          strokeWidth={2}
-                          fill="var(--forma-chart-1)"
-                          fillOpacity={0.22}
-                        />
-                      </RadarChart>
-                    </ResponsiveContainer>
-                  </div>
-                </SpotlightCard>
-              </div>
-            </StaggerItem>
-          )}
-
-          {showProjects && activeProjects.length > 0 && (
-            <StaggerItem className={row3Span}>
-              <SpotlightCard hoverLift className="h-full p-6">
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="font-display text-lg font-semibold text-ink">Active Projects</h2>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('projects')}
-                    className="inline-flex items-center gap-1 text-xs font-mono text-ink-muted hover:text-ink cursor-pointer"
-                  >
-                    Manage <ArrowUpRight className="w-3.5 h-3.5" />
-                  </button>
                 </div>
-                <div className="space-y-3">
-                  {activeProjects.map((p) => {
-                    const prog = calculateProjectProgress(p, tasks) ?? 0;
-                    return (
-                      <motion.div
-                        key={p.id}
-                        whileHover={{ y: -1 }}
+              );
+            }
+
+            if (secId === 'projects') {
+              return (
+                <div key={secId} className={spanClass}>
+                  <SpotlightCard hoverLift className="h-full p-6">
+                    <div className="flex items-center justify-between mb-4">
+                      <h2 className="font-display text-lg font-semibold text-ink">Active Projects</h2>
+                      <button
+                        type="button"
                         onClick={() => onNavigate('projects')}
-                        className="rounded-2xl border border-rule bg-canvas p-3.5 cursor-pointer hover:border-rule-strong transition-colors"
+                        className="inline-flex items-center gap-1 text-xs font-mono text-ink-muted hover:text-ink cursor-pointer"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <p className="text-xs font-semibold text-ink truncate">{p.title}</p>
-                          <span className="font-mono text-[10px] text-ink-muted shrink-0 tabular-nums">{prog}%</span>
-                        </div>
-                        <SpringProgressBar percent={prog} className="mt-2" />
-                        <p className="mt-1.5 font-mono text-[10px] uppercase text-ink-muted">
-                          {p.kind} · {p.quarter} {p.dueDate ? `· Due ${p.dueDate}` : ''}
+                        Manage <ArrowUpRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    {activeProjects.length === 0 ? (
+                      <div className="py-6 text-center space-y-2.5">
+                        <p className="text-xs text-ink-muted leading-relaxed max-w-[30ch] mx-auto">
+                          No active projects yet. Start a project or milestone in Organise to track progress here.
                         </p>
-                      </motion.div>
-                    );
-                  })}
+                        <Button variant="outline" size="sm" onClick={() => onNavigate('projects')}>
+                          Open Projects
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {activeProjects.map((p) => {
+                          const prog = calculateProjectProgress(p, tasks) ?? 0;
+                          return (
+                            <div
+                              key={p.id}
+                              onClick={() => onNavigate('projects')}
+                              className="rounded-2xl border border-rule bg-canvas p-3.5 cursor-pointer hover:border-rule-strong hover:-translate-y-0.5 transition-[transform,colors] duration-150"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="text-xs font-semibold text-ink truncate">{p.title}</p>
+                                <span className="font-mono text-[10px] text-ink-muted shrink-0 tabular-nums">{prog}%</span>
+                              </div>
+                              <SpringProgressBar percent={prog} className="mt-2" />
+                              <p className="mt-1.5 font-mono text-[10px] uppercase text-ink-muted">
+                                {p.kind} · {p.quarter} {p.dueDate ? `· Due ${p.dueDate}` : ''}
+                              </p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </SpotlightCard>
                 </div>
-              </SpotlightCard>
-            </StaggerItem>
-          )}
+              );
+            }
 
-          {showScratchpad && (
-            <StaggerItem className={row3Span}>
-              <div data-tour="scratchpad" className="h-full">
-                <SpotlightCard className="h-full p-6 flex flex-col">
-                  <div className="flex items-center justify-between mb-3">
-                    <h2 className="font-display text-lg font-semibold text-ink">Scratchpad</h2>
-                    <span className="font-mono text-[10px] uppercase text-ink-muted">Autosaved</span>
-                  </div>
-                  <Textarea
-                    value={scratchpad}
-                    onChange={(e) => onChangeScratchpad(e.target.value)}
-                    placeholder="Jot rapid thoughts, meeting cues, or daily intentions…"
-                    className="flex-1 min-h-[170px] rounded-2xl bg-canvas resize-none font-mono text-xs leading-relaxed"
-                    aria-label="Workspace scratchpad"
-                  />
-                </SpotlightCard>
+            return (
+              <div key={secId} className={spanClass}>
+                <div data-tour="scratchpad" className="h-full">
+                  <SpotlightCard className="h-full p-6 flex flex-col">
+                    <div className="flex items-center justify-between mb-3">
+                      <h2 className="font-display text-lg font-semibold text-ink">Scratchpad</h2>
+                      <span className="font-mono text-[10px] uppercase text-ink-muted">Autosaved</span>
+                    </div>
+                    <Textarea
+                      value={scratchpad}
+                      onChange={(e) => onChangeScratchpad(e.target.value)}
+                      placeholder="Jot rapid thoughts, meeting cues, or daily intentions…"
+                      className="flex-1 min-h-[170px] rounded-2xl bg-canvas resize-none font-mono text-xs leading-relaxed"
+                      aria-label="Workspace scratchpad"
+                    />
+                  </SpotlightCard>
+                </div>
               </div>
-            </StaggerItem>
-          )}
+            );
+          })}
         </div>
       )}
-    </StaggerGrid>
+    </div>
   );
-}
+});

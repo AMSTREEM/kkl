@@ -54,7 +54,13 @@ import { DestinationSubnav, SubnavItem } from './components/os/DestinationSubnav
 import type { AiActionExecutionResult } from './components/os/FormaAiDrawer';
 import type { ApplyEnvironmentPatch } from './components/os/EnvironmentArchitectDialog';
 import { WorkspaceSkeleton } from './components/os/LoadingAndEmptyStates';
-import { SignOutGuardDialog, SyncStatusDialog } from './components/os/OsPrimitives';
+
+const SignOutGuardDialog = lazy(() =>
+  import('./components/os/OsPrimitives').then((m) => ({ default: m.SignOutGuardDialog }))
+);
+const SyncStatusDialog = lazy(() =>
+  import('./components/os/OsPrimitives').then((m) => ({ default: m.SyncStatusDialog }))
+);
 
 const PublicLanding = lazy(() =>
   import('./components/PublicLanding').then((m) => ({ default: m.PublicLanding }))
@@ -476,10 +482,68 @@ function FormaOrynApp() {
     [persistEnvironmentPatch]
   );
 
+  const handleMoveOverviewSection = useCallback(
+    (section: OverviewSectionId, dir: -1 | 1) => {
+      if (section === 'today' || section === 'focus') return;
+      const curr = environmentConfigRef.current.overviewSections;
+      const idx = curr.indexOf(section);
+      if (idx < 0) return;
+      let target = idx + dir;
+      while (target >= 0 && target < curr.length && (curr[target] === 'today' || curr[target] === 'focus')) {
+        target += dir;
+      }
+      if (target < 0 || target >= curr.length) return;
+      const copy = [...curr];
+      [copy[idx], copy[target]] = [copy[target], copy[idx]];
+      void persistEnvironmentPatch({ overviewSections: copy });
+    },
+    [persistEnvironmentPatch]
+  );
+
   const handleOpenArchitect = useCallback((mode: 'discover' | 'customise' = 'customise') => {
     setArchitectMode(mode);
     setArchitectOpen(true);
   }, []);
+
+  const handleChangeScratchpad = useCallback(
+    (val: string) => void os.updateProfilePatch({ scratchpad: val }, true),
+    [os]
+  );
+
+  const handleOverviewTaskStatus = useCallback(
+    (id: string, status: TaskStatus) => void handleSetTaskStatusWithFeedback(id, status),
+    [handleSetTaskStatusWithFeedback]
+  );
+
+  const handleOverviewHabitToggle = useCallback(
+    (habitId: string, iso: string) => void handleToggleHabitWithFeedback(habitId, iso),
+    [handleToggleHabitWithFeedback]
+  );
+
+  const handleOpenInboxCapture = useCallback(() => {
+    setCaptureInitialKind('inbox');
+    setCaptureOpen(true);
+  }, []);
+
+  const handleOpenAiPanel = useCallback(() => setAiOpen(true), []);
+  const handleDismissSetupInvite = useCallback(
+    () => void persistEnvironmentPatch({ markArchitectSkipped: true }),
+    [persistEnvironmentPatch]
+  );
+  const handleDismissChecklist = useCallback(
+    () => persistOnboarding((prev) => ({ ...prev, dismissedChecklist: true }), false),
+    [persistOnboarding]
+  );
+  const handleOpenDiscoverArchitect = useCallback(
+    () => handleOpenArchitect('discover'),
+    [handleOpenArchitect]
+  );
+  const handleOpenGuide = useCallback((tab: 'flow' | 'spotlights' | 'shortcuts' = 'flow') => {
+    setGuideTab(tab);
+    setGuideOpen(true);
+  }, []);
+  const handleOpenDefaultGuide = useCallback(() => handleOpenGuide('flow'), [handleOpenGuide]);
+  const handleDismissTourInvite = useCallback(() => setShowTourInvite(false), []);
 
   const handleSetSimpleMode = useCallback(
     (nextSimple: boolean) => {
@@ -665,11 +729,6 @@ function FormaOrynApp() {
     },
     [tourSteps, tourStep, persistOnboarding]
   );
-
-  const handleOpenGuide = useCallback((tab: 'flow' | 'spotlights' | 'shortcuts' = 'flow') => {
-    setGuideTab(tab);
-    setGuideOpen(true);
-  }, []);
 
   const handleToggleModule = useCallback(
     (mod: 'academics' | 'agency' | 'finance') => {
@@ -1372,7 +1431,7 @@ function FormaOrynApp() {
           )}
 
           <DestinationErrorBoundary
-            key={activeView}
+            key={activeDestination}
             destinationLabel={activeDestination}
             onGoOverview={() => handleSelectView('command')}
           >
@@ -1397,7 +1456,7 @@ function FormaOrynApp() {
                   enabledModules={os.profile.enabledModules}
                   environmentConfig={environmentConfig}
                   scratchpad={os.profile.scratchpad}
-                  onChangeScratchpad={(val) => void os.updateProfilePatch({ scratchpad: val }, true)}
+                  onChangeScratchpad={handleChangeScratchpad}
                   tasks={os.tasks}
                   habits={os.habits}
                   projects={os.projects}
@@ -1405,28 +1464,23 @@ function FormaOrynApp() {
                   clients={os.clients}
                   finance={os.finance}
                   events={os.events}
-                  onSetTaskStatus={(id, status) => void handleSetTaskStatusWithFeedback(id, status)}
-                  onToggleHabitToday={(habitId, iso) => void handleToggleHabitWithFeedback(habitId, iso)}
+                  onSetTaskStatus={handleOverviewTaskStatus}
+                  onToggleHabitToday={handleOverviewHabitToggle}
                   onNavigate={handleSelectView}
                   simpleMode={simpleMode}
                   onToggleSimpleMode={() => handleSetSimpleMode(!simpleMode)}
                   onOpenTour={hasPausedProgress ? handleResumeTour : () => handleStartTour('full', 0)}
-                  onOpenGuide={() => handleOpenGuide('flow')}
-                  onOpenArchitect={() => handleOpenArchitect('discover')}
-                  onDismissSetupInvite={() => void persistEnvironmentPatch({ markArchitectSkipped: true })}
-                  onOpenAi={() => setAiOpen(true)}
-                  onOpenCapture={() => {
-                    setCaptureInitialKind('inbox');
-                    setCaptureOpen(true);
-                  }}
+                  onOpenGuide={handleOpenDefaultGuide}
+                  onOpenArchitect={handleOpenDiscoverArchitect}
+                  onDismissSetupInvite={handleDismissSetupInvite}
+                  onOpenAi={handleOpenAiPanel}
+                  onOpenCapture={handleOpenInboxCapture}
                   onQuickCreateTask={handleQuickCreateTask}
                   onLoadStarterData={os.loadStarterData}
                   tourCompleted={onboarding.completed}
                   hideChecklist={tourOpen}
                   checklistDismissed={onboarding.dismissedChecklist}
-                  onDismissChecklist={() =>
-                    persistOnboarding((prev) => ({ ...prev, dismissedChecklist: true }), false)
-                  }
+                  onDismissChecklist={handleDismissChecklist}
                   onFocusStarted={(taskId) => {
                     if (tourOpen) {
                       const taskTitle = taskId
@@ -1442,7 +1496,7 @@ function FormaOrynApp() {
                     setShowTourInvite(false);
                     handleStartTour('full', 0);
                   }}
-                  onDismissTourInvite={() => setShowTourInvite(false)}
+                  onDismissTourInvite={handleDismissTourInvite}
                   syncPending={Boolean(environmentConfig.syncPending)}
                   retryingSync={retryingEnvSync}
                   onRetrySync={handleRetryEnvironmentSync}
@@ -1645,6 +1699,7 @@ function FormaOrynApp() {
                   environmentConfig={environmentConfig}
                   onToggleCapability={handleToggleCapability}
                   onToggleOverviewSection={handleToggleOverviewSection}
+                  onMoveOverviewSection={handleMoveOverviewSection}
                   onSetFeedbackTone={handleSetFeedbackTone}
                   onRetryEnvironmentSync={handleRetryEnvironmentSync}
                   retryingEnvSync={retryingEnvSync}
@@ -1769,25 +1824,29 @@ function FormaOrynApp() {
           )}
 
           {syncModalOpen && (
-            <SyncStatusDialog
-              open={syncModalOpen}
-              failedOps={os.failedOps}
-              onClose={() => setSyncModalOpen(false)}
-              onRetryOp={(id) => void os.retryFailedOp(id)}
-              onDismissOp={os.dismissFailedOp}
-              onFlushNow={() => void os.flushPendingSaves()}
-            />
+            <Suspense fallback={null}>
+              <SyncStatusDialog
+                open={syncModalOpen}
+                failedOps={os.failedOps}
+                onClose={() => setSyncModalOpen(false)}
+                onRetryOp={(id) => void os.retryFailedOp(id)}
+                onDismissOp={os.dismissFailedOp}
+                onFlushNow={() => void os.flushPendingSaves()}
+              />
+            </Suspense>
           )}
 
           {os.signOutBlockedOpen && (
-            <SignOutGuardDialog
-              open={os.signOutBlockedOpen}
-              errorMessage={os.signOutErrorMsg}
-              failedOps={os.failedOps}
-              onClose={() => os.setSignOutBlockedOpen(false)}
-              onRetrySave={() => void os.requestSignOut()}
-              onDiscardAndSignOut={() => void os.finishSignOut()}
-            />
+            <Suspense fallback={null}>
+              <SignOutGuardDialog
+                open={os.signOutBlockedOpen}
+                errorMessage={os.signOutErrorMsg}
+                failedOps={os.failedOps}
+                onClose={() => os.setSignOutBlockedOpen(false)}
+                onRetrySave={() => void os.requestSignOut()}
+                onDiscardAndSignOut={() => void os.finishSignOut()}
+              />
+            </Suspense>
           )}
 
           {guideOpen && (

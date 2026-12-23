@@ -19,16 +19,15 @@ export function ToastHost({ toasts, onDismiss }: ToastHostProps) {
   return (
     <div
       aria-live="polite"
-      className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-[calc(100vw-2.5rem)] pointer-events-none"
+      className="fixed top-20 right-4 sm:top-auto sm:bottom-20 sm:right-6 z-50 flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] sm:w-[calc(100vw-3rem)] pointer-events-none"
     >
       <AnimatePresence>
         {toasts.map((t) => (
           <motion.div
             key={t.id}
-            layout
-            initial={{ opacity: 0, y: 16, scale: 0.96 }}
+            initial={{ opacity: 0, y: 12, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.95 }}
+            exit={{ opacity: 0, y: 8, scale: 0.96 }}
             transition={MOTION_SPRING}
             role={t.tone === 'danger' ? 'alert' : 'status'}
             className="pointer-events-auto flex items-center justify-between gap-3 px-4 py-3 bg-surface border border-rule-strong rounded-full shadow-lg text-sm text-ink"
