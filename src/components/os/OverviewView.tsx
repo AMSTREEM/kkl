@@ -904,7 +904,7 @@ export const OverviewView = memo(function OverviewView({
             <div
               data-spotlight="true"
               aria-hidden="true"
-              className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full opacity-[0.08] blur-3xl bg-invert-ink forma-ambient-sheen"
+              className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full opacity-[0.09] forma-ambient-sheen bg-[radial-gradient(circle,var(--forma-invert-ink),transparent_68%)]"
             />
 
             <div className="flex items-start justify-between gap-4">

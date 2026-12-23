@@ -35,6 +35,7 @@ import {
   requestEnvironmentArchitecture,
 } from '../../core/aiClient';
 import { FEEDBACK_TONE_OPTIONS } from '../../core/feedback';
+import { getArchitectOpeningPrompt } from '../../core/onboarding';
 import { MOTION_EASE } from '../MotionPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -99,6 +100,7 @@ export interface ApplyEnvironmentPatch {
 
 export interface EnvironmentArchitectFullScreenProps {
   open: boolean;
+  enteredFromPortal?: boolean;
   onClose: () => void;
   onSkip?: () => void;
   onEnterDestination?: (dest: PrimaryDestination) => void;
@@ -119,6 +121,7 @@ const BUILD_STEPS = [
 
 export function EnvironmentArchitectFullScreen({
   open,
+  enteredFromPortal = false,
   onClose,
   onSkip,
   onEnterDestination,
@@ -137,8 +140,7 @@ export function EnvironmentArchitectFullScreen({
   const [turns, setTurns] = useState<AiDiscoveryTurn[]>([
     {
       role: 'assistant',
-      content:
-        'What does a normal week look like for you right now, and what feels hardest to keep in one calm place?',
+      content: getArchitectOpeningPrompt(config),
     },
   ]);
   const [input, setInput] = useState('');
@@ -462,11 +464,11 @@ export function EnvironmentArchitectFullScreen({
           role="dialog"
           aria-modal="true"
           aria-label="Personalise my FORMA"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.25 }}
-          className="fixed inset-0 z-50 bg-canvas text-ink flex flex-col overflow-hidden"
+          initial={{ opacity: 0, scale: enteredFromPortal ? 0.955 : 0.985 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: 0.98 }}
+          transition={{ duration: 0.3, ease: MOTION_EASE }}
+          className="fixed inset-0 z-50 bg-canvas text-ink flex flex-col overflow-hidden will-change-transform"
         >
           {/* Ambient precision backdrop */}
           <div

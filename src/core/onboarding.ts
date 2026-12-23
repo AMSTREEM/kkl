@@ -1065,3 +1065,10 @@ export function getFocusSessionsStorageKey(uid: string): string {
   const safe = uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || 'preview';
   return `forma_focus_sessions_v2:${safe}`;
 }
+
+export function getArchitectOpeningPrompt(config?: Pick<EnvironmentConfig, 'architectCompleted'>): string {
+  if (config?.architectCompleted) {
+    return 'What feels different in your week right now, or what would you like your FORMA workspace to emphasise?';
+  }
+  return 'What does a normal week look like for you right now, and what feels hardest to keep in one calm place?';
+}

@@ -66,6 +66,22 @@ export interface EnvironmentConfig {
   updatedAt: string;
 }
 
+export type LandingChapterId =
+  | 'hero'
+  | 'convergence'
+  | 'philosophy'
+  | 'system'
+  | 'adapt'
+  | 'journey'
+  | 'invitation';
+
+export interface LandingChapterMeta {
+  id: LandingChapterId;
+  index: string;
+  label: string;
+  mood: string;
+}
+
 export type AiActionRisk = 'low' | 'consequential';
 
 export type AiProposedAction = (

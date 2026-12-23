@@ -9,6 +9,7 @@ import {
   isOverviewSectionVisible,
   migrateEnvironmentConfig,
   readLocalEnvironmentConfig,
+  resolveDefaultViewForDestination,
   serializeEnvironmentConfigForCloud,
   viewToDestination,
   writeLocalEnvironmentConfig,
@@ -161,3 +162,17 @@ test('readLocalEnvironmentConfig and writeLocalEnvironmentConfig isolate users c
     else (globalThis as { window?: unknown }).window = prevWindow;
   }
 });
+
+test('resolveDefaultViewForDestination falls back gracefully when habits/health are disabled', () => {
+  const base = defaultEnvironmentConfig({ focusMode: 'simple', enabledModules: [] });
+  assert.equal(resolveDefaultViewForDestination(base, 'growth'), 'habits');
+  const healthOnly = applyEnvironmentPatch(base, {
+    disableCapabilities: ['habits'],
+    enableCapabilities: ['health'],
+  });
+  assert.equal(resolveDefaultViewForDestination(healthOnly, 'growth'), 'health');
+  const minimal = applyEnvironmentPatch(healthOnly, { disableCapabilities: ['health'] });
+  assert.equal(resolveDefaultViewForDestination(minimal, 'growth'), 'reset');
+  assert.equal(resolveDefaultViewForDestination(minimal, 'overview'), 'command');
+});
+

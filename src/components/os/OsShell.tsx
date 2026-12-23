@@ -28,8 +28,8 @@ import {
   WorkspaceView,
 } from '../../types/os';
 import {
-  isCapabilityEnabled,
   PRIMARY_DESTINATIONS,
+  resolveDefaultViewForDestination,
   viewToDestination,
 } from '../../core/environment';
 import { FormaMark } from '../FormaMark';
@@ -138,14 +138,8 @@ export function OsShell({
     };
   }, [mobileSheetOpen, moreMenuOpen]);
 
-  const defaultViewForDest = (dest: PrimaryDestination): WorkspaceView => {
-    if (dest === 'growth') {
-      if (isCapabilityEnabled(environmentConfig, 'habits')) return 'habits';
-      if (isCapabilityEnabled(environmentConfig, 'health')) return 'health';
-      return 'reset';
-    }
-    return PRIMARY_DESTINATIONS.find((d) => d.id === dest)?.defaultView ?? 'command';
-  };
+  const defaultViewForDest = (dest: PrimaryDestination): WorkspaceView =>
+    resolveDefaultViewForDestination(environmentConfig, dest);
 
   return (
     <div className="min-h-screen forma-dot-canvas text-ink overflow-x-clip flex flex-col">
@@ -393,7 +387,7 @@ export function OsShell({
       {/* Mobile-First Bottom Navigation for the 5 Primary Destinations */}
       <nav
         aria-label="Mobile primary navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface/95 backdrop-blur-lg border-t border-rule pb-[env(safe-area-inset-bottom)]"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface/96 border-t border-rule pb-[env(safe-area-inset-bottom)]"
       >
         <div className="grid grid-cols-5 h-14 max-w-lg mx-auto px-0.5">
           {PRIMARY_DESTINATIONS.map((dest) => {

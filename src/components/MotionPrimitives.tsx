@@ -1,7 +1,9 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   motion,
+  MotionValue,
   useMotionValue,
+  useReducedMotion,
   useScroll,
   useSpring,
   useTransform,
@@ -517,4 +519,374 @@ export function SlidingPillTabs<T extends string>({
     </div>
   );
 }
+
+/**
+ * Responsive capability check: enables tall sticky scroll-scrubbed VR stages only on viewports
+ * wide and tall enough (>=768px wide & >=680px tall) so small mobile or short screens stack cleanly
+ * with zero clipping.
+ */
+export function useVisorDesktopStage(): boolean {
+  const reduced = Boolean(useReducedMotion());
+  const [capable, setCapable] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia('(min-width: 768px) and (min-height: 680px)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 768px) and (min-height: 680px)');
+    const update = () => setCapable(mq.matches);
+    update();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', update);
+      return () => mq.removeEventListener('change', update);
+    }
+    mq.addListener(update);
+    return () => mq.removeListener(update);
+  }, []);
+
+  return capable && !reduced;
+}
+
+interface DepthFieldStar {
+  x: number;
+  y: number;
+  z: number;
+  speed: number;
+  size: number;
+  alpha: number;
+}
+
+const CHAPTER_MOOD_RGB_LIGHT: ReadonlyArray<readonly [number, number, number]> = [
+  [18, 18, 22],
+  [36, 44, 62],
+  [24, 52, 48],
+  [44, 38, 28],
+  [26, 42, 58],
+  [30, 30, 34],
+  [14, 14, 18],
+];
+
+const CHAPTER_MOOD_RGB_DARK: ReadonlyArray<readonly [number, number, number]> = [
+  [240, 240, 244],
+  [196, 210, 232],
+  [194, 224, 216],
+  [234, 224, 206],
+  [196, 214, 236],
+  [226, 226, 232],
+  [248, 248, 250],
+];
+
+/**
+ * Lightweight, DPR-capped 2D canvas spatial depth starfield for the landing atmosphere layer.
+ * Pauses cleanly when hidden or under reduced-motion and frees all listeners/rAF handles on unmount.
+ */
+export function DepthFieldCanvas({
+  isDark,
+  moodIndex = 0,
+  scrollProgress,
+  className = '',
+}: {
+  isDark: boolean;
+  moodIndex?: number;
+  scrollProgress?: MotionValue<number>;
+  className?: string;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const reduced = Boolean(useReducedMotion());
+  const isDarkRef = useRef(isDark);
+  const moodIndexRef = useRef(moodIndex);
+  const scrollValRef = useRef(0);
+  const redrawRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    isDarkRef.current = isDark;
+    redrawRef.current?.();
+  }, [isDark]);
+
+  useEffect(() => {
+    moodIndexRef.current = moodIndex;
+    redrawRef.current?.();
+  }, [moodIndex]);
+
+  useEffect(() => {
+    if (!scrollProgress) return;
+    scrollValRef.current = scrollProgress.get();
+    return scrollProgress.on('change', (v) => {
+      scrollValRef.current = v;
+    });
+  }, [scrollProgress]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d', { alpha: true });
+    if (!ctx) return;
+
+    const starCount = 72;
+    const stars: DepthFieldStar[] = [];
+    for (let i = 0; i < starCount; i++) {
+      // Deterministic quasi-random distribution so initial paint has zero flicker
+      const seedA = Math.sin(i * 12.9898) * 43758.5453;
+      const seedB = Math.sin(i * 78.233) * 19341.213;
+      const rx = seedA - Math.floor(seedA);
+      const ry = seedB - Math.floor(seedB);
+      const rz = ((i * 37) % 100) / 100;
+      stars.push({
+        x: (rx - 0.5) * 2.2,
+        y: (ry - 0.5) * 2.2,
+        z: 0.12 + rz * 0.88,
+        speed: 0.00018 + (i % 5) * 0.00005,
+        size: 0.75 + (i % 3) * 0.45,
+        alpha: 0.16 + (i % 4) * 0.09,
+      });
+    }
+
+    let width = 0;
+    let height = 0;
+    let dpr = 1;
+    let rafId = 0;
+    let running = false;
+    let prevScroll = scrollValRef.current;
+
+    const resize = () => {
+      const rect = canvas.getBoundingClientRect();
+      width = Math.max(1, Math.round(rect.width));
+      height = Math.max(1, Math.round(rect.height));
+      dpr = Math.min(1.5, window.devicePixelRatio || 1);
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+    };
+
+    const drawFrame = (advance: boolean) => {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+
+      const palette = isDarkRef.current ? CHAPTER_MOOD_RGB_DARK : CHAPTER_MOOD_RGB_LIGHT;
+      const clampedIdx = Math.max(0, Math.min(palette.length - 1, moodIndexRef.current));
+      const [r, g, b] = palette[clampedIdx];
+
+      const currentScroll = scrollValRef.current;
+      const scrollDelta = Math.max(-0.025, Math.min(0.025, currentScroll - prevScroll));
+      prevScroll = currentScroll;
+
+      const cx = width * 0.5;
+      const cy = height * 0.48;
+      const fov = Math.min(width, height) * 0.78;
+
+      for (let i = 0; i < stars.length; i++) {
+        const s = stars[i];
+        if (advance) {
+          s.z -= s.speed + scrollDelta * 0.42;
+          if (s.z <= 0.04) s.z += 0.96;
+          if (s.z > 1.0) s.z -= 0.96;
+        }
+        const depth = Math.max(0.05, s.z);
+        const px = cx + (s.x * fov) / depth;
+        const py = cy + (s.y * fov) / depth;
+
+        if (px < -16 || px > width + 16 || py < -16 || py > height + 16) continue;
+
+        const proximity = 1 - depth;
+        const radius = Math.max(0.6, s.size * (0.55 + proximity * 1.35));
+        const alpha = Math.min(0.58, s.alpha * (0.45 + proximity * 0.95));
+
+        ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+
+    const tick = () => {
+      if (!running) return;
+      drawFrame(true);
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const start = () => {
+      if (reduced || document.hidden) {
+        drawFrame(false);
+        return;
+      }
+      if (!running) {
+        running = true;
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const stop = () => {
+      running = false;
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    resize();
+    drawFrame(false);
+    redrawRef.current = () => {
+      if (!running) drawFrame(false);
+    };
+    start();
+
+    const ro = new ResizeObserver(() => {
+      resize();
+      drawFrame(false);
+    });
+    ro.observe(canvas);
+
+    const onVisibility = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      redrawRef.current = null;
+      stop();
+      ro.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [reduced]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      className={cn('pointer-events-none block w-full h-full', className)}
+    />
+  );
+}
+
+interface PointerTiltCardProps {
+  children: React.ReactNode;
+  className?: string;
+  maxTiltDeg?: number;
+  disabled?: boolean;
+}
+
+/**
+ * Spring headset/visor pointer-tilt container (+-4deg rotateX/rotateY).
+ * Automatically disables tilt on touch/coarse pointers or under reduced-motion.
+ */
+export function PointerTiltCard({
+  children,
+  className = '',
+  maxTiltDeg = 4,
+  disabled = false,
+}: PointerTiltCardProps) {
+  const reduced = Boolean(useReducedMotion());
+  const coarseRef = useRef<boolean | null>(null);
+  const rawRx = useMotionValue(0);
+  const rawRy = useMotionValue(0);
+  const rotateX = useSpring(rawRx, { stiffness: 180, damping: 24, mass: 0.7 });
+  const rotateY = useSpring(rawRy, { stiffness: 180, damping: 24, mass: 0.7 });
+
+  const isCoarse = () => {
+    if (coarseRef.current === null && typeof window !== 'undefined' && window.matchMedia) {
+      coarseRef.current = window.matchMedia('(pointer: coarse)').matches;
+    }
+    return coarseRef.current === true;
+  };
+
+  const handleMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (disabled || reduced || isCoarse() || e.pointerType === 'touch') return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+    rawRx.set(-ny * maxTiltDeg);
+    rawRy.set(nx * maxTiltDeg);
+  };
+
+  const handleLeave = () => {
+    rawRx.set(0);
+    rawRy.set(0);
+  };
+
+  if (disabled || reduced) {
+    return <div className={className}>{children}</div>;
+  }
+
+  return (
+    <div
+      style={{ perspective: '1200px' }}
+      onPointerMove={handleMove}
+      onPointerLeave={handleLeave}
+      className={className}
+    >
+      <motion.div
+        style={{ rotateX, rotateY, transformStyle: 'preserve-3d' }}
+        className="w-full h-full will-change-transform"
+      >
+        {children}
+      </motion.div>
+    </div>
+  );
+}
+
+interface VisorCameraStageProps {
+  id: string;
+  scrollRef: React.RefObject<HTMLElement | null>;
+  desktopStage: boolean;
+  className?: string;
+  stickyClassName?: string;
+  atmosphere?: React.ReactNode;
+  children: (progress: MotionValue<number>) => React.ReactNode;
+}
+
+/**
+ * Full-screen 3D visor chapter track:
+ * - On desktop viewports (>=768px x >=680px, non-reduced-motion): renders a tall 175svh track
+ *   with an inner sticky top-0 h-svh w-full overflow-hidden viewport inside perspective(1200px).
+ * - On small mobile viewports / short screens / reduced-motion: degrades to a safe min-h-svh
+ *   stacked layout so content never clips.
+ */
+export function VisorCameraStage({
+  id,
+  scrollRef,
+  desktopStage,
+  className = '',
+  stickyClassName = '',
+  atmosphere,
+  children,
+}: VisorCameraStageProps) {
+  const { scrollYProgress } = useScroll({
+    target: scrollRef,
+    offset: ['start start', 'end end'],
+  });
+  const smoothProgress = useSpring(scrollYProgress, {
+    stiffness: 160,
+    damping: 26,
+    mass: 0.45,
+  });
+
+  return (
+    <section
+      id={id}
+      ref={scrollRef}
+      className={cn(
+        'forma-snap-section relative border-t border-rule/80 first:border-t-0',
+        desktopStage ? 'h-[175svh]' : 'min-h-svh py-16 sm:py-20',
+        className
+      )}
+    >
+      <div
+        style={{ perspective: desktopStage ? '1200px' : undefined }}
+        className={cn(
+          'w-full',
+          desktopStage
+            ? 'sticky top-0 h-svh overflow-hidden flex flex-col justify-center'
+            : 'relative flex flex-col justify-center',
+          stickyClassName
+        )}
+      >
+        {atmosphere}
+        {children(smoothProgress)}
+      </div>
+    </section>
+  );
+}
+
 

@@ -519,3 +519,18 @@ export function isOverviewSectionVisible(
   if (section === 'habits' && !isCapabilityEnabled(config, 'habits')) return false;
   return config.overviewSections.includes(section);
 }
+
+/**
+ * Resolves the safe landing view for a destination based on currently enabled capabilities.
+ */
+export function resolveDefaultViewForDestination(
+  config: EnvironmentConfig,
+  dest: PrimaryDestination
+): WorkspaceView {
+  if (dest === 'growth') {
+    if (isCapabilityEnabled(config, 'habits')) return 'habits';
+    if (isCapabilityEnabled(config, 'health')) return 'health';
+    return 'reset';
+  }
+  return PRIMARY_DESTINATIONS.find((d) => d.id === dest)?.defaultView ?? 'command';
+}

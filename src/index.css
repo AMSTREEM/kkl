@@ -257,14 +257,9 @@ body {
   transform-origin: center;
 }
 
-/* Gentle proximity snapping on landing page only — never mandatory/trapping */
-html.forma-landing-snap {
-  scroll-snap-type: y proximity;
-}
-
+/* Clean section anchor offsets on landing page without trapping tall scroll tracks */
 .forma-snap-section {
-  scroll-snap-align: start;
-  scroll-margin-top: 76px;
+  scroll-margin-top: 72px;
 }
 
 :focus-visible {

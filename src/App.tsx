@@ -22,6 +22,7 @@ import {
   isCapabilityEnabled,
   PRIMARY_DESTINATIONS,
   readLocalEnvironmentConfig,
+  resolveDefaultViewForDestination,
   serializeEnvironmentConfigForCloud,
   SIMPLE_OVERVIEW_SECTIONS,
   viewToDestination,
@@ -163,6 +164,7 @@ function FormaOrynApp() {
   const [aiAuditLog, setAiAuditLog] = useState<AiAuditEntry[]>([]);
   const [showTourInvite, setShowTourInvite] = useState(false);
   const [retryingEnvSync, setRetryingEnvSync] = useState(false);
+  const [enteredFromPortal, setEnteredFromPortal] = useState(false);
   const [aiMounted, setAiMounted] = useState(false);
   const [architectMounted, setArchitectMounted] = useState(false);
   const [tourMounted, setTourMounted] = useState(false);
@@ -172,6 +174,7 @@ function FormaOrynApp() {
   const lastFeedbackIndexRef = useRef<Record<string, number>>({});
   const aiUndoMapRef = useRef<Record<string, () => Promise<boolean>>>({});
   const prevOwnerRef = useRef<string | null>(null);
+  const pendingInterviewRef = useRef(false);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -285,7 +288,13 @@ function FormaOrynApp() {
       setSearchOpen(false);
       setCaptureOpen(false);
       setAiOpen(false);
-      setArchitectOpen(false);
+      if (pendingInterviewRef.current && os.mode !== 'landing') {
+        pendingInterviewRef.current = false;
+        setArchitectMode('discover');
+        setArchitectOpen(true);
+      } else {
+        setArchitectOpen(false);
+      }
       setCaptureInitialKind('inbox');
       setFocusedRecord(null);
       setTourArtifacts({});
@@ -501,6 +510,7 @@ function FormaOrynApp() {
   );
 
   const handleOpenArchitect = useCallback((mode: 'discover' | 'customise' = 'customise') => {
+    setEnteredFromPortal(false);
     setArchitectMode(mode);
     setArchitectOpen(true);
   }, []);
@@ -925,10 +935,27 @@ function FormaOrynApp() {
   ]);
 
   const handleEnterPreview = useCallback(() => {
+    pendingInterviewRef.current = false;
+    setEnteredFromPortal(false);
     os.enterPreview();
     setShowLandingOverride(false);
     setAuthModalOpen(false);
     handleSelectView('command');
+  }, [os, handleSelectView]);
+
+  const handleEnterOnboardingInterview = useCallback(() => {
+    setEnteredFromPortal(true);
+    setShowLandingOverride(false);
+    setAuthModalOpen(false);
+    if (os.mode === 'landing') {
+      pendingInterviewRef.current = true;
+      os.enterPreview();
+      handleSelectView('command');
+    } else {
+      setActiveView('command');
+      setArchitectMode('discover');
+      setArchitectOpen(true);
+    }
   }, [os, handleSelectView]);
 
   const handleGoogleSignIn = useCallback(async () => {
@@ -1374,6 +1401,7 @@ function FormaOrynApp() {
               setAuthModalOpen(true);
             }}
             onEnterPreview={handleEnterPreview}
+            onEnterOnboardingInterview={handleEnterOnboardingInterview}
             onEnterWorkspace={() => {
               setShowLandingOverride(false);
               if (os.mode === 'landing') os.enterPreview();
@@ -1788,16 +1816,19 @@ function FormaOrynApp() {
               <EnvironmentArchitectDialog
                 key={architectOpen ? `arch-${architectMode}` : 'arch-closed'}
                 open={architectOpen}
-                onClose={() => setArchitectOpen(false)}
+                enteredFromPortal={enteredFromPortal}
+                onClose={() => {
+                  setArchitectOpen(false);
+                  setEnteredFromPortal(false);
+                }}
                 onSkip={() => {
                   void persistEnvironmentPatch({ markArchitectSkipped: true });
                   setArchitectOpen(false);
+                  setEnteredFromPortal(false);
                   pushToast('You can personalise FORMA anytime from Overview or Settings.', 'neutral');
                 }}
                 onEnterDestination={(dest) => {
-                  const target =
-                    PRIMARY_DESTINATIONS.find((d) => d.id === dest)?.defaultView || 'command';
-                  handleSelectView(target);
+                  handleSelectView(resolveDefaultViewForDestination(environmentConfigRef.current, dest));
                 }}
                 config={environmentConfig}
                 initialMode={architectMode}

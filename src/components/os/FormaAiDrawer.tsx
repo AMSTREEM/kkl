@@ -340,6 +340,7 @@ export function FormaAiDrawer({
           />
           <motion.aside
             role="dialog"
+            aria-modal="true"
             aria-label="FORMA AI workspace"
             initial={{ y: '100%', opacity: 0.92 }}
             animate={{ y: 0, opacity: 1 }}
