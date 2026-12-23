@@ -476,7 +476,7 @@ export function compactUserLifeProfileForCloud(
  */
 export function buildBranchingQuestions(profile: Pick<UserLifeProfile, 'selectedAreas' | 'focusTags'>): BranchingQuestion[] {
   const qs: BranchingQuestion[] = [];
-  const selected = new Set(profile.selectedAreas);
+  const selected = new Set(profile?.selectedAreas ?? []);
 
   if (selected.has('habits_health')) {
     qs.push({
@@ -622,7 +622,7 @@ export function buildBranchingQuestions(profile: Pick<UserLifeProfile, 'selected
     family: 'familyFocus',
   };
 
-  for (const tagId of profile.focusTags) {
+  for (const tagId of profile?.focusTags ?? []) {
     const meta = FOCUS_TAG_CATALOG.find((t) => t.id === tagId);
     if (!meta) continue;
     qs.push({
@@ -645,7 +645,7 @@ export function getAreaMeta(id: LifeAreaId): LifeAreaMeta {
 }
 
 export function getPinnedViews(profile?: UserLifeProfile | null): WorkspaceView[] {
-  if (!profile || profile.primaryAreas.length === 0) return [];
+  if (!profile?.primaryAreas?.length) return [];
   const out: WorkspaceView[] = [];
   const seen = new Set<WorkspaceView>();
   for (const areaId of profile.primaryAreas) {
@@ -659,7 +659,7 @@ export function getPinnedViews(profile?: UserLifeProfile | null): WorkspaceView[
 }
 
 export function getPinnedDestinations(profile?: UserLifeProfile | null): PrimaryDestination[] {
-  if (!profile || profile.primaryAreas.length === 0) return [];
+  if (!profile?.primaryAreas?.length) return [];
   const out: PrimaryDestination[] = ['overview'];
   for (const areaId of profile.primaryAreas) {
     const dest = getAreaMeta(areaId).destination;
@@ -696,8 +696,12 @@ export function deriveEnvironmentFromLifeProfile(
   currentConfig?: Pick<EnvironmentConfig, 'enabledCapabilities' | 'feedbackTone'>
 ): DerivedEnvironmentPlan {
   const caps = new Set<CapabilityId>(['habits']);
-  const selected = new Set(profile.selectedAreas);
-  const tags = new Set(profile.focusTags);
+  const selectedAreas = profile.selectedAreas ?? [];
+  const primaryAreas = profile.primaryAreas ?? [];
+  const focusTags = profile.focusTags ?? [];
+  const areaConfigs = profile.areaConfigs ?? {};
+  const selected = new Set(selectedAreas);
+  const tags = new Set(focusTags);
 
   if (selected.has('habits_health')) {
     caps.add('habits');
@@ -711,7 +715,7 @@ export function deriveEnvironmentFromLifeProfile(
   }
   if (tags.has('study')) caps.add('academics');
   if (tags.has('finances')) caps.add('finance');
-  if (profile.areaConfigs.workStyle === 'client_deliverables') caps.add('agency');
+  if (areaConfigs.workStyle === 'client_deliverables') caps.add('agency');
 
   const isOverwhelm = profile.bottleneck === 'overwhelm';
   const pace: 'simple' | 'full' = isOverwhelm || selected.size <= 2 ? 'simple' : 'full';
@@ -740,14 +744,14 @@ export function deriveEnvironmentFromLifeProfile(
   const secondaryViews = getSecondaryModules(profile).map((m) => m.view);
   const dailyItemCap = getDailyPriorityCap(profile);
 
-  const areaLabels = profile.selectedAreas.map((id) => getAreaMeta(id).label);
-  const primaryLabels = profile.primaryAreas.map((id) => getAreaMeta(id).label);
-  const tagLabels = profile.focusTags
+  const areaLabels = selectedAreas.map((id) => getAreaMeta(id).label);
+  const primaryLabels = primaryAreas.map((id) => getAreaMeta(id).label);
+  const tagLabels = focusTags
     .map((id) => FOCUS_TAG_CATALOG.find((t) => t.id === id)?.label)
     .filter((s): s is string => Boolean(s));
 
   const bottleneckLabel = BOTTLENECK_OPTIONS.find((o) => o.id === profile.bottleneck)?.label;
-  const energyLabel = ENERGY_WINDOW_OPTIONS.find((o) => o.id === profile.rhythm.energyWindow)?.label;
+  const energyLabel = ENERGY_WINDOW_OPTIONS.find((o) => o.id === profile.rhythm?.energyWindow)?.label;
 
   const summary =
     primaryLabels.length > 0
@@ -782,8 +786,8 @@ export function deriveEnvironmentFromLifeProfile(
  */
 export function buildSeededTemplates(profile: UserLifeProfile): SeededTemplateItem[] {
   const items: SeededTemplateItem[] = [];
-  const selected = new Set(profile.selectedAreas);
-  const cfg = profile.areaConfigs;
+  const selected = new Set(profile?.selectedAreas ?? []);
+  const cfg = profile?.areaConfigs ?? {};
 
   if (selected.has('habits_health')) {
     const picks = cfg.habitsFirst && cfg.habitsFirst.length > 0 ? cfg.habitsFirst : ['sleep'];
@@ -924,7 +928,8 @@ export function buildSeededTemplates(profile: UserLifeProfile): SeededTemplateIt
   }
 
   // Focus-tag starter items (added only if space left within 8-item cap)
-  if (profile.focusTags.includes('faith')) {
+  const focusTags = profile?.focusTags ?? [];
+  if (focusTags.includes('faith')) {
     items.push({
       key: 'tag_faith_habit',
       kind: 'habit',
@@ -936,7 +941,7 @@ export function buildSeededTemplates(profile: UserLifeProfile): SeededTemplateIt
       focusTag: 'faith',
     });
   }
-  if (profile.focusTags.includes('study')) {
+  if (focusTags.includes('study')) {
     items.push({
       key: 'tag_study_task',
       kind: 'task',
@@ -947,7 +952,7 @@ export function buildSeededTemplates(profile: UserLifeProfile): SeededTemplateIt
       focusTag: 'study',
     });
   }
-  if (profile.focusTags.includes('finances')) {
+  if (focusTags.includes('finances')) {
     items.push({
       key: 'tag_finances_task',
       kind: 'task',
@@ -958,7 +963,7 @@ export function buildSeededTemplates(profile: UserLifeProfile): SeededTemplateIt
       focusTag: 'finances',
     });
   }
-  if (profile.focusTags.includes('family')) {
+  if (focusTags.includes('family')) {
     items.push({
       key: 'tag_family_task',
       kind: 'task',
@@ -978,15 +983,15 @@ export function buildLifeProfileAiContext(
   dailyState?: { lightDay?: boolean; activeMoment?: CheckInMomentId; freshStart?: boolean }
 ): string {
   const lines: string[] = [];
-  if (profile && profile.selectedAreas.length > 0) {
-    const areas = profile.selectedAreas.map((id) => getAreaMeta(id).label).join(', ');
+  if (profile && (profile.selectedAreas?.length ?? 0) > 0) {
+    const areas = (profile.selectedAreas ?? []).map((id) => getAreaMeta(id).label).join(', ');
     lines.push(`Selected life areas: ${areas}`);
-    if (profile.primaryAreas.length > 0) {
+    if ((profile.primaryAreas?.length ?? 0) > 0) {
       lines.push(
         `Primary season focus: ${profile.primaryAreas.map((id) => getAreaMeta(id).label).join(', ')}`
       );
     }
-    if (profile.focusTags.length > 0) {
+    if ((profile.focusTags?.length ?? 0) > 0) {
       lines.push(
         `Focus tags: ${profile.focusTags
           .map((id) => FOCUS_TAG_CATALOG.find((t) => t.id === id)?.label || id)
@@ -998,10 +1003,10 @@ export function buildLifeProfileAiContext(
         `Main consistency bottleneck: ${BOTTLENECK_OPTIONS.find((o) => o.id === profile.bottleneck)?.label || profile.bottleneck}`
       );
     }
-    if (profile.rhythm.checkInMoments.length > 0) {
+    if ((profile.rhythm?.checkInMoments?.length ?? 0) > 0) {
       lines.push(`Preferred check-ins: ${profile.rhythm.checkInMoments.join(', ')}`);
     }
-    if (profile.rhythm.energyWindow) {
+    if (profile.rhythm?.energyWindow) {
       lines.push(
         `Peak energy window: ${ENERGY_WINDOW_OPTIONS.find((o) => o.id === profile.rhythm.energyWindow)?.label || profile.rhythm.energyWindow}`
       );
@@ -1088,20 +1093,22 @@ export function resolveDailyAnchors(
 ): DailyAnchorCue[] {
   if (!profile) return [];
   const anchors: DailyAnchorCue[] = [];
-  if (profile.focusTags.includes('faith')) {
+  const tags = profile.focusTags ?? [];
+  const faithPractice = profile.areaConfigs?.faithPractice;
+  if (tags.includes('faith')) {
     anchors.push({
       id: 'faith',
       label:
-        profile.areaConfigs.faithPractice === 'evening_gratitude'
+        faithPractice === 'evening_gratitude'
           ? 'Evening gratitude window'
-          : profile.areaConfigs.faithPractice === 'weekly_study'
+          : faithPractice === 'weekly_study'
           ? 'Quiet study & reflection'
           : 'Prayer & grounding window',
       detail: 'Unrushed pause whenever it fits today',
       view: 'habits',
     });
   }
-  if (profile.focusTags.includes('study')) {
+  if (tags.includes('study')) {
     anchors.push({
       id: 'study',
       label: 'Flexible study block',
@@ -1109,7 +1116,7 @@ export function resolveDailyAnchors(
       view: 'student',
     });
   }
-  if (profile.focusTags.includes('family')) {
+  if (tags.includes('family')) {
     anchors.push({
       id: 'family',
       label: 'Presence & check-in',
@@ -1117,7 +1124,7 @@ export function resolveDailyAnchors(
       view: 'contacts',
     });
   }
-  if (profile.focusTags.includes('finances')) {
+  if (tags.includes('finances')) {
     anchors.push({
       id: 'finances',
       label: 'Calm money check-in',
@@ -1290,18 +1297,21 @@ export function buildRoomStarterAction(
   room: 'habits' | 'inbox' | 'review',
   profile?: UserLifeProfile | null
 ): RoomStarterAction {
+  const focusTags = profile?.focusTags ?? [];
+  const selectedAreas = profile?.selectedAreas ?? [];
+  const areaConfigs = profile?.areaConfigs ?? {};
   if (room === 'habits') {
-    if (profile?.focusTags.includes('faith')) {
+    if (focusTags.includes('faith')) {
       return {
         title: 'Start with one grounding rhythm',
         description: 'Track a gentle daily prayer or quiet reflection window without streak pressure.',
         ctaLabel: 'Add quiet prayer habit',
         presetTitle: '10-min quiet prayer & grounding',
         category: 'Faith',
-        cue: profile.areaConfigs.faithPractice === 'evening_gratitude' ? 'Before winding down' : 'Before first messages',
+        cue: areaConfigs.faithPractice === 'evening_gratitude' ? 'Before winding down' : 'Before first messages',
       };
     }
-    const first = profile?.areaConfigs.habitsFirst?.[0];
+    const first = areaConfigs.habitsFirst?.[0];
     if (first === 'movement') {
       return {
         title: 'Start with gentle movement',
@@ -1333,7 +1343,7 @@ export function buildRoomStarterAction(
   }
 
   if (room === 'inbox') {
-    if (profile?.selectedAreas.includes('creative')) {
+    if (selectedAreas.includes('creative')) {
       return {
         title: 'Inbox is clear and quiet',
         description: 'Drop rough sparks, article links, or draft ideas here and shape them when you are ready.',
@@ -1341,7 +1351,7 @@ export function buildRoomStarterAction(
         presetTitle: 'Idea spark to explore in Create Studio',
       };
     }
-    if (profile?.focusTags.includes('study')) {
+    if (focusTags.includes('study')) {
       return {
         title: 'Inbox is clear and quiet',
         description: 'Unload study questions, reading links, or quick reminders before they scatter.',
@@ -1349,7 +1359,7 @@ export function buildRoomStarterAction(
         presetTitle: 'Question to revisit in next study block',
       };
     }
-    if (profile?.selectedAreas.includes('work_projects')) {
+    if (selectedAreas.includes('work_projects')) {
       return {
         title: 'Inbox is clear and quiet',
         description: 'Drop loose commitments here first, then turn them into tasks or notes later.',
@@ -1368,7 +1378,7 @@ export function buildRoomStarterAction(
   return {
     title: 'A quiet weekly pause',
     description:
-      profile?.selectedAreas.includes('habits_health')
+      selectedAreas.includes('habits_health')
         ? 'Notice what felt steady this week and gently drop what added noise.'
         : 'Look back softly on what moved forward and choose one calm focus next week.',
     ctaLabel: 'Start reflection',
@@ -1520,13 +1530,13 @@ export function computeWeeklyAdaptationSuggestion(
   usageLog: WorkspaceUsageLog,
   todayIso: string
 ): WeeklyAdaptationSuggestion | null {
-  if (!profile || profile.primaryAreas.length === 0) return null;
+  if (!profile?.primaryAreas?.length) return null;
   const pruned = pruneUsageLog(usageLog, todayIso);
   const viewCounts: Record<string, number> = {};
   const areaCounts: Record<string, number> = {};
 
   let activeDays = 0;
-  for (const bucket of Object.values(pruned.days)) {
+  for (const bucket of Object.values(pruned.days || {})) {
     let dayHasValidVisit = false;
     for (const [view, count] of Object.entries(bucket)) {
       if (view === 'command' || view === 'settings' || count <= 0) continue;

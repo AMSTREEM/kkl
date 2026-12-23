@@ -87,7 +87,7 @@ interface OverviewViewProps {
   finance: FinanceEntry[];
   events: OsCalendarEvent[];
   onSetTaskStatus: (id: string, status: TaskStatus) => void;
-  onToggleHabitToday: (habitId: string, iso: string) => void;
+  onToggleHabitToday: (habitId: string, iso: string) => Promise<boolean> | boolean | void;
   onNavigate: (view: WorkspaceView) => void;
   simpleMode?: boolean;
   onToggleSimpleMode?: () => void;
@@ -125,9 +125,9 @@ interface OverviewViewProps {
   handledMissedHabitIds?: string[];
   onSkipMissedHabit?: (habitId: string) => void;
   onDropTask?: (taskId: string) => Promise<boolean>;
-  onMoveAllMissedToToday?: (tasksToMove: TaskItem[], habitIdsToClear: string[]) => Promise<void>;
+  onMoveAllMissedToToday?: (tasksToMove: TaskItem[], habitIdsToClear: string[]) => Promise<boolean | void>;
   freshStartDays?: number;
-  onPickFreshStartTask?: (taskId: string) => void;
+  onPickFreshStartTask?: (taskId: string) => void | Promise<void>;
   onDismissFreshStart?: () => void;
   currentHour?: number;
 }
@@ -619,8 +619,8 @@ export const OverviewView = memo(function OverviewView({
   const sortedOpenTasks = useMemo(
     () =>
       [...openTasks].sort((a, b) => {
-        const rank = { now: 0, high: 1, normal: 2, quick: 3 };
-        return rank[a.priority] - rank[b.priority] || (a.dueDate || '9999').localeCompare(b.dueDate || '9999');
+        const rank: Record<string, number> = { now: 0, high: 1, normal: 2, quick: 3 };
+        return (rank[a.priority] ?? 2) - (rank[b.priority] ?? 2) || (a.dueDate || '9999').localeCompare(b.dueDate || '9999');
       }),
     [openTasks]
   );
@@ -663,9 +663,10 @@ export const OverviewView = memo(function OverviewView({
     return goodHabits.filter((h) => {
       const startIso = h.trackingStartDate || (h.createdAt ? h.createdAt.slice(0, 10) : '');
       if (!startIso || startIso > yesterdayIso) return false;
-      if (h.completedDates.includes(yesterdayIso)) return false;
+      const doneDates = h.completedDates ?? [];
+      if (doneDates.includes(yesterdayIso)) return false;
       if ((h.missedDates ?? []).includes(yesterdayIso)) return false;
-      if (h.completedDates.includes(todayIso)) return false;
+      if (doneDates.includes(todayIso)) return false;
       if (handledHabitSet.has(h.id)) return false;
       return true;
     });
@@ -901,12 +902,15 @@ export const OverviewView = memo(function OverviewView({
     setMovingAllMissed(true);
     try {
       const habitIds = missedHabits.map((h) => h.id);
+      let moved = true;
       if (onMoveAllMissedToToday) {
-        await onMoveAllMissedToToday(overdueTasks, habitIds);
+        const res = await onMoveAllMissedToToday(overdueTasks, habitIds);
+        moved = res !== false;
       } else if (onRescheduleTask) {
-        await Promise.all(overdueTasks.map((t) => onRescheduleTask(t, todayIso)));
+        const results = await Promise.all(overdueTasks.map((t) => onRescheduleTask(t, todayIso)));
+        moved = results.every(Boolean);
       }
-      if (habitIds.length > 0) {
+      if (moved && habitIds.length > 0) {
         setLocalHandledHabitIds((prev) => Array.from(new Set([...prev, ...habitIds])));
       }
     } finally {
@@ -1034,7 +1038,9 @@ export const OverviewView = memo(function OverviewView({
               );
             })}
 
-            {missedHabits.map((h) => (
+            {missedHabits.map((h) => {
+              const isBusy = busyMissedId === h.id;
+              return (
               <div
                 key={`habit-${h.id}`}
                 className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
@@ -1046,34 +1052,48 @@ export const OverviewView = memo(function OverviewView({
                 <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => {
-                      onToggleHabitToday(h.id, yesterdayIso);
-                      handleSkipHabit(h.id);
+                    disabled={isBusy}
+                    onClick={async () => {
+                      setBusyMissedId(h.id);
+                      try {
+                        const res = await onToggleHabitToday(h.id, yesterdayIso);
+                        if (res !== false) handleSkipHabit(h.id);
+                      } finally {
+                        setBusyMissedId(null);
+                      }
                     }}
-                    className="min-h-[44px] px-3.5 rounded-full border border-rule-strong bg-canvas text-xs font-medium text-ink hover:bg-surface-muted transition-colors cursor-pointer"
+                    className="min-h-[44px] px-3.5 rounded-full border border-rule-strong bg-canvas text-xs font-medium text-ink hover:bg-surface-muted transition-colors cursor-pointer disabled:opacity-50"
                   >
                     Did it
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      onToggleHabitToday(h.id, todayIso);
-                      handleSkipHabit(h.id);
+                    disabled={isBusy}
+                    onClick={async () => {
+                      setBusyMissedId(h.id);
+                      try {
+                        const res = await onToggleHabitToday(h.id, todayIso);
+                        if (res !== false) handleSkipHabit(h.id);
+                      } finally {
+                        setBusyMissedId(null);
+                      }
                     }}
-                    className="min-h-[44px] px-3.5 rounded-full border border-rule bg-surface text-xs text-ink-secondary hover:text-ink hover:border-rule-strong transition-colors cursor-pointer"
+                    className="min-h-[44px] px-3.5 rounded-full border border-rule bg-surface text-xs text-ink-secondary hover:text-ink hover:border-rule-strong transition-colors cursor-pointer disabled:opacity-50"
                   >
                     Today
                   </button>
                   <button
                     type="button"
+                    disabled={isBusy}
                     onClick={() => handleSkipHabit(h.id)}
-                    className="min-h-[44px] px-3.5 rounded-full border border-rule text-xs text-ink-muted hover:text-ink hover:border-rule-strong transition-colors cursor-pointer"
+                    className="min-h-[44px] px-3.5 rounded-full border border-rule text-xs text-ink-muted hover:text-ink hover:border-rule-strong transition-colors cursor-pointer disabled:opacity-50"
                   >
                     Skip
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </RoomCard>
       )}
@@ -1458,8 +1478,9 @@ export const OverviewView = memo(function OverviewView({
                       ) : (
                         <ul className="space-y-2">
                           {goodHabits.slice(0, lightDayActive ? 1 : 5).map((h) => {
-                            const done = h.completedDates.includes(todayIso);
-                            const streak = computeHabitStreak(h.completedDates, todayIso);
+                            const doneDates = h.completedDates ?? [];
+                            const done = doneDates.includes(todayIso);
+                            const streak = computeHabitStreak(doneDates, todayIso);
                             return (
                               <li key={h.id}>
                                 <button

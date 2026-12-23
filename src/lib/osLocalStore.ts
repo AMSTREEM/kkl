@@ -2,6 +2,23 @@ import { OsCollectionName, OsPaginationMap, OsWorkspaceData } from '../types/os'
 import { normalizeEnabledModules } from '../core/osEngine';
 import { createCleanOsWorkspace } from '../core/osSeed';
 import { sanitizeUserLifeProfile } from '../core/lifeProfile';
+import {
+  finiteNumber,
+  normalizeClientRecord,
+  normalizeCourseRecord,
+  normalizeEnumValue,
+  normalizeEventRecord,
+  normalizeFinanceRecord,
+  normalizeHabitRecord,
+  normalizeProjectRecord,
+  normalizeTaskRecord,
+  normalizeVaultRecord,
+  OS_LIMITS,
+  sanitizeMultiline,
+  sanitizeStringArray,
+  sanitizeText,
+  VALID_CURRENCIES,
+} from '../core/osValidation';
 
 export const OS_PAGE_SIZES: Record<OsCollectionName, number> = {
   tasks: 120,
@@ -71,22 +88,58 @@ export function loadPreviewOsWorkspace(): OsWorkspaceData {
   try {
     const raw = localStorage.getItem(LOCAL_PREVIEW_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<OsWorkspaceData>;
-      if (parsed && Array.isArray(parsed.tasks) && Array.isArray(parsed.habits)) {
+      const parsed = JSON.parse(raw) as Partial<OsWorkspaceData> | null;
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        (Array.isArray(parsed.tasks) ||
+          Array.isArray(parsed.habits) ||
+          Array.isArray(parsed.vault) ||
+          typeof parsed.displayName === 'string')
+      ) {
+        const parsedEnvJson =
+          typeof parsed.environmentConfigJson === 'string' && parsed.environmentConfigJson.length <= 4000
+            ? parsed.environmentConfigJson
+            : undefined;
+        let fallbackLifeProfile: unknown = parsed.userLifeProfile;
+        if (!fallbackLifeProfile && parsedEnvJson) {
+          try {
+            const envObj = JSON.parse(parsedEnvJson) as { userLifeProfile?: unknown };
+            fallbackLifeProfile = envObj?.userLifeProfile;
+          } catch {
+            // ignore corrupt nested JSON
+          }
+        }
         return {
           ...clean,
-          ...parsed,
           ownerId: 'preview',
+          email: typeof parsed.email === 'string' && parsed.email.length <= OS_LIMITS.emailMax ? parsed.email : undefined,
+          displayName: sanitizeText(parsed.displayName, OS_LIMITS.displayNameMax) || clean.displayName,
+          theme: parsed.theme === 'dark' || parsed.theme === 'system' ? parsed.theme : readThemePreference(),
+          editorFont: parsed.editorFont === 'serif' ? 'serif' : 'sans',
+          readingWidth:
+            parsed.readingWidth === 'narrow' || parsed.readingWidth === 'wide' ? parsed.readingWidth : 'standard',
+          currencyCode: normalizeEnumValue(parsed.currencyCode, VALID_CURRENCIES, clean.currencyCode),
+          gpaScale: parsed.gpaScale === '5.0_ph' ? '5.0_ph' : '4.0',
+          studyStreak: Math.round(finiteNumber(parsed.studyStreak, 0, 0, 5000)),
+          weeklyResetDoneIds: sanitizeStringArray(parsed.weeklyResetDoneIds, OS_LIMITS.weeklyResetMax, 64),
           enabledModules: normalizeEnabledModules(parsed.enabledModules),
-          userLifeProfile: sanitizeUserLifeProfile(parsed.userLifeProfile),
-          tasks: parsed.tasks,
-          habits: parsed.habits,
-          projects: Array.isArray(parsed.projects) ? parsed.projects : [],
-          courses: Array.isArray(parsed.courses) ? parsed.courses : [],
-          clients: Array.isArray(parsed.clients) ? parsed.clients : [],
-          finance: Array.isArray(parsed.finance) ? parsed.finance : [],
-          vault: Array.isArray(parsed.vault) ? parsed.vault : [],
-          events: Array.isArray(parsed.events) ? parsed.events : [],
+          scratchpad: sanitizeMultiline(parsed.scratchpad, OS_LIMITS.scratchpadMax),
+          weeklyReflection: sanitizeMultiline(parsed.weeklyReflection, OS_LIMITS.reflectionMax),
+          focusMode: parsed.focusMode === 'simple' ? 'simple' : 'full',
+          onboardingCompleted: Boolean(parsed.onboardingCompleted),
+          onboardingStepId: sanitizeText(parsed.onboardingStepId, 64) || 'welcome',
+          onboardingCompletedSteps: sanitizeStringArray(parsed.onboardingCompletedSteps, 30, 64),
+          ...(parsedEnvJson ? { environmentConfigJson: parsedEnvJson } : {}),
+          userLifeProfile: sanitizeUserLifeProfile(fallbackLifeProfile),
+          tasks: Array.isArray(parsed.tasks) ? parsed.tasks.map((t) => normalizeTaskRecord(t, 'preview')) : [],
+          habits: Array.isArray(parsed.habits) ? parsed.habits.map((h) => normalizeHabitRecord(h, 'preview')) : [],
+          projects: Array.isArray(parsed.projects) ? parsed.projects.map((p) => normalizeProjectRecord(p, 'preview')) : [],
+          courses: Array.isArray(parsed.courses) ? parsed.courses.map((c) => normalizeCourseRecord(c, 'preview')) : [],
+          clients: Array.isArray(parsed.clients) ? parsed.clients.map((cl) => normalizeClientRecord(cl, 'preview')) : [],
+          finance: Array.isArray(parsed.finance) ? parsed.finance.map((f) => normalizeFinanceRecord(f, 'preview')) : [],
+          vault: Array.isArray(parsed.vault) ? parsed.vault.map((v) => normalizeVaultRecord(v, 'preview')) : [],
+          events: Array.isArray(parsed.events) ? parsed.events.map((e) => normalizeEventRecord(e, 'preview')) : [],
         };
       }
     }

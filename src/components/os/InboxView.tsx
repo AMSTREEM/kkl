@@ -16,8 +16,8 @@ interface InboxViewProps {
   userLifeProfile?: UserLifeProfile;
   onLoadMore: () => void;
   onCreateInbox: (input: Omit<VaultEntry, 'id' | 'ownerId'>) => Promise<{ ok: boolean; entry: VaultEntry }>;
-  onUpdateVault: (next: VaultEntry) => void;
-  onDeleteVault: (id: string) => void;
+  onUpdateVault: (next: VaultEntry) => Promise<boolean> | boolean | void;
+  onDeleteVault: (id: string) => Promise<boolean>;
   onPromoteToTask: (input: Omit<TaskItem, 'id' | 'ownerId'>) => Promise<boolean>;
   onPromoteToProject: (input: Omit<ProjectOrGoal, 'id' | 'ownerId'>) => Promise<boolean>;
 }
@@ -40,6 +40,8 @@ export function InboxView({
   const [body, setBody] = useState('');
   const [contextOpen, setContextOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [quickAdding, setQuickAdding] = useState(false);
+  const [deletingBusy, setDeletingBusy] = useState(false);
   const [optimisticItems, setOptimisticItems] = useState<VaultEntry[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
 
@@ -60,7 +62,8 @@ export function InboxView({
 
   const handleQuickAdd = async (presetTitle?: string) => {
     const clean = (presetTitle ?? title).trim();
-    if (!clean) return;
+    if (!clean || quickAdding) return;
+    setQuickAdding(true);
     const cleanBody = presetTitle ? '' : body.trim();
     const todayIso = toLocalIsoDate();
     const tempId = `temp-inbox-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -103,6 +106,7 @@ export function InboxView({
       }
     } finally {
       setOptimisticItems((prev) => prev.filter((o) => o.id !== tempId));
+      setQuickAdding(false);
     }
   };
 
@@ -133,11 +137,11 @@ export function InboxView({
             />
             <Button
               onClick={() => void handleQuickAdd()}
-              disabled={!title.trim()}
+              disabled={!title.trim() || quickAdding}
               className="min-h-[44px] px-5 shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
-              Add to Inbox
+              {quickAdding ? 'Adding…' : 'Add to Inbox'}
             </Button>
           </div>
           <div className="mt-2.5">
@@ -170,11 +174,12 @@ export function InboxView({
             <Button
               size="sm"
               variant="outline"
+              disabled={quickAdding}
               className="min-h-[44px] px-5 rounded-full"
               onClick={() => void handleQuickAdd(starterAction.presetTitle)}
             >
               <Plus className="w-3.5 h-3.5" />
-              {starterAction.ctaLabel}
+              {quickAdding ? 'Adding…' : starterAction.ctaLabel}
             </Button>
           }
         />
@@ -236,7 +241,7 @@ export function InboxView({
                                 notes: item.body,
                               });
                               if (!ok) return;
-                              onUpdateVault({ ...item, status: 'archived', kind: 'note' });
+                              await onUpdateVault({ ...item, status: 'archived', kind: 'note' });
                             } finally {
                               setBusyId(null);
                             }
@@ -267,7 +272,7 @@ export function InboxView({
                                 dueDate: '',
                               });
                               if (!ok) return;
-                              onUpdateVault({ ...item, status: 'archived', kind: 'note' });
+                              await onUpdateVault({ ...item, status: 'archived', kind: 'note' });
                             } finally {
                               setBusyId(null);
                             }
@@ -281,7 +286,15 @@ export function InboxView({
                           size="sm"
                           className="min-h-[44px] px-3.5"
                           disabled={busyId === item.id || isOptimistic}
-                          onClick={() => onUpdateVault({ ...item, kind: 'note', status: 'active' })}
+                          onClick={async () => {
+                            if (busyId === item.id || isOptimistic) return;
+                            setBusyId(item.id);
+                            try {
+                              await onUpdateVault({ ...item, kind: 'note', status: 'active' });
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
                         >
                           <BookOpen className="w-3.5 h-3.5" />
                           To Vault
@@ -312,10 +325,16 @@ export function InboxView({
         open={Boolean(deleteTarget)}
         title="Delete inbox item?"
         description={deleteTarget ? `Remove "${deleteTarget.title}" permanently from Inbox?` : ''}
-        onConfirm={() => {
-          if (!deleteTarget) return;
-          onDeleteVault(deleteTarget.id);
-          setDeleteTarget(null);
+        busy={deletingBusy}
+        onConfirm={async () => {
+          if (!deleteTarget || deletingBusy) return;
+          setDeletingBusy(true);
+          try {
+            const ok = await onDeleteVault(deleteTarget.id);
+            if (ok) setDeleteTarget(null);
+          } finally {
+            setDeletingBusy(false);
+          }
         }}
         onCancel={() => setDeleteTarget(null)}
       />

@@ -47,16 +47,36 @@ import {
   DEFAULT_ENABLED_MODULES,
   normalizeEnabledModules,
   resolveDisplayedAmount,
+  toLocalIsoDate,
 } from '../core/osEngine';
 import { createStarterOsWorkspace } from '../core/osSeed';
 import { sanitizeUserLifeProfile } from '../core/lifeProfile';
 import {
+  finiteNumber,
   isOptionalIsoDate,
+  normalizeEnumValue,
+  normalizeOsRecordByCollection,
   OS_LIMITS,
   sanitizeMultiline,
+  sanitizeOptionalIsoDate,
+  sanitizeOptionalTimeHHMM,
   sanitizeStringArray,
   sanitizeText,
   sanitizeUrl,
+  VALID_CLIENT_STAGE,
+  VALID_CURRENCIES,
+  VALID_DOMAINS,
+  VALID_EVENT_KIND,
+  VALID_FINANCE_TX,
+  VALID_FINANCE_TYPE,
+  VALID_HABIT_POLARITY,
+  VALID_PROJECT_KIND,
+  VALID_PROJECT_QUARTER,
+  VALID_PROJECT_STATUS,
+  VALID_TASK_PRIORITY,
+  VALID_TASK_STATUS,
+  VALID_VAULT_KIND,
+  VALID_VAULT_STATUS,
 } from '../core/osValidation';
 import {
   OS_COLLECTIONS,
@@ -107,9 +127,9 @@ function buildProfilePayload(uid: string, profile: Partial<UserProfileData>, isC
       profile.readingWidth === 'narrow' || profile.readingWidth === 'wide'
         ? profile.readingWidth
         : 'standard',
-    currencyCode: profile.currencyCode ?? 'USD',
+    currencyCode: normalizeEnumValue(profile.currencyCode, VALID_CURRENCIES, 'USD'),
     gpaScale: profile.gpaScale === '5.0_ph' ? '5.0_ph' : '4.0',
-    studyStreak: clampNumber(profile.studyStreak ?? 0, 0, 5000),
+    studyStreak: Math.round(finiteNumber(profile.studyStreak, 0, 0, 5000)),
     weeklyResetDoneIds: sanitizeStringArray(profile.weeklyResetDoneIds, OS_LIMITS.weeklyResetMax, 64),
     enabledModules: normalizeEnabledModules(profile.enabledModules),
     scratchpad: sanitizeMultiline(profile.scratchpad, OS_LIMITS.scratchpadMax),
@@ -120,7 +140,7 @@ function buildProfilePayload(uid: string, profile: Partial<UserProfileData>, isC
     ...(typeof profile.onboardingCompleted === 'boolean'
       ? { onboardingCompleted: profile.onboardingCompleted }
       : {}),
-    ...(typeof profile.onboardingStepId === 'string' && profile.onboardingStepId.trim()
+    ...(typeof profile.onboardingStepId === 'string' && sanitizeText(profile.onboardingStepId, 64)
       ? { onboardingStepId: sanitizeText(profile.onboardingStepId, 64) }
       : {}),
     ...(Array.isArray(profile.onboardingCompletedSteps)
@@ -132,7 +152,7 @@ function buildProfilePayload(uid: string, profile: Partial<UserProfileData>, isC
     updatedAt: serverTimestamp(),
   };
   if (isCreate) {
-    if (profile.email && profile.email.length <= OS_LIMITS.emailMax) {
+    if (typeof profile.email === 'string' && profile.email.length <= OS_LIMITS.emailMax) {
       base.email = profile.email;
     }
     base.createdAt = serverTimestamp();
@@ -145,11 +165,11 @@ function buildTaskPayload(uid: string, item: TaskItem, isCreate: boolean) {
     id: item.id,
     ownerId: uid,
     title: sanitizeText(item.title, OS_LIMITS.taskTitleMax) || 'Untitled Task',
-    domain: item.domain,
-    status: item.status,
-    priority: item.priority,
-    dueDate: isOptionalIsoDate(item.dueDate) ? item.dueDate : '',
-    dueTime: item.dueTime ?? '',
+    domain: normalizeEnumValue(item.domain, VALID_DOMAINS, 'life'),
+    status: normalizeEnumValue(item.status, VALID_TASK_STATUS, 'todo'),
+    priority: normalizeEnumValue(item.priority, VALID_TASK_PRIORITY, 'normal'),
+    dueDate: sanitizeOptionalIsoDate(item.dueDate),
+    dueTime: sanitizeOptionalTimeHHMM(item.dueTime),
     areaId: sanitizeText(item.areaId, 64) || 'personal_dev',
     projectId: (item.projectId ?? '').slice(0, OS_LIMITS.idMax),
     courseId: (item.courseId ?? '').slice(0, OS_LIMITS.idMax),
@@ -168,17 +188,23 @@ function buildHabitPayload(uid: string, item: HabitItem, isCreate: boolean) {
     ownerId: uid,
     title: sanitizeText(item.title, OS_LIMITS.habitTitleMax) || 'Daily Habit',
     category: sanitizeText(item.category, OS_LIMITS.habitCategoryMax) || 'Personal',
-    polarity: item.polarity,
-    targetDaysPerMonth: clampNumber(item.targetDaysPerMonth, 1, 31),
-    completedDates: sanitizeStringArray(item.completedDates, OS_LIMITS.habitDatesMax, 16),
-    missedDates: sanitizeStringArray(item.missedDates, OS_LIMITS.habitDatesMax, 16),
-    trackingStartDate: isOptionalIsoDate(item.trackingStartDate) ? item.trackingStartDate ?? '' : '',
+    polarity: normalizeEnumValue(item.polarity, VALID_HABIT_POLARITY, 'good'),
+    targetDaysPerMonth: Math.round(finiteNumber(item.targetDaysPerMonth, 20, 1, 31)),
+    completedDates: sanitizeStringArray(item.completedDates, OS_LIMITS.habitDatesMax, 16)
+      .filter((d) => isOptionalIsoDate(d) && d.length > 0),
+    missedDates: sanitizeStringArray(item.missedDates, OS_LIMITS.habitDatesMax, 16)
+      .filter((d) => isOptionalIsoDate(d) && d.length > 0),
+    trackingStartDate: sanitizeOptionalIsoDate(item.trackingStartDate),
     cue: sanitizeText(item.cue, OS_LIMITS.habitCueMax),
     updatedAt: serverTimestamp(),
   };
   if (Array.isArray(item.scheduleDays)) {
     base.scheduleDays = Array.from(
-      new Set(item.scheduleDays.map((d) => Math.trunc(d)).filter((n) => n >= 0 && n <= 6))
+      new Set(
+        item.scheduleDays
+          .map((d) => (typeof d === 'number' && Number.isFinite(d) ? Math.trunc(d) : -1))
+          .filter((n) => n >= 0 && n <= 6)
+      )
     ).slice(0, 7);
   }
   if (isCreate) base.createdAt = serverTimestamp();
@@ -187,22 +213,22 @@ function buildHabitPayload(uid: string, item: HabitItem, isCreate: boolean) {
 
 function buildProjectPayload(uid: string, item: ProjectOrGoal, isCreate: boolean) {
   const steps = sanitizeStringArray(item.actionSteps, OS_LIMITS.actionStepsMax, OS_LIMITS.actionStepMax);
-  const stepIds = steps.map((_, idx) => item.actionStepIds?.[idx] || `${item.id}-step-${idx + 1}`);
+  const stepIds = steps.map((_, idx) => item.actionStepIds?.[idx]?.slice(0, 128) || `${item.id}-step-${idx + 1}`);
   const base: Record<string, unknown> = {
     id: item.id,
     ownerId: uid,
-    kind: item.kind,
+    kind: normalizeEnumValue(item.kind, VALID_PROJECT_KIND, 'project'),
     title: sanitizeText(item.title, OS_LIMITS.projectTitleMax) || 'Untitled Project',
     purpose: sanitizeMultiline(item.purpose, OS_LIMITS.projectPurposeMax),
     successCriteria: sanitizeMultiline(item.successCriteria, OS_LIMITS.projectCriteriaMax),
-    domain: item.domain,
+    domain: normalizeEnumValue(item.domain, VALID_DOMAINS, 'life'),
     areaId: sanitizeText(item.areaId, 64) || 'personal_dev',
-    quarter: item.quarter,
-    status: item.status,
+    quarter: normalizeEnumValue(item.quarter, VALID_PROJECT_QUARTER, 'Q1'),
+    status: normalizeEnumValue(item.status, VALID_PROJECT_STATUS, 'in_progress'),
     actionSteps: steps,
     actionStepIds: stepIds,
     completedActionStepIds: sanitizeStringArray(item.completedActionStepIds, OS_LIMITS.actionStepsMax, 128),
-    dueDate: isOptionalIsoDate(item.dueDate) ? item.dueDate : '',
+    dueDate: sanitizeOptionalIsoDate(item.dueDate),
     updatedAt: serverTimestamp(),
   };
   if (isCreate) base.createdAt = serverTimestamp();
@@ -217,8 +243,8 @@ function buildCoursePayload(uid: string, item: StudentCourse, isCreate: boolean)
     name: sanitizeText(item.name, OS_LIMITS.courseNameMax) || 'Untitled Course',
     instructor: sanitizeText(item.instructor, OS_LIMITS.courseInstructorMax),
     schedule: sanitizeText(item.schedule, OS_LIMITS.courseScheduleMax),
-    credits: clampNumber(item.credits, 0.5, 15),
-    gradePoints: clampNumber(item.gradePoints, 0, 5),
+    credits: finiteNumber(item.credits, 3, 0.5, 15),
+    gradePoints: finiteNumber(item.gradePoints, 4, 0, 5),
     letterGrade: sanitizeText(item.letterGrade, OS_LIMITS.courseLetterMax) || 'A',
     semester: sanitizeText(item.semester, OS_LIMITS.courseSemesterMax) || 'Spring 2027',
     updatedAt: serverTimestamp(),
@@ -228,20 +254,22 @@ function buildCoursePayload(uid: string, item: StudentCourse, isCreate: boolean)
 }
 
 function buildClientPayload(uid: string, item: AgencyClient, isCreate: boolean) {
+  const hasValidOrigCurrency =
+    typeof item.originalCurrencyCode === 'string' && VALID_CURRENCIES.has(item.originalCurrencyCode);
   const base: Record<string, unknown> = {
     id: item.id,
     ownerId: uid,
     name: sanitizeText(item.name, OS_LIMITS.clientNameMax) || 'Client Contact',
     company: sanitizeText(item.company, OS_LIMITS.clientCompanyMax) || 'Company',
     serviceType: sanitizeText(item.serviceType, OS_LIMITS.clientServiceMax) || 'Retainer',
-    stage: item.stage,
-    monthlyValue: clampNumber(item.monthlyValue, 0, OS_LIMITS.moneyMax),
+    stage: normalizeEnumValue(item.stage, VALID_CLIENT_STAGE, 'lead'),
+    monthlyValue: finiteNumber(item.monthlyValue, 0, 0, OS_LIMITS.moneyMax),
     ...(item.originalMonthlyValue !== undefined
-      ? { originalMonthlyValue: clampNumber(item.originalMonthlyValue, 0, OS_LIMITS.moneyMax) }
+      ? { originalMonthlyValue: finiteNumber(item.originalMonthlyValue, 0, 0, OS_LIMITS.moneyMax) }
       : {}),
-    ...(item.originalCurrencyCode ? { originalCurrencyCode: item.originalCurrencyCode } : {}),
+    ...(hasValidOrigCurrency ? { originalCurrencyCode: item.originalCurrencyCode } : {}),
     nextAction: sanitizeText(item.nextAction, OS_LIMITS.clientActionMax),
-    nextActionDate: isOptionalIsoDate(item.nextActionDate) ? item.nextActionDate : '',
+    nextActionDate: sanitizeOptionalIsoDate(item.nextActionDate),
     updatedAt: serverTimestamp(),
   };
   if (isCreate) base.createdAt = serverTimestamp();
@@ -249,20 +277,22 @@ function buildClientPayload(uid: string, item: AgencyClient, isCreate: boolean) 
 }
 
 function buildFinancePayload(uid: string, item: FinanceEntry, isCreate: boolean) {
+  const hasValidOrigCurrency =
+    typeof item.originalCurrencyCode === 'string' && VALID_CURRENCIES.has(item.originalCurrencyCode);
   const base: Record<string, unknown> = {
     id: item.id,
     ownerId: uid,
-    entryType: item.entryType,
+    entryType: normalizeEnumValue(item.entryType, VALID_FINANCE_TYPE, 'transaction'),
     title: sanitizeText(item.title, OS_LIMITS.financeTitleMax) || 'Entry',
-    amount: clampNumber(item.amount, -OS_LIMITS.moneyMax, OS_LIMITS.moneyMax),
+    amount: finiteNumber(item.amount, 0, -OS_LIMITS.moneyMax, OS_LIMITS.moneyMax),
     ...(item.originalAmount !== undefined
-      ? { originalAmount: clampNumber(item.originalAmount, -OS_LIMITS.moneyMax, OS_LIMITS.moneyMax) }
+      ? { originalAmount: finiteNumber(item.originalAmount, 0, -OS_LIMITS.moneyMax, OS_LIMITS.moneyMax) }
       : {}),
-    ...(item.originalCurrencyCode ? { originalCurrencyCode: item.originalCurrencyCode } : {}),
-    txType: item.txType,
+    ...(hasValidOrigCurrency ? { originalCurrencyCode: item.originalCurrencyCode } : {}),
+    txType: normalizeEnumValue(item.txType, VALID_FINANCE_TX, 'expense'),
     category: sanitizeText(item.category, OS_LIMITS.financeCategoryMax) || 'General',
     accountName: sanitizeText(item.accountName, OS_LIMITS.financeAccountMax) || 'Main',
-    date: isOptionalIsoDate(item.date) ? item.date : '',
+    date: sanitizeOptionalIsoDate(item.date),
     cadence: item.cadence === 'monthly' || item.cadence === 'yearly' ? item.cadence : '',
     updatedAt: serverTimestamp(),
   };
@@ -274,21 +304,21 @@ function buildVaultPayload(uid: string, item: VaultEntry, isCreate: boolean) {
   const base: Record<string, unknown> = {
     id: item.id,
     ownerId: uid,
-    kind: item.kind,
+    kind: normalizeEnumValue(item.kind, VALID_VAULT_KIND, 'note'),
     title: sanitizeText(item.title, OS_LIMITS.vaultTitleMax) || 'Untitled Note',
     body: sanitizeMultiline(item.body, OS_LIMITS.vaultBodyMax),
     topic: sanitizeText(item.topic, OS_LIMITS.vaultTopicMax),
     url: sanitizeUrl(item.url),
     areaId: sanitizeText(item.areaId, 64) || 'knowledge',
     favorite: Boolean(item.favorite),
-    status: item.status,
-    createdDate: isOptionalIsoDate(item.createdDate) ? item.createdDate : '',
+    status: normalizeEnumValue(item.status, VALID_VAULT_STATUS, 'active'),
+    createdDate: sanitizeOptionalIsoDate(item.createdDate),
     contactEmail: sanitizeText(item.contactEmail, OS_LIMITS.emailMax),
     contactPhone: sanitizeText(item.contactPhone, OS_LIMITS.contactPhoneMax),
     contactOrganization: sanitizeText(item.contactOrganization, OS_LIMITS.contactOrgMax),
     contactRole: sanitizeText(item.contactRole, OS_LIMITS.contactRoleMax),
-    contactLastContacted: isOptionalIsoDate(item.contactLastContacted) ? item.contactLastContacted ?? '' : '',
-    contactFollowUpDate: isOptionalIsoDate(item.contactFollowUpDate) ? item.contactFollowUpDate ?? '' : '',
+    contactLastContacted: sanitizeOptionalIsoDate(item.contactLastContacted),
+    contactFollowUpDate: sanitizeOptionalIsoDate(item.contactFollowUpDate),
     contactTags: sanitizeStringArray(item.contactTags, OS_LIMITS.contactTagsMax, OS_LIMITS.contactTagMax),
     updatedAt: serverTimestamp(),
   };
@@ -297,17 +327,20 @@ function buildVaultPayload(uid: string, item: VaultEntry, isCreate: boolean) {
 }
 
 function buildEventPayload(uid: string, item: OsCalendarEvent, isCreate: boolean) {
-  const allDay = item.allDay ?? !item.startTime;
-  const startTime = allDay ? '' : item.startTime;
-  const endTime = allDay || !startTime ? '' : item.endTime;
+  const rawStart = sanitizeOptionalTimeHHMM(item.startTime);
+  const rawEnd = sanitizeOptionalTimeHHMM(item.endTime);
+  const allDay = typeof item.allDay === 'boolean' ? item.allDay : !rawStart;
+  const startTime = allDay ? '' : rawStart;
+  const endTime = allDay || !startTime || (rawEnd && rawEnd < startTime) ? '' : rawEnd;
+  const date = sanitizeOptionalIsoDate(item.date) || toLocalIsoDate();
   const base: Record<string, unknown> = {
     id: item.id,
     ownerId: uid,
     title: sanitizeText(item.title, OS_LIMITS.eventTitleMax) || 'Untitled Event',
     notes: sanitizeMultiline(item.notes, OS_LIMITS.eventNotesMax),
-    kind: item.kind,
-    domain: item.domain,
-    date: item.date,
+    kind: normalizeEnumValue(item.kind, VALID_EVENT_KIND, 'event'),
+    domain: normalizeEnumValue(item.domain, VALID_DOMAINS, 'life'),
+    date,
     allDay,
     startTime,
     endTime,
@@ -338,7 +371,7 @@ function buildAnyPayload(col: OsCollectionName, uid: string, item: unknown, isCr
 // ------------------------------------------------------------------
 function mapDoc<T>(col: OsCollectionName, d: QueryDocumentSnapshot<DocumentData>, uid: string): T {
   const data = d.data();
-  return { ...data, id: String(data.id ?? d.id), ownerId: String(data.ownerId ?? uid) } as T;
+  return normalizeOsRecordByCollection(col, { ...data, id: d.id, ownerId: uid }, uid, d.id) as T;
 }
 
 export async function fetchOsCollectionPage<T>(
@@ -367,25 +400,29 @@ export async function fetchOsCollectionPage<T>(
 
 export async function fetchAllRemoteIds(uid: string): Promise<Record<OsCollectionName, Set<string>>> {
   const result = {} as Record<OsCollectionName, Set<string>>;
-  await Promise.all(
-    OS_COLLECTIONS.map(async (col) => {
-      const ids = new Set<string>();
-      let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
-      while (true) {
-        const ref = collection(db, 'users', uid, col);
-        const snap = await getDocs(
-          cursor
-            ? query(ref, orderBy(documentId()), startAfter(cursor), limit(400))
-            : query(ref, orderBy(documentId()), limit(400))
-        );
-        for (const d of snap.docs) ids.add(d.id);
-        if (snap.docs.length < 400) break;
-        cursor = snap.docs[snap.docs.length - 1] as QueryDocumentSnapshot<DocumentData>;
-      }
-      result[col] = ids;
-    })
-  );
-  return result;
+  try {
+    await Promise.all(
+      OS_COLLECTIONS.map(async (col) => {
+        const ids = new Set<string>();
+        let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
+        while (true) {
+          const ref = collection(db, 'users', uid, col);
+          const snap = await getDocs(
+            cursor
+              ? query(ref, orderBy(documentId()), startAfter(cursor), limit(400))
+              : query(ref, orderBy(documentId()), limit(400))
+          );
+          for (const d of snap.docs) ids.add(d.id);
+          if (snap.docs.length < 400) break;
+          cursor = snap.docs[snap.docs.length - 1] as QueryDocumentSnapshot<DocumentData>;
+        }
+        result[col] = ids;
+      })
+    );
+    return result;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `users/${uid}`);
+  }
 }
 
 export async function ensureCloudOsWorkspace(
@@ -401,21 +438,24 @@ export async function ensureCloudOsWorkspace(
       const d = snap.data();
       profile = {
         ownerId: uid,
-        email: typeof d.email === 'string' ? d.email : email ?? undefined,
+        email: typeof d.email === 'string' && d.email.length <= OS_LIMITS.emailMax ? d.email : email ?? undefined,
         displayName: sanitizeText(d.displayName, OS_LIMITS.displayNameMax) || displayName || 'Member',
         theme: d.theme === 'dark' || d.theme === 'system' ? d.theme : 'light',
         editorFont: d.editorFont === 'serif' ? 'serif' : 'sans',
         readingWidth: d.readingWidth === 'narrow' || d.readingWidth === 'wide' ? d.readingWidth : 'standard',
-        currencyCode: (d.currencyCode as CurrencyCode) || 'USD',
+        currencyCode: normalizeEnumValue(d.currencyCode, VALID_CURRENCIES, 'USD'),
         gpaScale: d.gpaScale === '5.0_ph' ? '5.0_ph' : '4.0',
-        studyStreak: clampNumber(Number(d.studyStreak ?? 0), 0, 5000),
+        studyStreak: Math.round(finiteNumber(d.studyStreak, 0, 0, 5000)),
         weeklyResetDoneIds: sanitizeStringArray(d.weeklyResetDoneIds, OS_LIMITS.weeklyResetMax, 64),
         enabledModules: normalizeEnabledModules(d.enabledModules),
-        scratchpad: typeof d.scratchpad === 'string' ? d.scratchpad : '',
-        weeklyReflection: typeof d.weeklyReflection === 'string' ? d.weeklyReflection : '',
+        scratchpad: sanitizeMultiline(d.scratchpad, OS_LIMITS.scratchpadMax),
+        weeklyReflection: sanitizeMultiline(d.weeklyReflection, OS_LIMITS.reflectionMax),
         focusMode: d.focusMode === 'simple' ? 'simple' : 'full',
         onboardingCompleted: Boolean(d.onboardingCompleted),
-        onboardingStepId: typeof d.onboardingStepId === 'string' ? sanitizeText(d.onboardingStepId, 64) : 'welcome',
+        onboardingStepId:
+          typeof d.onboardingStepId === 'string' && sanitizeText(d.onboardingStepId, 64)
+            ? sanitizeText(d.onboardingStepId, 64)
+            : 'welcome',
         onboardingCompletedSteps: sanitizeStringArray(d.onboardingCompletedSteps, 30, 64),
         ...(typeof d.environmentConfigJson === 'string' && d.environmentConfigJson.length <= 4000
           ? { environmentConfigJson: d.environmentConfigJson }
@@ -590,24 +630,41 @@ export async function switchCloudCurrency(
   finance: FinanceEntry[],
   profile: UserProfileData
 ): Promise<{ clients: AgencyClient[]; finance: FinanceEntry[] }> {
+  const safeNextCurrency = normalizeEnumValue(nextCurrency, VALID_CURRENCIES, 'USD');
+  const safeBaseCurrency = normalizeEnumValue(profile.currencyCode, VALID_CURRENCIES, 'USD');
   const updatedClients = clients.map((c) => {
-    const origVal = c.originalMonthlyValue ?? c.monthlyValue;
-    const origCur = c.originalCurrencyCode ?? profile.currencyCode;
+    const origVal = finiteNumber(c.originalMonthlyValue ?? c.monthlyValue, 0, 0, OS_LIMITS.moneyMax);
+    const origCur = normalizeEnumValue(c.originalCurrencyCode, VALID_CURRENCIES, safeBaseCurrency);
     return {
       ...c,
       originalMonthlyValue: origVal,
       originalCurrencyCode: origCur,
-      monthlyValue: resolveDisplayedAmount(c.monthlyValue, origVal, origCur, nextCurrency),
+      monthlyValue: finiteNumber(
+        resolveDisplayedAmount(finiteNumber(c.monthlyValue, 0, 0, OS_LIMITS.moneyMax), origVal, origCur, safeNextCurrency),
+        0,
+        0,
+        OS_LIMITS.moneyMax
+      ),
     };
   });
   const updatedFinance = finance.map((f) => {
-    const origVal = f.originalAmount ?? f.amount;
-    const origCur = f.originalCurrencyCode ?? profile.currencyCode;
+    const origVal = finiteNumber(f.originalAmount ?? f.amount, 0, -OS_LIMITS.moneyMax, OS_LIMITS.moneyMax);
+    const origCur = normalizeEnumValue(f.originalCurrencyCode, VALID_CURRENCIES, safeBaseCurrency);
     return {
       ...f,
       originalAmount: origVal,
       originalCurrencyCode: origCur,
-      amount: resolveDisplayedAmount(f.amount, origVal, origCur, nextCurrency),
+      amount: finiteNumber(
+        resolveDisplayedAmount(
+          finiteNumber(f.amount, 0, -OS_LIMITS.moneyMax, OS_LIMITS.moneyMax),
+          origVal,
+          origCur,
+          safeNextCurrency
+        ),
+        0,
+        -OS_LIMITS.moneyMax,
+        OS_LIMITS.moneyMax
+      ),
     };
   });
   const ops: BatchOp[] = [
@@ -634,7 +691,7 @@ export async function switchCloudCurrency(
   ];
   try {
     if (ops.length > 0) await commitOpsChunked(ops);
-    await updateDoc(doc(db, 'users', uid), { currencyCode: nextCurrency, updatedAt: serverTimestamp() });
+    await updateDoc(doc(db, 'users', uid), { currencyCode: safeNextCurrency, updatedAt: serverTimestamp() });
     return { clients: updatedClients, finance: updatedFinance };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `users/${uid}/currency`);
@@ -647,27 +704,31 @@ export async function seedCloudOsStarter(uid: string): Promise<{
   added: Record<OsCollectionName, unknown[]>;
 }> {
   const starter = createStarterOsWorkspace(uid);
-  const remoteIds = await fetchAllRemoteIds(uid);
-  const ops: BatchOp[] = [];
-  const added: Record<OsCollectionName, unknown[]> = {
-    tasks: [], habits: [], projects: [], courses: [], clients: [], finance: [], vault: [], events: [],
-  };
-  let skippedCount = 0;
+  try {
+    const remoteIds = await fetchAllRemoteIds(uid);
+    const ops: BatchOp[] = [];
+    const added: Record<OsCollectionName, unknown[]> = {
+      tasks: [], habits: [], projects: [], courses: [], clients: [], finance: [], vault: [], events: [],
+    };
+    let skippedCount = 0;
 
-  for (const col of OS_COLLECTIONS) {
-    const items = starter[col] as { id: string }[];
-    for (const item of items) {
-      if (remoteIds[col].has(item.id)) {
-        skippedCount += 1;
-      } else {
-        added[col].push(item);
-        ops.push({ type: 'set', ref: doc(db, 'users', uid, col, item.id), data: buildAnyPayload(col, uid, item, true) });
+    for (const col of OS_COLLECTIONS) {
+      const items = starter[col] as { id: string }[];
+      for (const item of items) {
+        if (remoteIds[col].has(item.id)) {
+          skippedCount += 1;
+        } else {
+          added[col].push(item);
+          ops.push({ type: 'set', ref: doc(db, 'users', uid, col, item.id), data: buildAnyPayload(col, uid, item, true) });
+        }
       }
     }
-  }
 
-  if (ops.length > 0) await commitOpsChunked(ops);
-  return { createdCount: ops.length, skippedCount, added };
+    if (ops.length > 0) await commitOpsChunked(ops);
+    return { createdCount: ops.length, skippedCount, added };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${uid}/starter`);
+  }
 }
 
 export async function executeCloudSafeMerge(params: {

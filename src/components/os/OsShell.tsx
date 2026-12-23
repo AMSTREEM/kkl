@@ -30,6 +30,7 @@ import {
   WorkspaceView,
 } from '../../types/os';
 import {
+  isCapabilityEnabled,
   PRIMARY_DESTINATIONS,
   resolveDefaultViewForDestination,
   viewToDestination,
@@ -109,18 +110,36 @@ export function OsShell({
   const allModulesRef = useRef<HTMLDivElement>(null);
   const activeDest = viewToDestination(activeView);
   const effectiveLifeProfile = userLifeProfile ?? environmentConfig.userLifeProfile;
-  const hasPinnedAreas = Boolean(effectiveLifeProfile && effectiveLifeProfile.primaryAreas.length > 0);
+  const hasPinnedAreas = Boolean(
+    effectiveLifeProfile &&
+    Array.isArray(effectiveLifeProfile.primaryAreas) &&
+    effectiveLifeProfile.primaryAreas.length > 0
+  );
   const pinnedNavItems = hasPinnedAreas
     ? [
         { id: 'overview', label: 'Overview', shortLabel: 'Overview', view: 'command' as WorkspaceView, dest: 'overview' as PrimaryDestination },
-        ...effectiveLifeProfile!.primaryAreas.map((areaId) => {
+        ...(effectiveLifeProfile?.primaryAreas ?? []).map((areaId) => {
           const meta = getAreaMeta(areaId);
+          let resolvedView = meta.defaultView;
+          if (resolvedView === 'habits' && !isCapabilityEnabled(environmentConfig, 'habits')) {
+            resolvedView = isCapabilityEnabled(environmentConfig, 'health') ? 'health' : 'reset';
+          } else if (resolvedView === 'health' && !isCapabilityEnabled(environmentConfig, 'health')) {
+            resolvedView = isCapabilityEnabled(environmentConfig, 'habits') ? 'habits' : 'reset';
+          } else if (resolvedView === 'contacts' && !isCapabilityEnabled(environmentConfig, 'contacts')) {
+            resolvedView = 'vault';
+          } else if (resolvedView === 'student' && !isCapabilityEnabled(environmentConfig, 'academics')) {
+            resolvedView = 'vault';
+          } else if (resolvedView === 'agency' && !isCapabilityEnabled(environmentConfig, 'agency')) {
+            resolvedView = 'tasks';
+          } else if (resolvedView === 'finance' && !isCapabilityEnabled(environmentConfig, 'finance')) {
+            resolvedView = 'tasks';
+          }
           return {
             id: areaId,
             label: meta.label,
             shortLabel: meta.shortLabel,
-            view: meta.defaultView,
-            dest: meta.destination,
+            view: resolvedView,
+            dest: viewToDestination(resolvedView),
           };
         }),
       ]

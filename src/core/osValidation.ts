@@ -1,15 +1,25 @@
 import {
+  AgencyClient,
+  CalendarEventKind,
   ClientStage,
   CurrencyCode,
   DomainType,
+  FinanceEntry,
   FinanceEntryType,
   FinanceTxType,
+  HabitItem,
   HabitPolarity,
+  OsCalendarEvent,
+  OsCollectionName,
   ProjectKind,
+  ProjectOrGoal,
   ProjectQuarter,
   ProjectStatus,
+  StudentCourse,
+  TaskItem,
   TaskPriority,
   TaskStatus,
+  VaultEntry,
   VaultKind,
   VaultStatus,
 } from '../types/os';
@@ -80,6 +90,30 @@ export const VALID_VAULT_KIND = new Set<VaultKind>([
   'inbox', 'note', 'resource', 'idea', 'book', 'journal', 'health', 'contact',
 ]);
 export const VALID_VAULT_STATUS = new Set<VaultStatus>(['to_review', 'active', 'archived']);
+export const VALID_EVENT_KIND = new Set<CalendarEventKind>(['event', 'study', 'deadline', 'review']);
+
+export function normalizeEnumValue<T extends string>(value: unknown, valid: Set<T>, fallback: T): T {
+  return typeof value === 'string' && valid.has(value as T) ? (value as T) : fallback;
+}
+
+export function sanitizeOptionalIsoDate(value: unknown): string {
+  return typeof value === 'string' && value.length > 0 && isOptionalIsoDate(value) ? value : '';
+}
+
+export function sanitizeOptionalTimeHHMM(value: unknown): string {
+  return typeof value === 'string' && TIME_HHMM_REGEX.test(value) ? value : '';
+}
+
+export function finiteNumber(value: unknown, fallback: number, min: number, max: number): number {
+  const num = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, num));
+}
+
+function fallbackLocalIsoDate(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 export function sanitizeText(value: unknown, maxLength: number): string {
   if (typeof value !== 'string') return '';
@@ -175,4 +209,231 @@ export function validateEntityReferences(
     warnings.push(`Referenced client "${item.clientId}" does not exist.`);
   }
   return { valid: warnings.length === 0, warnings };
+}
+
+function asRecord(raw: unknown): Record<string, unknown> {
+  return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+}
+
+function resolveRecordId(rawId: unknown, fallbackId: string | undefined, prefix: string): string {
+  if (isValidId(rawId)) return rawId;
+  if (isValidId(fallbackId)) return fallbackId;
+  return generateSafeId(prefix);
+}
+
+export function normalizeTaskRecord(raw: unknown, ownerId: string, fallbackId?: string): TaskItem {
+  const rec = asRecord(raw);
+  return {
+    id: resolveRecordId(rec.id, fallbackId, 'task'),
+    ownerId,
+    title: sanitizeText(rec.title, OS_LIMITS.taskTitleMax) || 'Untitled Task',
+    domain: normalizeEnumValue(rec.domain, VALID_DOMAINS, 'life'),
+    status: normalizeEnumValue(rec.status, VALID_TASK_STATUS, 'todo'),
+    priority: normalizeEnumValue(rec.priority, VALID_TASK_PRIORITY, 'normal'),
+    dueDate: sanitizeOptionalIsoDate(rec.dueDate),
+    dueTime: sanitizeOptionalTimeHHMM(rec.dueTime),
+    areaId: sanitizeText(rec.areaId, 64) || 'personal_dev',
+    projectId: typeof rec.projectId === 'string' ? rec.projectId.slice(0, OS_LIMITS.idMax) : '',
+    courseId: typeof rec.courseId === 'string' ? rec.courseId.slice(0, OS_LIMITS.idMax) : '',
+    clientId: typeof rec.clientId === 'string' ? rec.clientId.slice(0, OS_LIMITS.idMax) : '',
+    isExam: Boolean(rec.isExam),
+    notes: sanitizeMultiline(rec.notes, OS_LIMITS.taskNotesMax),
+    ...(typeof rec.createdAt === 'string' ? { createdAt: rec.createdAt } : {}),
+  };
+}
+
+export function normalizeHabitRecord(raw: unknown, ownerId: string, fallbackId?: string): HabitItem {
+  const rec = asRecord(raw);
+  const completedDates = sanitizeStringArray(rec.completedDates, OS_LIMITS.habitDatesMax, 16)
+    .filter((d) => isOptionalIsoDate(d) && d.length > 0);
+  const missedDates = sanitizeStringArray(rec.missedDates, OS_LIMITS.habitDatesMax, 16)
+    .filter((d) => isOptionalIsoDate(d) && d.length > 0);
+  const scheduleDays = Array.isArray(rec.scheduleDays)
+    ? Array.from(
+        new Set(
+          rec.scheduleDays
+            .map((d) => (typeof d === 'number' && Number.isFinite(d) ? Math.trunc(d) : -1))
+            .filter((n) => n >= 0 && n <= 6)
+        )
+      ).slice(0, 7)
+    : undefined;
+  return {
+    id: resolveRecordId(rec.id, fallbackId, 'habit'),
+    ownerId,
+    title: sanitizeText(rec.title, OS_LIMITS.habitTitleMax) || 'Daily Habit',
+    category: sanitizeText(rec.category, OS_LIMITS.habitCategoryMax) || 'Personal',
+    polarity: normalizeEnumValue(rec.polarity, VALID_HABIT_POLARITY, 'good'),
+    targetDaysPerMonth: Math.round(finiteNumber(rec.targetDaysPerMonth, 20, 1, 31)),
+    completedDates,
+    missedDates,
+    trackingStartDate: sanitizeOptionalIsoDate(rec.trackingStartDate),
+    ...(scheduleDays ? { scheduleDays } : {}),
+    cue: sanitizeText(rec.cue, OS_LIMITS.habitCueMax),
+    ...(typeof rec.createdAt === 'string' ? { createdAt: rec.createdAt } : {}),
+  };
+}
+
+export function normalizeProjectRecord(raw: unknown, ownerId: string, fallbackId?: string): ProjectOrGoal {
+  const rec = asRecord(raw);
+  const id = resolveRecordId(rec.id, fallbackId, 'proj');
+  const actionSteps = sanitizeStringArray(rec.actionSteps, OS_LIMITS.actionStepsMax, OS_LIMITS.actionStepMax);
+  const rawStepIds = Array.isArray(rec.actionStepIds) ? rec.actionStepIds : [];
+  const actionStepIds = actionSteps.map((_, idx) => {
+    const candidate = rawStepIds[idx];
+    return typeof candidate === 'string' && candidate.trim().length > 0
+      ? candidate.trim().slice(0, 128)
+      : `${id}-step-${idx + 1}`;
+  });
+  return {
+    id,
+    ownerId,
+    kind: normalizeEnumValue(rec.kind, VALID_PROJECT_KIND, 'project'),
+    title: sanitizeText(rec.title, OS_LIMITS.projectTitleMax) || 'Untitled Project',
+    purpose: sanitizeMultiline(rec.purpose, OS_LIMITS.projectPurposeMax),
+    successCriteria: sanitizeMultiline(rec.successCriteria, OS_LIMITS.projectCriteriaMax),
+    domain: normalizeEnumValue(rec.domain, VALID_DOMAINS, 'life'),
+    areaId: sanitizeText(rec.areaId, 64) || 'personal_dev',
+    quarter: normalizeEnumValue(rec.quarter, VALID_PROJECT_QUARTER, 'Q1'),
+    status: normalizeEnumValue(rec.status, VALID_PROJECT_STATUS, 'in_progress'),
+    actionSteps,
+    actionStepIds,
+    completedActionStepIds: sanitizeStringArray(rec.completedActionStepIds, OS_LIMITS.actionStepsMax, 128),
+    dueDate: sanitizeOptionalIsoDate(rec.dueDate),
+  };
+}
+
+export function normalizeCourseRecord(raw: unknown, ownerId: string, fallbackId?: string): StudentCourse {
+  const rec = asRecord(raw);
+  return {
+    id: resolveRecordId(rec.id, fallbackId, 'course'),
+    ownerId,
+    code: sanitizeText(rec.code, OS_LIMITS.courseCodeMax) || 'CRS 101',
+    name: sanitizeText(rec.name, OS_LIMITS.courseNameMax) || 'Untitled Course',
+    instructor: sanitizeText(rec.instructor, OS_LIMITS.courseInstructorMax),
+    schedule: sanitizeText(rec.schedule, OS_LIMITS.courseScheduleMax),
+    credits: finiteNumber(rec.credits, 3, 0.5, 15),
+    gradePoints: finiteNumber(rec.gradePoints, 4, 0, 5),
+    letterGrade: sanitizeText(rec.letterGrade, OS_LIMITS.courseLetterMax) || 'A',
+    semester: sanitizeText(rec.semester, OS_LIMITS.courseSemesterMax) || 'Spring 2027',
+  };
+}
+
+export function normalizeClientRecord(raw: unknown, ownerId: string, fallbackId?: string): AgencyClient {
+  const rec = asRecord(raw);
+  const origCur =
+    typeof rec.originalCurrencyCode === 'string' && VALID_CURRENCIES.has(rec.originalCurrencyCode as CurrencyCode)
+      ? (rec.originalCurrencyCode as CurrencyCode)
+      : undefined;
+  return {
+    id: resolveRecordId(rec.id, fallbackId, 'client'),
+    ownerId,
+    name: sanitizeText(rec.name, OS_LIMITS.clientNameMax) || 'Client Contact',
+    company: sanitizeText(rec.company, OS_LIMITS.clientCompanyMax) || 'Company',
+    serviceType: sanitizeText(rec.serviceType, OS_LIMITS.clientServiceMax) || 'Retainer',
+    stage: normalizeEnumValue(rec.stage, VALID_CLIENT_STAGE, 'lead'),
+    monthlyValue: finiteNumber(rec.monthlyValue, 0, 0, OS_LIMITS.moneyMax),
+    ...(rec.originalMonthlyValue !== undefined
+      ? { originalMonthlyValue: finiteNumber(rec.originalMonthlyValue, 0, 0, OS_LIMITS.moneyMax) }
+      : {}),
+    ...(origCur ? { originalCurrencyCode: origCur } : {}),
+    nextAction: sanitizeText(rec.nextAction, OS_LIMITS.clientActionMax),
+    nextActionDate: sanitizeOptionalIsoDate(rec.nextActionDate),
+  };
+}
+
+export function normalizeFinanceRecord(raw: unknown, ownerId: string, fallbackId?: string): FinanceEntry {
+  const rec = asRecord(raw);
+  const origCur =
+    typeof rec.originalCurrencyCode === 'string' && VALID_CURRENCIES.has(rec.originalCurrencyCode as CurrencyCode)
+      ? (rec.originalCurrencyCode as CurrencyCode)
+      : undefined;
+  const cadence = rec.cadence === 'monthly' || rec.cadence === 'yearly' ? rec.cadence : undefined;
+  return {
+    id: resolveRecordId(rec.id, fallbackId, 'fin'),
+    ownerId,
+    entryType: normalizeEnumValue(rec.entryType, VALID_FINANCE_TYPE, 'transaction'),
+    title: sanitizeText(rec.title, OS_LIMITS.financeTitleMax) || 'Entry',
+    amount: finiteNumber(rec.amount, 0, -OS_LIMITS.moneyMax, OS_LIMITS.moneyMax),
+    ...(rec.originalAmount !== undefined
+      ? { originalAmount: finiteNumber(rec.originalAmount, 0, -OS_LIMITS.moneyMax, OS_LIMITS.moneyMax) }
+      : {}),
+    ...(origCur ? { originalCurrencyCode: origCur } : {}),
+    txType: normalizeEnumValue(rec.txType, VALID_FINANCE_TX, 'expense'),
+    category: sanitizeText(rec.category, OS_LIMITS.financeCategoryMax) || 'General',
+    accountName: sanitizeText(rec.accountName, OS_LIMITS.financeAccountMax) || 'Main',
+    date: sanitizeOptionalIsoDate(rec.date),
+    ...(cadence ? { cadence } : {}),
+  };
+}
+
+export function normalizeVaultRecord(raw: unknown, ownerId: string, fallbackId?: string): VaultEntry {
+  const rec = asRecord(raw);
+  return {
+    id: resolveRecordId(rec.id, fallbackId, 'vault'),
+    ownerId,
+    kind: normalizeEnumValue(rec.kind, VALID_VAULT_KIND, 'note'),
+    title: sanitizeText(rec.title, OS_LIMITS.vaultTitleMax) || 'Untitled Note',
+    body: sanitizeMultiline(rec.body, OS_LIMITS.vaultBodyMax),
+    topic: sanitizeText(rec.topic, OS_LIMITS.vaultTopicMax),
+    url: sanitizeUrl(rec.url),
+    areaId: sanitizeText(rec.areaId, 64) || 'knowledge',
+    favorite: Boolean(rec.favorite),
+    status: normalizeEnumValue(rec.status, VALID_VAULT_STATUS, 'active'),
+    createdDate: sanitizeOptionalIsoDate(rec.createdDate),
+    contactEmail: sanitizeText(rec.contactEmail, OS_LIMITS.emailMax),
+    contactPhone: sanitizeText(rec.contactPhone, OS_LIMITS.contactPhoneMax),
+    contactOrganization: sanitizeText(rec.contactOrganization, OS_LIMITS.contactOrgMax),
+    contactRole: sanitizeText(rec.contactRole, OS_LIMITS.contactRoleMax),
+    contactLastContacted: sanitizeOptionalIsoDate(rec.contactLastContacted),
+    contactFollowUpDate: sanitizeOptionalIsoDate(rec.contactFollowUpDate),
+    contactTags: sanitizeStringArray(rec.contactTags, OS_LIMITS.contactTagsMax, OS_LIMITS.contactTagMax),
+  };
+}
+
+export function normalizeEventRecord(
+  raw: unknown,
+  ownerId: string,
+  fallbackId?: string,
+  defaultDate: string = fallbackLocalIsoDate()
+): OsCalendarEvent {
+  const rec = asRecord(raw);
+  const validDate = sanitizeOptionalIsoDate(rec.date) || defaultDate;
+  const rawStart = sanitizeOptionalTimeHHMM(rec.startTime);
+  const rawEnd = sanitizeOptionalTimeHHMM(rec.endTime);
+  const allDay = typeof rec.allDay === 'boolean' ? rec.allDay : !rawStart;
+  const startTime = allDay ? '' : rawStart;
+  const endTime = allDay || !startTime || (rawEnd && rawEnd < startTime) ? '' : rawEnd;
+  return {
+    id: resolveRecordId(rec.id, fallbackId, 'evt'),
+    ownerId,
+    title: sanitizeText(rec.title, OS_LIMITS.eventTitleMax) || 'Untitled Event',
+    notes: sanitizeMultiline(rec.notes, OS_LIMITS.eventNotesMax),
+    kind: normalizeEnumValue(rec.kind, VALID_EVENT_KIND, 'event'),
+    domain: normalizeEnumValue(rec.domain, VALID_DOMAINS, 'life'),
+    date: validDate,
+    allDay,
+    startTime,
+    endTime,
+    projectId: typeof rec.projectId === 'string' ? rec.projectId.slice(0, OS_LIMITS.idMax) : '',
+    courseId: typeof rec.courseId === 'string' ? rec.courseId.slice(0, OS_LIMITS.idMax) : '',
+    clientId: typeof rec.clientId === 'string' ? rec.clientId.slice(0, OS_LIMITS.idMax) : '',
+  };
+}
+
+export function normalizeOsRecordByCollection(
+  col: OsCollectionName,
+  raw: unknown,
+  ownerId: string,
+  fallbackId?: string
+): unknown {
+  switch (col) {
+    case 'tasks': return normalizeTaskRecord(raw, ownerId, fallbackId);
+    case 'habits': return normalizeHabitRecord(raw, ownerId, fallbackId);
+    case 'projects': return normalizeProjectRecord(raw, ownerId, fallbackId);
+    case 'courses': return normalizeCourseRecord(raw, ownerId, fallbackId);
+    case 'clients': return normalizeClientRecord(raw, ownerId, fallbackId);
+    case 'finance': return normalizeFinanceRecord(raw, ownerId, fallbackId);
+    case 'vault': return normalizeVaultRecord(raw, ownerId, fallbackId);
+    case 'events': return normalizeEventRecord(raw, ownerId, fallbackId);
+  }
 }

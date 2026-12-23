@@ -552,7 +552,7 @@ function FormaOrynApp() {
   }, [persistEnvironmentPatch, pushToast, currentDayIso]);
 
   const handlePickFreshStartTask = useCallback(
-    (taskId: string) => {
+    async (taskId: string) => {
       const target = os.tasks.find((t) => t.id === taskId);
       setSessionLastActiveIso(currentDayIso);
       void persistEnvironmentPatch({
@@ -560,8 +560,10 @@ function FormaOrynApp() {
         lastActiveIso: currentDayIso,
       });
       if (target) {
-        void os.updateTask({ ...target, dueDate: currentDayIso, priority: 'now' });
-        pushToast(`Picked for today: ${target.title}`, 'positive');
+        const ok = await os.updateTask({ ...target, dueDate: currentDayIso, priority: 'now' });
+        if (ok) {
+          pushToast(`Picked for today: ${target.title}`, 'positive');
+        }
       }
     },
     [os, persistEnvironmentPatch, pushToast, currentDayIso]
@@ -582,12 +584,13 @@ function FormaOrynApp() {
   );
 
   const handleToggleHabitWithFeedback = useCallback(
-    async (habitId: string, iso: string) => {
+    async (habitId: string, iso: string): Promise<boolean> => {
       const habit = os.habits.find((h) => h.id === habitId);
       const prevDates = habit?.completedDates ?? [];
       const wasDone = prevDates.includes(iso);
       const ok = await os.cycleHabitDate(habitId, iso, 'toggle');
-      if (ok && !wasDone) {
+      if (!ok) return false;
+      if (!wasDone) {
         if (environmentConfigRef.current.lastActiveIso !== currentDayIso) {
           setSessionLastActiveIso(currentDayIso);
           void persistEnvironmentPatch({ lastActiveIso: currentDayIso });
@@ -596,6 +599,7 @@ function FormaOrynApp() {
         const streak = computeHabitStreak(nextDates, iso);
         emitFeedbackToast(isHabitMilestoneCount(streak) ? 'habitMilestone' : 'habitLogged');
       }
+      return true;
     },
     [os, emitFeedbackToast, persistEnvironmentPatch, currentDayIso]
   );
@@ -657,20 +661,27 @@ function FormaOrynApp() {
   );
 
   const handleMoveAllMissedToToday = useCallback(
-    async (tasksToMove: TaskItem[], habitIdsToClear: string[]) => {
+    async (tasksToMove: TaskItem[], habitIdsToClear: string[]): Promise<boolean> => {
+      let allOk = true;
       if (tasksToMove.length > 0) {
-        await Promise.all(
+        const results = await Promise.all(
           tasksToMove.map((t) => os.updateTask({ ...t, dueDate: currentDayIso }))
         );
+        allOk = results.every(Boolean);
       }
-      if (habitIdsToClear.length > 0) {
+      if (allOk && habitIdsToClear.length > 0) {
         setHandledMissedHabitIds((prev) => {
           const next = Array.from(new Set([...prev, ...habitIdsToClear]));
           writeHandledMissedHabitIds(effectiveUid, currentDayIso, next);
           return next;
         });
       }
-      pushToast('Moved missed items to today.', 'positive');
+      if (allOk) {
+        pushToast('Moved missed items to today.', 'positive');
+      } else {
+        pushToast('Some missed items could not be moved — please retry.', 'danger');
+      }
+      return allOk;
     },
     [os, effectiveUid, currentDayIso, pushToast]
   );
@@ -745,7 +756,7 @@ function FormaOrynApp() {
   );
 
   const handleOverviewHabitToggle = useCallback(
-    (habitId: string, iso: string) => void handleToggleHabitWithFeedback(habitId, iso),
+    (habitId: string, iso: string) => handleToggleHabitWithFeedback(habitId, iso),
     [handleToggleHabitWithFeedback]
   );
 
@@ -1898,7 +1909,7 @@ function FormaOrynApp() {
                   onLoadMore={() => void os.loadMoreCollection('vault')}
                   onCreateInbox={os.createVaultEntry}
                   onUpdateVault={(next) => os.updateVaultEntry(next, false)}
-                  onDeleteVault={(id) => void os.deleteVaultEntry(id)}
+                  onDeleteVault={os.deleteVaultEntry}
                   onPromoteToTask={os.createTask}
                   onPromoteToProject={os.createProject}
                 />

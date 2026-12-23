@@ -172,6 +172,8 @@ export function useOrynWorkspace(
   const [initialBoot] = useState(computeInitialBootState);
   const [authReady, setAuthReady] = useState(initialBoot.authReady);
   const [user, setUser] = useState<User | null>(null);
+  const userRef = useRef<User | null>(user);
+  useEffect(() => { userRef.current = user; }, [user]);
   const [mode, setMode] = useState<AppMode>(initialBoot.mode);
   const modeRef = useRef<AppMode>(mode);
   useEffect(() => { modeRef.current = mode; }, [mode]);
@@ -301,6 +303,7 @@ export function useOrynWorkspace(
   const runMutation = useCallback(
     async (params: {
       opId: string;
+      extraClearOpIds?: string[];
       label: string;
       optimistic?: () => void;
       rollback?: () => void;
@@ -309,7 +312,7 @@ export function useOrynWorkspace(
       successMessage?: string;
     }): Promise<boolean> => {
       params.optimistic?.();
-      if (mode !== 'cloud') {
+      if (modeRef.current !== 'cloud') {
         if (params.successMessage) pushToast(params.successMessage, 'positive');
         setSaveState('saved');
         params.onConfirmed?.();
@@ -320,6 +323,9 @@ export function useOrynWorkspace(
       try {
         await params.cloudCall();
         clearFailure(params.opId);
+        if (params.extraClearOpIds) {
+          for (const extraId of params.extraClearOpIds) clearFailure(extraId);
+        }
         if (params.successMessage) pushToast(params.successMessage, 'positive');
         setSaveState(retryMapRef.current.size > 0 ? 'error' : 'saved');
         params.onConfirmed?.();
@@ -336,7 +342,7 @@ export function useOrynWorkspace(
         setPendingCount((c) => Math.max(0, c - 1));
       }
     },
-    [mode, clearFailure, recordFailure, pushToast]
+    [clearFailure, recordFailure, pushToast]
   );
 
   // Flush ALL pending debounced saves (vault notes + scratchpad + reflection)
@@ -350,16 +356,18 @@ export function useOrynWorkspace(
       pendingProfileTimerRef.current = null;
     }
 
-    if (mode !== 'cloud' || !user) {
+    const activeUser = userRef.current;
+    if (modeRef.current !== 'cloud' || !activeUser) {
       pendingVaultMapRef.current.clear();
       pendingProfilePatchRef.current = null;
       return { ok: true };
     }
 
+    const uid = activeUser.uid;
     const vaultBatch = Array.from(pendingVaultMapRef.current.values());
     const patchSnapshot = pendingProfilePatchRef.current;
     const profSnapshot: UserProfileData | null = patchSnapshot
-      ? { ...profileRef.current, ...patchSnapshot, ownerId: user.uid }
+      ? { ...profileRef.current, ...patchSnapshot, ownerId: uid }
       : null;
     pendingVaultMapRef.current.clear();
     pendingProfilePatchRef.current = null;
@@ -373,33 +381,72 @@ export function useOrynWorkspace(
     setPendingCount((c) => c + 1);
     setSaveState('saving');
     try {
-      await Promise.all([
-        ...vaultBatch.map((entry) => upsertOsDoc(user.uid, 'vault', entry, false)),
-        ...(profSnapshot ? [updateCloudProfile(user.uid, profSnapshot)] : []),
-      ]);
-      for (const v of vaultBatch) clearFailure(`vault_save:${v.id}`);
-      if (profSnapshot) clearFailure('profile_debounce');
+      const vaultResults = await Promise.allSettled(
+        vaultBatch.map((entry) => upsertOsDoc(uid, 'vault', entry, false))
+      );
+      const profileResult = profSnapshot
+        ? await Promise.allSettled([updateCloudProfile(uid, profSnapshot)])
+        : [];
+
+      let firstError: unknown = null;
+
+      vaultResults.forEach((res, idx) => {
+        const entry = vaultBatch[idx];
+        const opId = `vault_save:${entry.id}`;
+        if (res.status === 'fulfilled') {
+          clearFailure(opId);
+          clearFailure(`vlt_upd:${entry.id}`);
+        } else {
+          if (!firstError) firstError = res.reason;
+          if (!pendingVaultMapRef.current.has(entry.id)) {
+            pendingVaultMapRef.current.set(entry.id, entry);
+          }
+          recordFailure(opId, `Save “${entry.title}”`, res.reason, async () => {
+            await upsertOsDoc(uid, 'vault', entry, false);
+            pendingVaultMapRef.current.delete(entry.id);
+            clearFailure(`vlt_upd:${entry.id}`);
+          });
+        }
+      });
+
+      if (profSnapshot && profileResult[0]) {
+        const res = profileResult[0];
+        if (res.status === 'fulfilled') {
+          clearFailure('profile_debounce');
+          clearFailure('upd_profile');
+        } else {
+          if (!firstError) firstError = res.reason;
+          if (patchSnapshot) {
+            pendingProfilePatchRef.current = {
+              ...patchSnapshot,
+              ...(pendingProfilePatchRef.current || {}),
+            };
+          }
+          recordFailure('profile_debounce', 'Save notes & preferences', res.reason, async () => {
+            await updateCloudProfile(uid, { ...profileRef.current, ...patchSnapshot, ownerId: uid });
+            clearFailure('upd_profile');
+          });
+        }
+      }
+
+      if (firstError) {
+        const msg = formatErr(firstError, 'Could not flush unsaved changes.');
+        setSaveState(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
+        return { ok: false, error: msg };
+      }
+
       setSaveState(retryMapRef.current.size > 0 ? 'error' : 'saved');
       return retryMapRef.current.size === 0
         ? { ok: true }
         : { ok: false, error: `${retryMapRef.current.size} failed operation(s) remain unresolved.` };
-    } catch (err) {
-      // Restore dirty entries so user can retry without losing edits!
-      for (const v of vaultBatch) pendingVaultMapRef.current.set(v.id, v);
-      if (patchSnapshot) {
-        pendingProfilePatchRef.current = { ...patchSnapshot, ...(pendingProfilePatchRef.current || {}) };
-      }
-      const msg = formatErr(err, 'Could not flush unsaved changes.');
-      setSaveState('error');
-      return { ok: false, error: msg };
     } finally {
       setPendingCount((c) => Math.max(0, c - 1));
     }
-  }, [mode, user, clearFailure, formatErr]);
+  }, [clearFailure, recordFailure, formatErr]);
 
   const scheduleVaultSave = useCallback(
     (entry: VaultEntry) => {
-      if (mode !== 'cloud' || !user) return;
+      if (modeRef.current !== 'cloud' || !userRef.current) return;
       pendingVaultMapRef.current.set(entry.id, entry);
       setSaveState('saving');
       if (pendingVaultTimerRef.current) window.clearTimeout(pendingVaultTimerRef.current);
@@ -407,12 +454,12 @@ export function useOrynWorkspace(
         void flushPendingSaves();
       }, 900);
     },
-    [mode, user, flushPendingSaves]
+    [flushPendingSaves]
   );
 
   const scheduleProfileSave = useCallback(
     (patch: Partial<UserProfileData>) => {
-      if (mode !== 'cloud' || !user) return;
+      if (modeRef.current !== 'cloud' || !userRef.current) return;
       pendingProfilePatchRef.current = { ...(pendingProfilePatchRef.current || {}), ...patch };
       setSaveState('saving');
       if (pendingProfileTimerRef.current) window.clearTimeout(pendingProfileTimerRef.current);
@@ -420,7 +467,7 @@ export function useOrynWorkspace(
         void flushPendingSaves();
       }, 900);
     },
-    [mode, user, flushPendingSaves]
+    [flushPendingSaves]
   );
 
   // Warn user before closing tab with unresolved edits
@@ -783,14 +830,17 @@ export function useOrynWorkspace(
   // Profile updates (merges pending debounced patches + avoids stale rollbacks)
   const updateProfilePatch = useCallback(
     async (patch: Partial<UserProfileData>, debounced = false): Promise<boolean> => {
+      const activeUser = userRef.current;
+      const isCloud = modeRef.current === 'cloud' && Boolean(activeUser);
+      const activeOwnerId = isCloud && activeUser ? activeUser.uid : 'preview';
       const prevSnapshot = profileRef.current;
       const mergedPending = debounced
         ? patch
         : { ...pendingProfilePatchRef.current, ...patch };
-      const next: UserProfileData = { ...prevSnapshot, ...mergedPending, ownerId };
+      const next: UserProfileData = { ...prevSnapshot, ...mergedPending, ownerId: activeOwnerId };
       profileRef.current = next;
-      setProfile((curr) => ({ ...curr, ...mergedPending, ownerId }));
-      if (mode !== 'cloud' || !user) return true;
+      setProfile((curr) => ({ ...curr, ...mergedPending, ownerId: activeOwnerId }));
+      if (!isCloud || !activeUser) return true;
       if (debounced) {
         scheduleProfileSave(patch);
         return true;
@@ -807,6 +857,7 @@ export function useOrynWorkspace(
       }
       return runMutation({
         opId: 'upd_profile',
+        extraClearOpIds: ['profile_debounce'],
         label: 'Update settings',
         rollback: () => {
           // Only rollback if no newer profile mutation superseded this write.
@@ -817,14 +868,14 @@ export function useOrynWorkspace(
             return restored;
           });
         },
-        cloudCall: () => updateCloudProfile(user.uid, next),
+        cloudCall: () => updateCloudProfile(activeUser.uid, next),
       });
     },
-    [ownerId, mode, user, scheduleProfileSave, runMutation]
+    [scheduleProfileSave, runMutation]
   );
 
   const changeCurrency = useCallback(
-    async (nextCurrency: CurrencyCode) => {
+    async (nextCurrency: CurrencyCode): Promise<boolean> => {
       const prevClients = clientsRef.current;
       const prevFinance = financeRef.current;
       const prevProfile = profileRef.current;
@@ -863,7 +914,7 @@ export function useOrynWorkspace(
           return next;
         });
       };
-      await runMutation({
+      return runMutation({
         opId: 'upd_currency',
         label: `Switch currency to ${nextCurrency}`,
         optimistic: convertLocal,
@@ -876,32 +927,34 @@ export function useOrynWorkspace(
           setFinance(prevFinance);
         },
         cloudCall: async () => {
-          if (user) await switchCloudCurrency(user.uid, nextCurrency, prevClients, prevFinance, prevProfile);
+          const activeUser = userRef.current;
+          if (!activeUser) throw new Error('Not signed in.');
+          await switchCloudCurrency(activeUser.uid, nextCurrency, prevClients, prevFinance, prevProfile);
         },
         successMessage: `Currency switched to ${nextCurrency}.`,
       });
     },
-    [user, runMutation]
+    [runMutation]
   );
 
   const toggleModule = useCallback(
-    (moduleId: OptionalModuleId) => {
-      const curr = profileRef.current.enabledModules;
+    (moduleId: OptionalModuleId): Promise<boolean> => {
+      const curr = profileRef.current.enabledModules ?? [];
       const next = curr.includes(moduleId)
         ? curr.filter((m) => m !== moduleId)
         : [...curr, moduleId];
-      updateProfilePatch({ enabledModules: next });
+      return updateProfilePatch({ enabledModules: next });
     },
     [updateProfilePatch]
   );
 
   const toggleWeeklyResetStep = useCallback(
-    (stepId: string) => {
-      const curr = profileRef.current.weeklyResetDoneIds;
+    (stepId: string): Promise<boolean> => {
+      const curr = profileRef.current.weeklyResetDoneIds ?? [];
       const next = curr.includes(stepId)
         ? curr.filter((id) => id !== stepId)
         : [...curr, stepId];
-      updateProfilePatch({ weeklyResetDoneIds: next });
+      return updateProfilePatch({ weeklyResetDoneIds: next });
     },
     [updateProfilePatch]
   );
@@ -1043,10 +1096,12 @@ export function useOrynWorkspace(
     async (habitId: string, iso: string, modeCycle: 'toggle' | 'tri' = 'toggle') => {
       const target = habitsRef.current.find((h) => h.id === habitId);
       if (!target) return false;
-      const done = target.completedDates.includes(iso);
-      const missed = (target.missedDates ?? []).includes(iso);
-      let nextDone = target.completedDates.filter((d) => d !== iso);
-      let nextMissed = (target.missedDates ?? []).filter((d) => d !== iso);
+      const completed = target.completedDates ?? [];
+      const missedList = target.missedDates ?? [];
+      const done = completed.includes(iso);
+      const missed = missedList.includes(iso);
+      let nextDone = completed.filter((d) => d !== iso);
+      let nextMissed = missedList.filter((d) => d !== iso);
 
       if (modeCycle === 'tri') {
         if (!done && !missed) nextDone = [...nextDone, iso].sort().slice(-120);
@@ -1116,11 +1171,13 @@ export function useOrynWorkspace(
   const createProject = useCallback(
     async (input: Omit<ProjectOrGoal, 'id' | 'ownerId'>) => {
       const id = generateSafeId('proj');
+      const steps = Array.isArray(input.actionSteps) ? input.actionSteps : [];
       const project: ProjectOrGoal = {
         ...input,
+        actionSteps: steps,
         id,
         ownerId,
-        actionStepIds: input.actionSteps.map((_, idx) => `${id}-step-${idx + 1}`),
+        actionStepIds: steps.map((_, idx) => `${id}-step-${idx + 1}`),
         completedActionStepIds: input.completedActionStepIds ?? [],
       };
       return runMutation({
@@ -1530,14 +1587,16 @@ export function useOrynWorkspace(
         vaultRef.current = updated;
         return updated;
       });
-      if (mode !== 'cloud') return true;
+      if (modeRef.current !== 'cloud') return true;
       if (debounced) {
         scheduleVaultSave(next);
         return true;
       }
       pendingVaultMapRef.current.delete(next.id);
+      const activeUid = userRef.current?.uid ?? ownerId;
       return runMutation({
         opId: `vlt_upd:${next.id}`,
+        extraClearOpIds: [`vault_save:${next.id}`],
         label: `Update “${next.title}”`,
         rollback: () => {
           if (!prev) return;
@@ -1547,10 +1606,10 @@ export function useOrynWorkspace(
             return restored;
           });
         },
-        cloudCall: () => upsertOsDoc(ownerId, 'vault', next, false),
+        cloudCall: () => upsertOsDoc(activeUid, 'vault', next, false),
       });
     },
-    [mode, ownerId, scheduleVaultSave, runMutation]
+    [ownerId, scheduleVaultSave, runMutation]
   );
 
   const deleteVaultEntry = useCallback(
@@ -1723,7 +1782,15 @@ export function useOrynWorkspace(
           if (importMode === 'merge') {
             onProgress({ phase: 'staging', completed: 0, total: 1, failedChunks: 0, message: 'Merging non-conflicting records…' });
             const res = await executeCloudSafeMerge({ uid: user.uid, bundle, remoteIds });
-            const fresh = await ensureCloudOsWorkspace(user.uid, profile.displayName, user.email);
+            const fresh = await ensureCloudOsWorkspace(user.uid, profileRef.current.displayName, user.email);
+            tasksRef.current = fresh.tasks;
+            habitsRef.current = fresh.habits;
+            projectsRef.current = fresh.projects;
+            coursesRef.current = fresh.courses;
+            clientsRef.current = fresh.clients;
+            financeRef.current = fresh.finance;
+            vaultRef.current = fresh.vault;
+            eventsRef.current = fresh.events;
             setTasks(fresh.tasks);
             setHabits(fresh.habits);
             setProjects(fresh.projects);
@@ -1748,7 +1815,7 @@ export function useOrynWorkspace(
           const res = await executeCloudStagedReplace({
             uid: user.uid,
             bundle,
-            profile,
+            profile: profileRef.current,
             onProgress: (p) =>
               onProgress({
                 phase: p.phase,
@@ -1760,7 +1827,16 @@ export function useOrynWorkspace(
           });
           setPendingCleanup(res.remainingStale);
           if (res.ok) {
-            const fresh = await ensureCloudOsWorkspace(user.uid, profile.displayName, user.email);
+            const fresh = await ensureCloudOsWorkspace(user.uid, profileRef.current.displayName, user.email);
+            profileRef.current = fresh.profile;
+            tasksRef.current = fresh.tasks;
+            habitsRef.current = fresh.habits;
+            projectsRef.current = fresh.projects;
+            coursesRef.current = fresh.courses;
+            clientsRef.current = fresh.clients;
+            financeRef.current = fresh.finance;
+            vaultRef.current = fresh.vault;
+            eventsRef.current = fresh.events;
             setProfile(fresh.profile);
             setTasks(fresh.tasks);
             setHabits(fresh.habits);
@@ -1788,35 +1864,89 @@ export function useOrynWorkspace(
       // Preview mode
       const stamp = <T extends { ownerId: string }>(arr: T[]) => arr.map((x) => ({ ...x, ownerId: 'preview' }));
       if (importMode === 'replace') {
-        setTasks(stamp(bundle.tasks));
-        setHabits(stamp(bundle.habits));
-        setProjects(stamp(bundle.projects));
-        setCourses(stamp(bundle.courses));
-        setClients(stamp(bundle.clients));
-        setFinance(stamp(bundle.finance));
-        setVault(stamp(bundle.vault));
-        setEvents(stamp(bundle.events));
-        if (bundle.profile) setProfile((p) => ({ ...p, ...bundle.profile }));
+        const nextTasks = stamp(bundle.tasks);
+        const nextHabits = stamp(bundle.habits);
+        const nextProjects = stamp(bundle.projects);
+        const nextCourses = stamp(bundle.courses);
+        const nextClients = stamp(bundle.clients);
+        const nextFinance = stamp(bundle.finance);
+        const nextVault = stamp(bundle.vault);
+        const nextEvents = stamp(bundle.events);
+        tasksRef.current = nextTasks;
+        habitsRef.current = nextHabits;
+        projectsRef.current = nextProjects;
+        coursesRef.current = nextCourses;
+        clientsRef.current = nextClients;
+        financeRef.current = nextFinance;
+        vaultRef.current = nextVault;
+        eventsRef.current = nextEvents;
+        setTasks(nextTasks);
+        setHabits(nextHabits);
+        setProjects(nextProjects);
+        setCourses(nextCourses);
+        setClients(nextClients);
+        setFinance(nextFinance);
+        setVault(nextVault);
+        setEvents(nextEvents);
+        if (bundle.profile) {
+          setProfile((p) => {
+            const nextProf = { ...p, ...bundle.profile };
+            profileRef.current = nextProf;
+            return nextProf;
+          });
+        }
         const total = OS_COLLECTIONS.reduce((s, c) => s + bundle[c].length, 0);
         onProgress({ phase: 'done', completed: 1, total: 1, failedChunks: 0, message: `Replaced preview with ${total} records.` });
         pushToast(`Replaced preview with ${total} records.`, 'positive');
       } else {
-        const tP = partitionMergeRecords(stamp(bundle.tasks), new Set(tasks.map((x) => x.id)));
-        const hP = partitionMergeRecords(stamp(bundle.habits), new Set(habits.map((x) => x.id)));
-        const pP = partitionMergeRecords(stamp(bundle.projects), new Set(projects.map((x) => x.id)));
-        const cP = partitionMergeRecords(stamp(bundle.courses), new Set(courses.map((x) => x.id)));
-        const clP = partitionMergeRecords(stamp(bundle.clients), new Set(clients.map((x) => x.id)));
-        const fP = partitionMergeRecords(stamp(bundle.finance), new Set(finance.map((x) => x.id)));
-        const vP = partitionMergeRecords(stamp(bundle.vault), new Set(vault.map((x) => x.id)));
-        const eP = partitionMergeRecords(stamp(bundle.events), new Set(events.map((x) => x.id)));
-        setTasks((prev) => mergeRecordsById(prev, tP.toWrite));
-        setHabits((prev) => mergeRecordsById(prev, hP.toWrite));
-        setProjects((prev) => mergeRecordsById(prev, pP.toWrite));
-        setCourses((prev) => mergeRecordsById(prev, cP.toWrite));
-        setClients((prev) => mergeRecordsById(prev, clP.toWrite));
-        setFinance((prev) => mergeRecordsById(prev, fP.toWrite));
-        setVault((prev) => mergeRecordsById(prev, vP.toWrite));
-        setEvents((prev) => mergeRecordsById(prev, eP.toWrite));
+        const tP = partitionMergeRecords(stamp(bundle.tasks), new Set(tasksRef.current.map((x) => x.id)));
+        const hP = partitionMergeRecords(stamp(bundle.habits), new Set(habitsRef.current.map((x) => x.id)));
+        const pP = partitionMergeRecords(stamp(bundle.projects), new Set(projectsRef.current.map((x) => x.id)));
+        const cP = partitionMergeRecords(stamp(bundle.courses), new Set(coursesRef.current.map((x) => x.id)));
+        const clP = partitionMergeRecords(stamp(bundle.clients), new Set(clientsRef.current.map((x) => x.id)));
+        const fP = partitionMergeRecords(stamp(bundle.finance), new Set(financeRef.current.map((x) => x.id)));
+        const vP = partitionMergeRecords(stamp(bundle.vault), new Set(vaultRef.current.map((x) => x.id)));
+        const eP = partitionMergeRecords(stamp(bundle.events), new Set(eventsRef.current.map((x) => x.id)));
+        setTasks((prev) => {
+          const next = mergeRecordsById(prev, tP.toWrite);
+          tasksRef.current = next;
+          return next;
+        });
+        setHabits((prev) => {
+          const next = mergeRecordsById(prev, hP.toWrite);
+          habitsRef.current = next;
+          return next;
+        });
+        setProjects((prev) => {
+          const next = mergeRecordsById(prev, pP.toWrite);
+          projectsRef.current = next;
+          return next;
+        });
+        setCourses((prev) => {
+          const next = mergeRecordsById(prev, cP.toWrite);
+          coursesRef.current = next;
+          return next;
+        });
+        setClients((prev) => {
+          const next = mergeRecordsById(prev, clP.toWrite);
+          clientsRef.current = next;
+          return next;
+        });
+        setFinance((prev) => {
+          const next = mergeRecordsById(prev, fP.toWrite);
+          financeRef.current = next;
+          return next;
+        });
+        setVault((prev) => {
+          const next = mergeRecordsById(prev, vP.toWrite);
+          vaultRef.current = next;
+          return next;
+        });
+        setEvents((prev) => {
+          const next = mergeRecordsById(prev, eP.toWrite);
+          eventsRef.current = next;
+          return next;
+        });
         const written =
           tP.toWrite.length + hP.toWrite.length + pP.toWrite.length + cP.toWrite.length +
           clP.toWrite.length + fP.toWrite.length + vP.toWrite.length + eP.toWrite.length;
@@ -1828,7 +1958,7 @@ export function useOrynWorkspace(
       }
       return true;
     },
-    [mode, user, profile, tasks, habits, projects, courses, clients, finance, vault, events, flushPendingSaves, scanRemoteConflicts, formatErr, pushToast]
+    [mode, user, flushPendingSaves, scanRemoteConflicts, formatErr, pushToast]
   );
 
   const retryStaleCleanup = useCallback(async () => {
@@ -1847,14 +1977,46 @@ export function useOrynWorkspace(
           pushToast(`All ${res.skippedCount} starter records are already present.`, 'neutral');
           return;
         }
-        setTasks((p) => mergeRecordsById(p, res.added.tasks as TaskItem[]));
-        setHabits((p) => mergeRecordsById(p, res.added.habits as HabitItem[]));
-        setProjects((p) => mergeRecordsById(p, res.added.projects as ProjectOrGoal[]));
-        setCourses((p) => mergeRecordsById(p, res.added.courses as StudentCourse[]));
-        setClients((p) => mergeRecordsById(p, res.added.clients as AgencyClient[]));
-        setFinance((p) => mergeRecordsById(p, res.added.finance as FinanceEntry[]));
-        setVault((p) => mergeRecordsById(p, res.added.vault as VaultEntry[]));
-        setEvents((p) => mergeRecordsById(p, res.added.events as OsCalendarEvent[]));
+        setTasks((p) => {
+          const next = mergeRecordsById(p, res.added.tasks as TaskItem[]);
+          tasksRef.current = next;
+          return next;
+        });
+        setHabits((p) => {
+          const next = mergeRecordsById(p, res.added.habits as HabitItem[]);
+          habitsRef.current = next;
+          return next;
+        });
+        setProjects((p) => {
+          const next = mergeRecordsById(p, res.added.projects as ProjectOrGoal[]);
+          projectsRef.current = next;
+          return next;
+        });
+        setCourses((p) => {
+          const next = mergeRecordsById(p, res.added.courses as StudentCourse[]);
+          coursesRef.current = next;
+          return next;
+        });
+        setClients((p) => {
+          const next = mergeRecordsById(p, res.added.clients as AgencyClient[]);
+          clientsRef.current = next;
+          return next;
+        });
+        setFinance((p) => {
+          const next = mergeRecordsById(p, res.added.finance as FinanceEntry[]);
+          financeRef.current = next;
+          return next;
+        });
+        setVault((p) => {
+          const next = mergeRecordsById(p, res.added.vault as VaultEntry[]);
+          vaultRef.current = next;
+          return next;
+        });
+        setEvents((p) => {
+          const next = mergeRecordsById(p, res.added.events as OsCalendarEvent[]);
+          eventsRef.current = next;
+          return next;
+        });
         pushToast(`Added ${res.createdCount} starter record(s).`, 'positive');
       } catch (err) {
         pushToast(formatErr(err, 'Failed to seed starter data.'), 'danger');
@@ -1863,14 +2025,14 @@ export function useOrynWorkspace(
     }
 
     const starter = createStarterOsWorkspace('preview');
-    const tAdd = partitionMergeRecords(starter.tasks, new Set(tasks.map((x) => x.id)));
-    const hAdd = partitionMergeRecords(starter.habits, new Set(habits.map((x) => x.id)));
-    const pAdd = partitionMergeRecords(starter.projects, new Set(projects.map((x) => x.id)));
-    const cAdd = partitionMergeRecords(starter.courses, new Set(courses.map((x) => x.id)));
-    const clAdd = partitionMergeRecords(starter.clients, new Set(clients.map((x) => x.id)));
-    const fAdd = partitionMergeRecords(starter.finance, new Set(finance.map((x) => x.id)));
-    const vAdd = partitionMergeRecords(starter.vault, new Set(vault.map((x) => x.id)));
-    const eAdd = partitionMergeRecords(starter.events, new Set(events.map((x) => x.id)));
+    const tAdd = partitionMergeRecords(starter.tasks, new Set(tasksRef.current.map((x) => x.id)));
+    const hAdd = partitionMergeRecords(starter.habits, new Set(habitsRef.current.map((x) => x.id)));
+    const pAdd = partitionMergeRecords(starter.projects, new Set(projectsRef.current.map((x) => x.id)));
+    const cAdd = partitionMergeRecords(starter.courses, new Set(coursesRef.current.map((x) => x.id)));
+    const clAdd = partitionMergeRecords(starter.clients, new Set(clientsRef.current.map((x) => x.id)));
+    const fAdd = partitionMergeRecords(starter.finance, new Set(financeRef.current.map((x) => x.id)));
+    const vAdd = partitionMergeRecords(starter.vault, new Set(vaultRef.current.map((x) => x.id)));
+    const eAdd = partitionMergeRecords(starter.events, new Set(eventsRef.current.map((x) => x.id)));
     const totalAdded =
       tAdd.toWrite.length + hAdd.toWrite.length + pAdd.toWrite.length + cAdd.toWrite.length +
       clAdd.toWrite.length + fAdd.toWrite.length + vAdd.toWrite.length + eAdd.toWrite.length;
@@ -1881,16 +2043,48 @@ export function useOrynWorkspace(
       pushToast(`All ${totalSkipped} starter records are already present.`, 'neutral');
       return;
     }
-    setTasks((p) => mergeRecordsById(p, tAdd.toWrite));
-    setHabits((p) => mergeRecordsById(p, hAdd.toWrite));
-    setProjects((p) => mergeRecordsById(p, pAdd.toWrite));
-    setCourses((p) => mergeRecordsById(p, cAdd.toWrite));
-    setClients((p) => mergeRecordsById(p, clAdd.toWrite));
-    setFinance((p) => mergeRecordsById(p, fAdd.toWrite));
-    setVault((p) => mergeRecordsById(p, vAdd.toWrite));
-    setEvents((p) => mergeRecordsById(p, eAdd.toWrite));
+    setTasks((p) => {
+      const next = mergeRecordsById(p, tAdd.toWrite);
+      tasksRef.current = next;
+      return next;
+    });
+    setHabits((p) => {
+      const next = mergeRecordsById(p, hAdd.toWrite);
+      habitsRef.current = next;
+      return next;
+    });
+    setProjects((p) => {
+      const next = mergeRecordsById(p, pAdd.toWrite);
+      projectsRef.current = next;
+      return next;
+    });
+    setCourses((p) => {
+      const next = mergeRecordsById(p, cAdd.toWrite);
+      coursesRef.current = next;
+      return next;
+    });
+    setClients((p) => {
+      const next = mergeRecordsById(p, clAdd.toWrite);
+      clientsRef.current = next;
+      return next;
+    });
+    setFinance((p) => {
+      const next = mergeRecordsById(p, fAdd.toWrite);
+      financeRef.current = next;
+      return next;
+    });
+    setVault((p) => {
+      const next = mergeRecordsById(p, vAdd.toWrite);
+      vaultRef.current = next;
+      return next;
+    });
+    setEvents((p) => {
+      const next = mergeRecordsById(p, eAdd.toWrite);
+      eventsRef.current = next;
+      return next;
+    });
     pushToast(`Added ${totalAdded} missing starter record(s).`, 'positive');
-  }, [mode, user, tasks, habits, projects, courses, clients, finance, vault, events, formatErr, pushToast]);
+  }, [mode, user, formatErr, pushToast]);
 
   const resetPreview = useCallback(() => {
     if (previewSaveTimerRef.current) {

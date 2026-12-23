@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Activity, BarChart3, Check, ChevronDown, ChevronUp, Flame, HeartPulse, Plus, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import {
   Bar,
@@ -92,11 +92,15 @@ export function HabitsHealthView({
   lightDayActive = false,
   onToggleLightDay,
 }: HabitsHealthViewProps) {
-  const [todayIso] = useState(() => toLocalIsoDate());
+  const todayIso = toLocalIsoDate();
   const [matrixRange, setMatrixRange] = useState<MatrixRange>('14');
   const [habitOptionsOpen, setHabitOptionsOpen] = useState(false);
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [optimisticDone, setOptimisticDone] = useState<Record<string, boolean>>({});
+  const [busyCells, setBusyCells] = useState<Record<string, boolean>>({});
+  const inFlightCellsRef = useRef<Set<string>>(new Set());
+  const [habitSaving, setHabitSaving] = useState(false);
+  const [healthSaving, setHealthSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ kind: 'habit' | 'health'; id: string; title: string } | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
   const starterAction = useMemo(
@@ -155,39 +159,90 @@ export function HabitsHealthView({
 
   const handleAddHabit = async (preset?: { title: string; category: string; cue: string }) => {
     const clean = (preset?.title ?? title).trim();
-    if (!clean) return;
-    const ok = await onCreateHabit({
-      title: clean,
-      category: (preset?.category ?? category).trim() || 'Personal',
-      polarity: preset ? 'good' : polarity,
-      targetDaysPerMonth: 20,
-      completedDates: [],
-      missedDates: [],
-      scheduleDays: [1, 2, 3, 4, 5],
-      trackingStartDate: todayIso,
-      cue: (preset?.cue ?? cue).trim(),
-    });
-    if (!ok || preset) return;
-    setTitle('');
-    setCue('');
+    if (!clean || habitSaving) return;
+    setHabitSaving(true);
+    try {
+      const ok = await onCreateHabit({
+        title: clean,
+        category: (preset?.category ?? category).trim() || 'Personal',
+        polarity: preset ? 'good' : polarity,
+        targetDaysPerMonth: 20,
+        completedDates: [],
+        missedDates: [],
+        scheduleDays: [1, 2, 3, 4, 5],
+        trackingStartDate: todayIso,
+        cue: (preset?.cue ?? cue).trim(),
+      });
+      if (!ok || preset) return;
+      setTitle('');
+      setCue('');
+    } finally {
+      setHabitSaving(false);
+    }
   };
 
   const handleAddHealthLog = async () => {
     const clean = healthTitle.trim();
-    if (!clean) return;
-    const res = await onCreateVaultEntry({
-      kind: 'health',
-      title: clean,
-      body: healthBody.trim(),
-      topic: healthTopic.trim() || 'Training',
-      areaId: 'health_fitness',
-      favorite: false,
-      status: 'active',
-      createdDate: todayIso,
-    });
-    if (!res.ok) return;
-    setHealthTitle('');
-    setHealthBody('');
+    if (!clean || healthSaving) return;
+    setHealthSaving(true);
+    try {
+      const res = await onCreateVaultEntry({
+        kind: 'health',
+        title: clean,
+        body: healthBody.trim(),
+        topic: healthTopic.trim() || 'Training',
+        areaId: 'health_fitness',
+        favorite: false,
+        status: 'active',
+        createdDate: todayIso,
+      });
+      if (!res.ok) return;
+      setHealthTitle('');
+      setHealthBody('');
+    } finally {
+      setHealthSaving(false);
+    }
+  };
+
+  const handleToggleTodayCheckin = async (h: HabitItem, done: boolean) => {
+    const cellKey = `checkin:${h.id}:${todayIso}`;
+    if (inFlightCellsRef.current.has(cellKey)) return;
+    inFlightCellsRef.current.add(cellKey);
+    setBusyCells((prev) => ({ ...prev, [cellKey]: true }));
+    const nextVal = !done;
+    setOptimisticDone((prev) => ({ ...prev, [h.id]: nextVal }));
+    try {
+      await onCycleHabitDate(h.id, todayIso, 'toggle');
+    } finally {
+      inFlightCellsRef.current.delete(cellKey);
+      setBusyCells((prev) => {
+        const copy = { ...prev };
+        delete copy[cellKey];
+        return copy;
+      });
+      setOptimisticDone((prev) => {
+        const copy = { ...prev };
+        delete copy[h.id];
+        return copy;
+      });
+    }
+  };
+
+  const handleMatrixCellClick = async (habitId: string, iso: string) => {
+    const cellKey = `matrix:${habitId}:${iso}`;
+    if (inFlightCellsRef.current.has(cellKey)) return;
+    inFlightCellsRef.current.add(cellKey);
+    setBusyCells((prev) => ({ ...prev, [cellKey]: true }));
+    try {
+      await onCycleHabitDate(habitId, iso, 'tri');
+    } finally {
+      inFlightCellsRef.current.delete(cellKey);
+      setBusyCells((prev) => {
+        const copy = { ...prev };
+        delete copy[cellKey];
+        return copy;
+      });
+    }
   };
 
   return (
@@ -243,9 +298,9 @@ export function HabitsHealthView({
                     <SlidersHorizontal className="w-3.5 h-3.5" />
                     Options
                   </Button>
-                  <Button onClick={() => void handleAddHabit()} disabled={!title.trim()} className="h-10">
+                  <Button onClick={() => void handleAddHabit()} disabled={!title.trim() || habitSaving} className="h-10">
                     <Plus className="w-3.5 h-3.5" />
-                    Track Habit
+                    {habitSaving ? 'Saving…' : 'Track Habit'}
                   </Button>
                 </div>
               </div>
@@ -285,7 +340,7 @@ export function HabitsHealthView({
                       lightDayActive ? 'Light Day check-in' : "Today's check-in",
                       lightDayActive
                         ? '1 core habit shown'
-                        : `${habits.filter((h) => (h.id in optimisticDone ? optimisticDone[h.id] : h.completedDates.includes(todayIso))).length}/${habits.length} done today`,
+                        : `${habits.filter((h) => (h.id in optimisticDone ? optimisticDone[h.id] : (h.completedDates ?? []).includes(todayIso))).length}/${habits.length} done today`,
                     ]}
                   />
                   {lightDayActive && habits.length > 1 && (
@@ -296,28 +351,21 @@ export function HabitsHealthView({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                   {(lightDayActive ? habits.slice(0, 1) : habits).map((h) => {
+                    const doneDates = h.completedDates ?? [];
                     const done =
                       h.id in optimisticDone
                         ? optimisticDone[h.id]
-                        : h.completedDates.includes(todayIso);
-                    const streak = computeHabitStreak(h.completedDates, todayIso);
+                        : doneDates.includes(todayIso);
+                    const streak = computeHabitStreak(doneDates, todayIso);
+                    const isCellBusy = Boolean(busyCells[`checkin:${h.id}:${todayIso}`]);
                     return (
                       <button
                         key={h.id}
                         type="button"
-                        onClick={() => {
-                          const nextVal = !done;
-                          setOptimisticDone((prev) => ({ ...prev, [h.id]: nextVal }));
-                          void onCycleHabitDate(h.id, todayIso, 'toggle').finally(() => {
-                            setOptimisticDone((prev) => {
-                              const copy = { ...prev };
-                              delete copy[h.id];
-                              return copy;
-                            });
-                          });
-                        }}
+                        disabled={isCellBusy}
+                        onClick={() => void handleToggleTodayCheckin(h, done)}
                         className={cn(
-                          'min-h-[52px] px-4 py-3 rounded-2xl border flex items-center justify-between gap-2.5 text-left transition-[transform,colors] duration-150 active:scale-[0.98] cursor-pointer',
+                          'min-h-[52px] px-4 py-3 rounded-2xl border flex items-center justify-between gap-2.5 text-left transition-[transform,colors] duration-150 active:scale-[0.98] cursor-pointer disabled:opacity-75',
                           done
                             ? 'bg-accent text-accent-ink border-accent'
                             : 'bg-canvas text-ink border-rule hover:border-rule-strong',
@@ -354,6 +402,7 @@ export function HabitsHealthView({
                   action={
                     <Button
                       size="sm"
+                      disabled={habitSaving}
                       className="min-h-[44px] px-5 rounded-full"
                       onClick={() =>
                         void handleAddHabit({
@@ -364,7 +413,7 @@ export function HabitsHealthView({
                       }
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      {starterAction.ctaLabel}
+                      {habitSaving ? 'Saving…' : starterAction.ctaLabel}
                     </Button>
                   }
                 />
@@ -413,9 +462,10 @@ export function HabitsHealthView({
                     </thead>
                     <tbody>
                       {habits.map((h) => {
-                        const streak = computeHabitStreak(h.completedDates, todayIso);
+                        const doneDates = h.completedDates ?? [];
+                        const streak = computeHabitStreak(doneDates, todayIso);
                         const milestone = getStreakMilestone(streak);
-                        const doneSet = new Set(h.completedDates);
+                        const doneSet = new Set(doneDates);
                         const missedSet = new Set(h.missedDates ?? []);
                         return (
                           <tr key={h.id}>
@@ -436,14 +486,16 @@ export function HabitsHealthView({
                             {recentDays.map((iso) => {
                               const isDone = doneSet.has(iso);
                               const isMissed = missedSet.has(iso);
+                              const isCellBusy = Boolean(busyCells[`matrix:${h.id}:${iso}`]);
                               return (
                                 <td key={iso} className="text-center">
                                   <button
                                     type="button"
-                                    onClick={() => void onCycleHabitDate(h.id, iso, 'tri')}
+                                    disabled={isCellBusy}
+                                    onClick={() => void handleMatrixCellClick(h.id, iso)}
                                     aria-label={`${h.title} on ${iso}: ${isDone ? 'completed' : isMissed ? 'skipped' : 'unlogged'}`}
                                     className={cn(
-                                      'w-8 h-8 rounded-lg inline-flex items-center justify-center border transition-[transform,colors] duration-150 hover:scale-[1.06] active:scale-[0.88] cursor-pointer',
+                                      'w-8 h-8 rounded-lg inline-flex items-center justify-center border transition-[transform,colors] duration-150 hover:scale-[1.06] active:scale-[0.88] cursor-pointer disabled:opacity-65',
                                       isDone
                                         ? 'bg-accent text-accent-ink border-accent'
                                         : isMissed
@@ -481,7 +533,7 @@ export function HabitsHealthView({
                           <td className="pr-4 pt-2 font-mono text-[9px] uppercase text-ink-muted">Daily %</td>
                           {recentDays.map((iso) => {
                             const doneCount = habits.filter(
-                              (h) => h.polarity === 'good' && h.completedDates.includes(iso)
+                              (h) => h.polarity === 'good' && (h.completedDates ?? []).includes(iso)
                             ).length;
                             const pct = Math.round((doneCount / goodHabitsCount) * 100);
                             return (
@@ -639,6 +691,7 @@ export function HabitsHealthView({
                 <Input
                   value={healthTitle}
                   onChange={(e) => setHealthTitle(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && void handleAddHealthLog()}
                   placeholder="Log workout, recovery check, sleep note…"
                   className="sm:col-span-6"
                 />
@@ -648,9 +701,13 @@ export function HabitsHealthView({
                   placeholder="Tag (Training, Sleep…)"
                   className="sm:col-span-3"
                 />
-                <Button onClick={() => void handleAddHealthLog()} disabled={!healthTitle.trim()} className="sm:col-span-3">
+                <Button
+                  onClick={() => void handleAddHealthLog()}
+                  disabled={!healthTitle.trim() || healthSaving}
+                  className="sm:col-span-3"
+                >
                   <Plus className="w-3.5 h-3.5" />
-                  Save Log
+                  {healthSaving ? 'Saving…' : 'Save Log'}
                 </Button>
               </div>
               <Textarea
@@ -678,7 +735,7 @@ export function HabitsHealthView({
                       >
                         <div>
                           <p className="font-mono text-[10px] uppercase text-ink-muted">
-                            {log.topic} · {log.createdDate}
+                            {log.topic || 'Health'} {log.createdDate ? `· ${log.createdDate}` : ''}
                           </p>
                           <p className="text-sm font-semibold text-ink mt-0.5">{log.title}</p>
                           {log.body && <p className="text-xs text-ink-secondary mt-1">{log.body}</p>}

@@ -215,8 +215,8 @@ export function getMonthDaysIso(year: number, monthIndexZeroBased: number): stri
   return Array.from({ length: days }, (_, i) => `${year}-${mm}-${String(i + 1).padStart(2, '0')}`);
 }
 
-export function computeHabitStreak(completedDates: string[], anchorIso: string): number {
-  const set = new Set(completedDates);
+export function computeHabitStreak(completedDates: string[] | undefined, anchorIso: string): number {
+  const set = new Set(Array.isArray(completedDates) ? completedDates : []);
   let streak = 0;
   let cursor = set.has(anchorIso) ? anchorIso : addDaysIso(anchorIso, -1);
   while (set.has(cursor)) {
@@ -246,7 +246,7 @@ export function calculateDailyProgress(
   const tasksCompletedToday = todayTasks.filter((t) => t.status === 'done').length;
   const goodHabits = habits.filter((h) => h.polarity === 'good');
   const habitsTotal = goodHabits.length;
-  const habitsCompletedToday = goodHabits.filter((h) => h.completedDates.includes(todayIso)).length;
+  const habitsCompletedToday = goodHabits.filter((h) => (h.completedDates ?? []).includes(todayIso)).length;
   const total = tasksTotalToday + habitsTotal;
   const done = tasksCompletedToday + habitsCompletedToday;
   return {
@@ -471,7 +471,8 @@ export function calculateFinanceSummary(
 }
 
 export function getProjectActionStepIds(project: ProjectOrGoal): string[] {
-  return project.actionSteps.map(
+  const steps = Array.isArray(project.actionSteps) ? project.actionSteps : [];
+  return steps.map(
     (_, idx) => project.actionStepIds?.[idx] ?? `${project.id}-step-${idx + 1}`
   );
 }
@@ -590,7 +591,7 @@ export function calculateActivityHeatmap(
   const safeDays = Math.max(7, Math.min(182, Math.floor(days)));
   const goodHabits = habits.filter((h) => h.polarity === 'good');
   const totalGoodHabits = goodHabits.length;
-  const doneSets = goodHabits.map((h) => new Set(h.completedDates));
+  const doneSets = goodHabits.map((h) => new Set(h.completedDates ?? []));
 
   const cells: ActivityHeatmapCell[] = [];
   for (let offset = safeDays - 1; offset >= 0; offset -= 1) {
@@ -698,7 +699,7 @@ export function calculateWeeklySnapshot(
     for (const h of goodHabits) {
       if (h.trackingStartDate && iso < h.trackingStartDate) continue;
       possible += 1;
-      if (h.completedDates.includes(iso)) hits += 1;
+      if ((h.completedDates ?? []).includes(iso)) hits += 1;
     }
   }
   const habitCompletionPercent = possible === 0 ? 0 : Math.round((hits / possible) * 100);

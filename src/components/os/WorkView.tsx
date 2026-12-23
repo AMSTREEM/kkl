@@ -210,6 +210,11 @@ export function WorkView({
   const [eCourseId, setECourseId] = useState('');
   const [eClientId, setEClientId] = useState('');
   const [evtError, setEvtError] = useState<string | null>(null);
+  const [projectSaving, setProjectSaving] = useState(false);
+  const [taskSaving, setTaskSaving] = useState(false);
+  const [eventSaving, setEventSaving] = useState(false);
+  const [eventDeleting, setEventDeleting] = useState(false);
+  const [savingStepProjId, setSavingStepProjId] = useState<string | null>(null);
 
   const filteredProjects = useMemo(
     () => (quarterFilter === 'all' ? projects : projects.filter((p) => p.quarter === quarterFilter)),
@@ -243,8 +248,8 @@ export function WorkView({
         .sort((a, b) => {
           if (a.status === 'done' && b.status !== 'done') return 1;
           if (b.status === 'done' && a.status !== 'done') return -1;
-          const rank = { now: 0, high: 1, normal: 2, quick: 3 };
-          return rank[a.priority] - rank[b.priority] || (a.dueDate || '9999').localeCompare(b.dueDate || '9999');
+          const rank: Record<string, number> = { now: 0, high: 1, normal: 2, quick: 3 };
+          return (rank[a.priority] ?? 2) - (rank[b.priority] ?? 2) || (a.dueDate || '9999').localeCompare(b.dueDate || '9999');
         }),
     [tasks, taskDomainFilter, taskStatusFilter, taskProjectFilter, taskQuickFilter, taskSearch, taskLayout, todayIso]
   );
@@ -288,7 +293,7 @@ export function WorkView({
     }
     const habitsMap = new Map<string, HabitItem[]>();
     for (const h of habits) {
-      for (const iso of h.completedDates) {
+      for (const iso of h.completedDates ?? []) {
         const list = habitsMap.get(iso);
         if (list) list.push(h);
         else habitsMap.set(iso, [h]);
@@ -338,6 +343,7 @@ export function WorkView({
   };
 
   const handleSaveEvent = async () => {
+    if (eventSaving || eventDeleting) return;
     const cleanTitle = eTitle.trim();
     if (!cleanTitle) {
       setEvtError('Event title is required.');
@@ -353,90 +359,111 @@ export function WorkView({
       return;
     }
     setEvtError(null);
-    const payload = {
-      title: cleanTitle,
-      notes: eNotes.trim(),
-      kind: eKind,
-      domain: eDomain,
-      date: eDate,
-      allDay: eAllDay,
-      startTime: eAllDay ? '' : eStart,
-      endTime: eAllDay ? '' : eEnd,
-      projectId: eProjectId,
-      courseId: eCourseId,
-      clientId: eClientId,
-    };
-    const ok = editingEvt
-      ? await onUpdateEvent({ ...editingEvt, ...payload })
-      : await onCreateEvent(payload);
-    if (!ok) return;
-    setEvtModalOpen(false);
+    setEventSaving(true);
+    try {
+      const payload = {
+        title: cleanTitle,
+        notes: eNotes.trim(),
+        kind: eKind,
+        domain: eDomain,
+        date: eDate,
+        allDay: eAllDay,
+        startTime: eAllDay ? '' : eStart,
+        endTime: eAllDay ? '' : eEnd,
+        projectId: eProjectId,
+        courseId: eCourseId,
+        clientId: eClientId,
+      };
+      const ok = editingEvt
+        ? await onUpdateEvent({ ...editingEvt, ...payload })
+        : await onCreateEvent(payload);
+      if (!ok) return;
+      setEvtModalOpen(false);
+    } finally {
+      setEventSaving(false);
+    }
   };
 
   const handleAddProject = async () => {
     const clean = pTitle.trim();
-    if (!clean) return;
-    const steps = pStepsText
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, 15);
-    const ok = await onCreateProject({
-      kind: pKind,
-      title: clean,
-      purpose: pPurpose.trim(),
-      successCriteria: pCriteria.trim(),
-      domain: pDomain,
-      areaId: pAreaId,
-      quarter: pQuarter,
-      status: 'in_progress',
-      actionSteps: steps,
-      dueDate: pDue,
-    });
-    if (!ok) return;
-    setPTitle('');
-    setPPurpose('');
-    setPCriteria('');
-    setPStepsText('');
-    setPDue('');
-    setProjectModalOpen(false);
+    if (!clean || projectSaving) return;
+    setProjectSaving(true);
+    try {
+      const steps = pStepsText
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 15);
+      const ok = await onCreateProject({
+        kind: pKind,
+        title: clean,
+        purpose: pPurpose.trim(),
+        successCriteria: pCriteria.trim(),
+        domain: pDomain,
+        areaId: pAreaId,
+        quarter: pQuarter,
+        status: 'in_progress',
+        actionSteps: steps,
+        dueDate: pDue,
+      });
+      if (!ok) return;
+      setPTitle('');
+      setPPurpose('');
+      setPCriteria('');
+      setPStepsText('');
+      setPDue('');
+      setProjectModalOpen(false);
+    } finally {
+      setProjectSaving(false);
+    }
   };
 
   const handleInlineAddStep = async (proj: ProjectOrGoal) => {
+    const existingSteps = proj.actionSteps ?? [];
     const raw = (inlineStepDraft[proj.id] ?? '').trim();
-    if (!raw || proj.actionSteps.length >= 25) return;
-    const existingIds = getProjectActionStepIds(proj);
-    const nextId = `${proj.id}-step-${Date.now().toString(36)}`;
-    const ok = await onUpdateProject({
-      ...proj,
-      actionSteps: [...proj.actionSteps, raw],
-      actionStepIds: [...existingIds, nextId],
-    });
-    if (!ok) return;
-    setInlineStepDraft((prev) => ({ ...prev, [proj.id]: '' }));
+    if (!raw || existingSteps.length >= 25 || savingStepProjId === proj.id) return;
+    setSavingStepProjId(proj.id);
+    try {
+      const existingIds = getProjectActionStepIds(proj);
+      const nextId = `${proj.id}-step-${Date.now().toString(36)}`;
+      const ok = await onUpdateProject({
+        ...proj,
+        actionSteps: [...existingSteps, raw],
+        actionStepIds: [...existingIds, nextId],
+      });
+      if (!ok) return;
+      setInlineStepDraft((prev) => ({ ...prev, [proj.id]: '' }));
+    } finally {
+      setSavingStepProjId(null);
+    }
   };
 
   const handleAddTask = async () => {
     const clean = quickTaskTitle.trim();
-    if (!clean) return;
-    const ok = await onCreateTask({
-      title: clean,
-      domain: quickTaskDomain,
-      status: 'todo',
-      priority: quickTaskPriority,
-      dueDate: quickTaskDue,
-      areaId:
-        quickTaskDomain === 'agency'
-          ? 'business_agency'
-          : quickTaskDomain === 'student'
-          ? 'studies'
-          : 'personal_dev',
-      projectId: quickTaskProject,
-      isExam: quickTaskExam,
-    });
-    if (!ok) return;
-    setQuickTaskTitle('');
-    setQuickTaskExam(false);
+    if (!clean || taskSaving) return;
+    setTaskSaving(true);
+    try {
+      const ok = await onCreateTask({
+        title: clean,
+        domain: quickTaskDomain,
+        status: 'todo',
+        priority: quickTaskPriority,
+        dueDate: quickTaskDue,
+        areaId:
+          quickTaskDomain === 'agency'
+            ? 'business_agency'
+            : quickTaskDomain === 'student'
+            ? 'studies'
+            : 'personal_dev',
+        projectId: quickTaskProject,
+        isExam: quickTaskExam,
+      });
+      if (!ok) return;
+      setQuickTaskTitle('');
+      setQuickTaskExam(false);
+    } finally {
+      setTaskSaving(false);
+    }
   };
 
   const commitInlineEdit = async (task: TaskItem) => {
@@ -601,9 +628,9 @@ export function WorkView({
                             <SpringProgressBar percent={progress} heightClass="h-2" />
                           </div>
 
-                          {proj.actionSteps.length > 0 && (
+                          {(proj.actionSteps ?? []).length > 0 && (
                             <ul className="mt-4 space-y-1.5">
-                              {proj.actionSteps.map((step, idx) => {
+                              {(proj.actionSteps ?? []).map((step, idx) => {
                                 const sid = stepIds[idx];
                                 const checked = (proj.completedActionStepIds ?? []).includes(sid);
                                 return (
@@ -657,7 +684,7 @@ export function WorkView({
                               variant="outline"
                               size="icon"
                               className="h-9 w-9 shrink-0 rounded-xl"
-                              disabled={!(inlineStepDraft[proj.id] ?? '').trim()}
+                              disabled={!(inlineStepDraft[proj.id] ?? '').trim() || savingStepProjId === proj.id}
                               onClick={() => void handleInlineAddStep(proj)}
                               aria-label={`Save step for ${proj.title}`}
                             >
@@ -730,9 +757,9 @@ export function WorkView({
                     <SlidersHorizontal className="w-3.5 h-3.5" />
                     Options
                   </Button>
-                  <Button onClick={() => void handleAddTask()} disabled={!quickTaskTitle.trim()} className="h-10">
+                  <Button onClick={() => void handleAddTask()} disabled={!quickTaskTitle.trim() || taskSaving} className="h-10">
                     <Plus className="w-3.5 h-3.5" />
-                    Add Task
+                    {taskSaving ? 'Adding…' : 'Add Task'}
                   </Button>
                 </div>
               </div>
@@ -1541,8 +1568,10 @@ export function WorkView({
             />
           </div>
           <DialogFooter className="mt-5">
-            <Button variant="ghost" onClick={() => setProjectModalOpen(false)}>Cancel</Button>
-            <Button onClick={() => void handleAddProject()} disabled={!pTitle.trim()}>Create</Button>
+            <Button variant="ghost" onClick={() => setProjectModalOpen(false)} disabled={projectSaving}>Cancel</Button>
+            <Button onClick={() => void handleAddProject()} disabled={!pTitle.trim() || projectSaving}>
+              {projectSaving ? 'Creating…' : 'Create'}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1648,20 +1677,29 @@ export function WorkView({
             {editingEvt ? (
               <Button
                 variant="destructiveOutline"
+                disabled={eventDeleting || eventSaving}
                 onClick={async () => {
-                  const ok = await onDeleteEvent(editingEvt.id);
-                  if (ok) setEvtModalOpen(false);
+                  if (eventDeleting || eventSaving) return;
+                  setEventDeleting(true);
+                  try {
+                    const ok = await onDeleteEvent(editingEvt.id);
+                    if (ok) setEvtModalOpen(false);
+                  } finally {
+                    setEventDeleting(false);
+                  }
                 }}
               >
-                Delete
+                {eventDeleting ? 'Deleting…' : 'Delete'}
               </Button>
             ) : (
               <span />
             )}
             <div className="flex gap-2">
-              <Button variant="ghost" onClick={() => setEvtModalOpen(false)}>Cancel</Button>
-              <Button onClick={() => void handleSaveEvent()}>
-                {editingEvt ? 'Save Event' : 'Create Event'}
+              <Button variant="ghost" onClick={() => setEvtModalOpen(false)} disabled={eventSaving || eventDeleting}>
+                Cancel
+              </Button>
+              <Button onClick={() => void handleSaveEvent()} disabled={eventSaving || eventDeleting}>
+                {eventSaving ? 'Saving…' : editingEvt ? 'Save Event' : 'Create Event'}
               </Button>
             </div>
           </DialogFooter>

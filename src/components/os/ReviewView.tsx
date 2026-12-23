@@ -53,7 +53,8 @@ export function ReviewView({
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [dismissedWeek, setDismissedWeek] = useState<string | null>(null);
   const todayIso = toLocalIsoDate();
-  const completedCount = WEEKLY_RESET_STEPS.filter((s) => doneIds.includes(s.id)).length;
+  const safeDoneIds = Array.isArray(doneIds) ? doneIds : [];
+  const completedCount = WEEKLY_RESET_STEPS.filter((s) => safeDoneIds.includes(s.id)).length;
   const pct = Math.round((completedCount / WEEKLY_RESET_STEPS.length) * 100);
   const allComplete = completedCount === WEEKLY_RESET_STEPS.length;
   const balance = useMemo(() => calculateAreaBalance(projects, tasks, events), [projects, tasks, events]);
@@ -203,7 +204,7 @@ export function ReviewView({
 
             <ul className="space-y-2.5">
               {WEEKLY_RESET_STEPS.map((step) => {
-                const checked = doneIds.includes(step.id);
+                const checked = safeDoneIds.includes(step.id);
                 return (
                   <li key={step.id}>
                     <button
