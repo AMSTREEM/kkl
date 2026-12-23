@@ -46,6 +46,11 @@ import {
   sanitizeUserLifeProfile,
 } from '../../core/lifeProfile';
 import { FEEDBACK_TONE_OPTIONS } from '../../core/feedback';
+import {
+  clearLandingSeed,
+  LandingSeed,
+  readLandingSeed,
+} from '../../lib/osLocalStore';
 import { MOTION_EASE } from '../MotionPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -110,23 +115,38 @@ const BUILD_STEPS = [
   'Saving your personal environment',
 ];
 
-function createInitialDraft(config: EnvironmentConfig): UserLifeProfile {
+function createInitialDraft(
+  config: EnvironmentConfig,
+  seed: LandingSeed | null
+): UserLifeProfile {
   const existing = sanitizeUserLifeProfile(config.userLifeProfile);
-  if (existing) {
-    return {
-      ...existing,
-      selectedAreas: [...existing.selectedAreas],
-      primaryAreas: [...existing.primaryAreas],
-      focusTags: [...existing.focusTags],
-      areaConfigs: { ...existing.areaConfigs },
-      rhythm: {
-        checkInMoments: [...existing.rhythm.checkInMoments],
-        energyWindow: existing.rhythm.energyWindow,
-      },
-      seededTemplates: [...existing.seededTemplates],
-    };
+  const base: UserLifeProfile = existing
+    ? {
+        ...existing,
+        selectedAreas: [...existing.selectedAreas],
+        primaryAreas: [...existing.primaryAreas],
+        focusTags: [...existing.focusTags],
+        areaConfigs: { ...existing.areaConfigs },
+        rhythm: {
+          checkInMoments: [...existing.rhythm.checkInMoments],
+          energyWindow: existing.rhythm.energyWindow,
+        },
+        seededTemplates: [...existing.seededTemplates],
+      }
+    : defaultUserLifeProfile();
+
+  if (!config.architectCompleted && seed) {
+    if (seed.bottleneck) {
+      base.bottleneck = seed.bottleneck;
+    }
+    if (seed.energyWindow) {
+      base.rhythm = {
+        ...base.rhythm,
+        energyWindow: seed.energyWindow,
+      };
+    }
   }
-  return defaultUserLifeProfile();
+  return base;
 }
 
 export function EnvironmentArchitectFullScreen({
@@ -141,7 +161,13 @@ export function EnvironmentArchitectFullScreen({
   initialMode = 'discover',
   onApplyEnvironment,
 }: EnvironmentArchitectFullScreenProps) {
-  const [draft, setDraft] = useState<UserLifeProfile>(() => createInitialDraft(config));
+  const [introSeed] = useState<LandingSeed | null>(() =>
+    !config.architectCompleted ? readLandingSeed() : null
+  );
+  const [overrideEditIntro, setOverrideEditIntro] = useState(false);
+  const [draft, setDraft] = useState<UserLifeProfile>(() =>
+    createInitialDraft(config, introSeed)
+  );
   const [tone, setTone] = useState<FeedbackTone>(config.feedbackTone || 'gentle');
   const [step, setStep] = useState<StepNumber>(() =>
     initialMode === 'customise' && config.userLifeProfile?.selectedAreas.length ? 6 : 1
@@ -151,6 +177,25 @@ export function EnvironmentArchitectFullScreen({
   const [buildStepIdx, setBuildStepIdx] = useState(0);
   const [buildError, setBuildError] = useState<string | null>(null);
   const [seededCount, setSeededCount] = useState(0);
+
+  const hasSeedBottleneck = Boolean(!config.architectCompleted && introSeed?.bottleneck);
+  const hasSeedEnergy = Boolean(!config.architectCompleted && introSeed?.energyWindow);
+  const introActive = hasSeedBottleneck || hasSeedEnergy;
+  const skipStep4 = hasSeedBottleneck && !overrideEditIntro;
+  const skipStep5 = hasSeedEnergy && !overrideEditIntro;
+
+  const introSummaryParts = useMemo(() => {
+    const parts: string[] = [];
+    if (hasSeedBottleneck) {
+      const label = BOTTLENECK_OPTIONS.find((o) => o.id === draft.bottleneck)?.label;
+      if (label) parts.push(label);
+    }
+    if (hasSeedEnergy) {
+      const label = ENERGY_WINDOW_OPTIONS.find((o) => o.id === draft.rhythm.energyWindow)?.label;
+      if (label) parts.push(label);
+    }
+    return parts;
+  }, [hasSeedBottleneck, hasSeedEnergy, draft.bottleneck, draft.rhythm.energyWindow]);
 
   const mountedRef = useRef(true);
   const timersRef = useRef<number[]>([]);
@@ -193,15 +238,25 @@ export function EnvironmentArchitectFullScreen({
   const newStarterCount = starterPreview.filter((i) => !existingSeedSet.has(i.key)).length;
   const secondaryModules = useMemo(() => getSecondaryModules(draft), [draft]);
 
+  const visibleSteps = useMemo<StepNumber[]>(() => {
+    const list: StepNumber[] = [1, 2, 3];
+    if (!skipStep4) list.push(4);
+    if (!skipStep5) list.push(5);
+    list.push(6);
+    return list;
+  }, [skipStep4, skipStep5]);
+
   const canBuildNow = draft.selectedAreas.length > 0 && step >= 2;
   const progressPercent = useMemo(() => {
     if (phase === 'building' || phase === 'welcome') return 100;
+    const total = visibleSteps.length;
+    const pos = Math.max(0, visibleSteps.indexOf(step));
     if (step === 3 && branchQuestions.length > 0) {
       const sub = (safeBranchIdx + 1) / branchQuestions.length;
-      return Math.round(((2 + sub) / 6) * 100);
+      return Math.round(((pos + sub) / total) * 100);
     }
-    return Math.round((step / 6) * 100);
-  }, [phase, step, safeBranchIdx, branchQuestions.length]);
+    return Math.round(((pos + 1) / total) * 100);
+  }, [phase, visibleSteps, step, safeBranchIdx, branchQuestions.length]);
 
   const toggleArea = (areaId: LifeAreaId) => {
     setDraft((prev) => {
@@ -286,17 +341,21 @@ export function EnvironmentArchitectFullScreen({
       setBranchIdx(safeBranchIdx - 1);
       return;
     }
-    if (step === 4 && branchQuestions.length > 0) {
-      setBranchIdx(branchQuestions.length - 1);
-      setStep(3);
-      return;
-    }
-    if (step === 4 && branchQuestions.length === 0) {
+    if (step === 3) {
       setStep(2);
       return;
     }
-    if (step > 1) {
-      setStep((step - 1) as StepNumber);
+    const idx = visibleSteps.indexOf(step);
+    if (idx > 0) {
+      const prevStep = visibleSteps[idx - 1];
+      if (prevStep === 3 && branchQuestions.length === 0) {
+        setStep(2);
+        return;
+      }
+      if (prevStep === 3 && branchQuestions.length > 0) {
+        setBranchIdx(branchQuestions.length - 1);
+      }
+      setStep(prevStep);
     }
   };
 
@@ -311,30 +370,27 @@ export function EnvironmentArchitectFullScreen({
       setStep(2);
       return;
     }
-    if (step === 2) {
-      if (branchQuestions.length > 0) {
+    if (step === 3 && safeBranchIdx < branchQuestions.length - 1) {
+      setBranchIdx(safeBranchIdx + 1);
+      return;
+    }
+    const idx = visibleSteps.indexOf(step);
+    if (idx >= 0 && idx < visibleSteps.length - 1) {
+      const nextStep = visibleSteps[idx + 1];
+      if (nextStep === 3 && branchQuestions.length === 0) {
+        setStep(visibleSteps[idx + 2] ?? 6);
+        return;
+      }
+      if (nextStep === 3) {
         setBranchIdx(0);
-        setStep(3);
-      } else {
-        setStep(4);
       }
-      return;
+      setStep(nextStep);
     }
-    if (step === 3) {
-      if (safeBranchIdx < branchQuestions.length - 1) {
-        setBranchIdx(safeBranchIdx + 1);
-      } else {
-        setStep(4);
-      }
-      return;
-    }
-    if (step === 4) {
-      setStep(5);
-      return;
-    }
-    if (step === 5) {
-      setStep(6);
-    }
+  };
+
+  const handleEditIntroAnswers = () => {
+    setOverrideEditIntro(true);
+    setStep(hasSeedBottleneck ? 4 : 5);
   };
 
   const handleBuildNow = async () => {
@@ -398,6 +454,7 @@ export function EnvironmentArchitectFullScreen({
         return;
       }
 
+      clearLandingSeed();
       setSeededCount(expectedSeeds);
       setBuildStepIdx(BUILD_STEPS.length);
       timersRef.current = [
@@ -417,14 +474,16 @@ export function EnvironmentArchitectFullScreen({
     else onClose();
   };
 
+  const displayStepIdx = Math.max(0, visibleSteps.indexOf(step)) + 1;
+  const displayStepTotal = visibleSteps.length;
   const stepSubtitle =
     phase === 'building'
       ? 'Building your environment'
       : phase === 'welcome'
       ? 'Ready to begin'
       : step === 3 && branchQuestions.length > 0
-      ? `Step 3 of 6 · ${activeBranch?.areaLabel || 'Details'} (${safeBranchIdx + 1}/${branchQuestions.length})`
-      : `Step ${step} of 6 · ${STEP_LABELS[step]}`;
+      ? `Step ${displayStepIdx} of ${displayStepTotal} · ${activeBranch?.areaLabel || 'Details'} (${safeBranchIdx + 1}/${branchQuestions.length})`
+      : `Step ${displayStepIdx} of ${displayStepTotal} · ${STEP_LABELS[step]}`;
 
   return (
     <AnimatePresence>
@@ -509,6 +568,21 @@ export function EnvironmentArchitectFullScreen({
           {/* Scrollable Question Canvas */}
           <main className="relative z-10 flex-1 overflow-y-auto forma-scroll px-4 sm:px-8 py-8 sm:py-12 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
             <div className="mx-auto w-full max-w-3xl">
+              {phase === 'interview' && introActive && !overrideEditIntro && introSummaryParts.length > 0 && (
+                <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rule bg-surface/85 px-4 py-2 text-xs text-ink-secondary">
+                  <p className="min-w-0 truncate">
+                    <span className="text-ink-muted">From your intro:</span>{' '}
+                    <span className="font-medium text-ink">{introSummaryParts.join(' · ')}</span>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleEditIntroAnswers}
+                    className="min-h-[36px] px-2 font-medium text-ink underline underline-offset-4 hover:opacity-75 transition-opacity cursor-pointer shrink-0"
+                  >
+                    Change
+                  </button>
+                </div>
+              )}
               <AnimatePresence mode="wait">
                 {/* STEP 1 — LIFE AREAS + FOCUS TAGS */}
                 {phase === 'interview' && step === 1 && (

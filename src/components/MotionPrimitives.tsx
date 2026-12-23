@@ -592,24 +592,40 @@ const CHAPTER_MOOD_RGB_DARK: ReadonlyArray<readonly [number, number, number]> = 
   [248, 248, 250],
 ];
 
-export type DepthEnergyMood = 'neutral' | 'early_morning' | 'afternoon' | 'late_night';
+export type DepthEnergyMood =
+  | 'neutral'
+  | 'slate_noise'
+  | 'sage_rhythm'
+  | 'warm_stone'
+  | 'dusk_pewter'
+  | 'early_morning'
+  | 'afternoon'
+  | 'late_night';
 
 const ENERGY_MOOD_RGB_LIGHT: Record<
   Exclude<DepthEnergyMood, 'neutral'>,
   readonly [number, number, number]
 > = {
-  early_morning: [120, 86, 46],
-  afternoon: [96, 82, 58],
-  late_night: [44, 58, 92],
+  slate_noise: [44, 68, 98],
+  sage_rhythm: [42, 78, 66],
+  warm_stone: [94, 80, 62],
+  dusk_pewter: [64, 62, 82],
+  early_morning: [156, 98, 36],
+  afternoon: [92, 88, 78],
+  late_night: [36, 48, 108],
 };
 
 const ENERGY_MOOD_RGB_DARK: Record<
   Exclude<DepthEnergyMood, 'neutral'>,
   readonly [number, number, number]
 > = {
-  early_morning: [248, 224, 184],
-  afternoon: [240, 228, 204],
-  late_night: [178, 202, 244],
+  slate_noise: [156, 190, 232],
+  sage_rhythm: [164, 214, 198],
+  warm_stone: [222, 206, 180],
+  dusk_pewter: [192, 188, 216],
+  early_morning: [248, 208, 146],
+  afternoon: [228, 224, 214],
+  late_night: [148, 174, 246],
 };
 
 /**
@@ -928,6 +944,43 @@ export function VisorCameraStage({
         {children(smoothProgress)}
       </div>
     </section>
+  );
+}
+
+/**
+ * Lower-third cinema subtitle with gentle word-by-word opacity reveal.
+ * Animates strictly opacity to keep 60fps calm playback and honors reduced motion.
+ */
+export function FilmSubtitleLine({
+  text,
+  className = '',
+  wordDelay = 0.045,
+}: {
+  text: string;
+  className?: string;
+  wordDelay?: number;
+}) {
+  const reduced = Boolean(useReducedMotion());
+  const words = text.split(/\s+/).filter(Boolean);
+
+  return (
+    <p className={cn('text-balance', className)} aria-label={text}>
+      {words.map((word, idx) => (
+        <motion.span
+          key={`${idx}-${word}`}
+          initial={reduced ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={
+            reduced
+              ? { duration: 0 }
+              : { duration: 0.42, delay: 0.06 + idx * wordDelay, ease: MOTION_EASE }
+          }
+          className="inline-block mr-[0.28em] last:mr-0"
+        >
+          {word}
+        </motion.span>
+      ))}
+    </p>
   );
 }
 

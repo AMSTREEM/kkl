@@ -8,23 +8,17 @@ import {
 import {
   ArrowLeft,
   ArrowRight,
-  BookOpen,
   Check,
-  CheckSquare,
-  Compass,
-  Feather,
   Moon,
-  Pause,
-  Play,
-  Sparkles,
-  Sprout,
   Sun,
   Sunrise,
-  Users,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
   DepthEnergyMood,
   DepthFieldCanvas,
+  FilmSubtitleLine,
   MOTION_EASE,
   PointerTiltCard,
   useVisorDesktopStage,
@@ -36,7 +30,6 @@ import {
   readLandingSeed,
   writeLandingSeed,
 } from '../lib/osLocalStore';
-import { Button } from './ui/button';
 import { cn } from '../lib/utils';
 
 export interface PublicLandingProps {
@@ -49,36 +42,24 @@ export interface PublicLandingProps {
   onEnterOnboardingInterview?: () => void;
 }
 
-type SceneId = 'opening' | 'beat_pull' | 'response' | 'beat_energy' | 'system' | 'portal';
+type SceneId = 'opening' | 'beat_pull' | 'response' | 'beat_energy' | 'portal';
 
-interface SceneMeta {
-  id: SceneId;
-  index: string;
-  label: string;
-  autoAdvanceable: boolean;
-}
-
-const SCENES: readonly SceneMeta[] = [
-  { id: 'opening', index: '01', label: 'Start', autoAdvanceable: true },
-  { id: 'beat_pull', index: '02', label: 'Focus', autoAdvanceable: false },
-  { id: 'response', index: '03', label: 'Response', autoAdvanceable: true },
-  { id: 'beat_energy', index: '04', label: 'Rhythm', autoAdvanceable: false },
-  { id: 'system', index: '05', label: 'System', autoAdvanceable: true },
-  { id: 'portal', index: '06', label: 'Enter', autoAdvanceable: false },
+const SCENES: ReadonlyArray<{ id: SceneId; index: string; label: string }> = [
+  { id: 'opening', index: '01', label: 'Opening' },
+  { id: 'beat_pull', index: '02', label: 'Pull' },
+  { id: 'response', index: '03', label: 'Response' },
+  { id: 'beat_energy', index: '04', label: 'Rhythm' },
+  { id: 'portal', index: '05', label: 'Portal' },
 ];
-
-const AUTO_ADVANCE_MS = 7800;
 
 interface PullChoice {
   id: LandingPullId;
   bottleneck: LandingBottleneckId;
   label: string;
   shortLabel: string;
-  description: string;
-  responseTag: string;
-  responseTitle: string;
-  responseBody: string;
-  portalSummary: string;
+  grade: DepthEnergyMood;
+  reactionLine: string;
+  subtitle: string;
 }
 
 const PULL_CHOICES: readonly PullChoice[] = [
@@ -87,44 +68,36 @@ const PULL_CHOICES: readonly PullChoice[] = [
     bottleneck: 'overwhelm',
     label: 'Mental noise & overwhelm',
     shortLabel: 'Calm 3-action cap',
-    description: 'Too many open loops and long lists draining focus before I start.',
-    responseTag: 'Anti-overwhelm mode',
-    responseTitle: 'Only three priorities surface at once.',
-    responseBody: 'Everything else stays quietly tucked in your Later queue until you ask for it.',
-    portalSummary: 'Calm 3-action Overview cap with quiet Later queue',
+    grade: 'slate_noise',
+    reactionLine: 'Cooling the noise down. Only three priorities stay in sight.',
+    subtitle: 'FORMA caps your view at three priorities and tucks everything else quietly aside.',
   },
   {
     id: 'consistency',
     bottleneck: 'forgetting',
     label: 'Habit consistency',
     shortLabel: 'Gentle anchor cues',
-    description: 'Good intentions slip past when nothing nudges me at the right moment.',
-    responseTag: 'Zero-guilt rhythm',
-    responseTitle: 'Routines anchored to real moments, not alarms.',
-    responseBody: 'A quiet cue appears when it fits your day — no broken red streaks to punish you.',
-    portalSummary: 'Gentle daily anchors with soft forgiveness',
+    grade: 'sage_rhythm',
+    reactionLine: 'No red streaks, no guilt — just quiet cues at real moments.',
+    subtitle: 'Daily habits attach softly to moments you already keep, so momentum sticks.',
   },
   {
     id: 'work_life_blur',
     bottleneck: 'shifting_schedule',
     label: 'Work-life blur',
     shortLabel: 'Flexible windows',
-    description: 'Days rarely follow a rigid 9-to-5, so strict plans fall apart fast.',
-    responseTag: 'Adaptive schedule',
-    responseTitle: 'Flexible windows that bend with your real day.',
-    responseBody: 'Shift into Light Day mode with one tap and protect quiet unplugged margin.',
-    portalSummary: 'Flexible windows & one-tap Light Day toggle',
+    grade: 'warm_stone',
+    reactionLine: 'Letting the day breathe with flexible windows and protected margin.',
+    subtitle: 'Plans bend around shifting days, with one-tap Light Day mode when life gets loud.',
   },
   {
     id: 'restart',
     bottleneck: 'low_energy',
     label: 'Restarting after missed days',
     shortLabel: 'Quiet Fresh Start',
-    description: 'Coming back feels heavy once momentum breaks for a day or two.',
-    responseTag: 'Fresh Start card',
-    responseTitle: 'No backlog wall waiting when you return.',
-    responseBody: 'Unfinished items carry quietly — pick just one small step for today and continue.',
-    portalSummary: 'Calm Fresh Start card that carries items quietly',
+    grade: 'dusk_pewter',
+    reactionLine: 'No backlog wall waiting. Carry items quietly and pick just one.',
+    subtitle: 'When you step away and return, FORMA welcomes you back without judgment.',
   },
 ];
 
@@ -132,11 +105,11 @@ interface EnergyChoice {
   id: LandingEnergyWindowId;
   label: string;
   clock: string;
-  period: string;
-  description: string;
-  boundaries: string;
-  icon: typeof Sunrise;
+  grade: DepthEnergyMood;
   moodLabel: string;
+  boundaries: string;
+  subtitle: string;
+  icon: typeof Sunrise;
 }
 
 const ENERGY_CHOICES: readonly EnergyChoice[] = [
@@ -144,264 +117,246 @@ const ENERGY_CHOICES: readonly EnergyChoice[] = [
     id: 'early_morning',
     label: 'Early morning',
     clock: '06:30',
-    period: 'Dawn clarity',
-    description: 'Best thinking happens before the world wakes up.',
+    grade: 'early_morning',
+    moodLabel: 'Warm amber-gold',
     boundaries: 'Plan 06–11 · Reset 11–16 · Close 16+',
+    subtitle: 'First light brings clarity. Your morning opens calm before the noise starts.',
     icon: Sunrise,
-    moodLabel: 'Warm dawn light',
   },
   {
     id: 'afternoon',
     label: 'Afternoon',
     clock: '13:30',
-    period: 'Steady solar focus',
-    description: 'Momentum builds once the morning settles in.',
+    grade: 'afternoon',
+    moodLabel: 'Soft daylight neutral',
     boundaries: 'Plan 08–12 · Reset 12–18 · Close 18+',
+    subtitle: 'Steady daylight rhythm. Your peak focus sits right in the middle of the day.',
     icon: Sun,
-    moodLabel: 'Balanced daylight',
   },
   {
     id: 'late_night',
     label: 'Late night',
     clock: '21:30',
-    period: 'Quiet twilight flow',
-    description: 'Still evening hours unlock my deepest work.',
+    grade: 'late_night',
+    moodLabel: 'Deep indigo twilight',
     boundaries: 'Plan 10–15 · Reset 15–20 · Close 20+',
+    subtitle: 'Still twilight air. Your deepest thinking unfolds when everything else slows down.',
     icon: Moon,
-    moodLabel: 'Calm slate twilight',
   },
 ];
 
-const DESTINATIONS = [
-  {
-    id: 'overview',
-    label: 'Overview',
-    icon: Compass,
-    headline: 'Know what matters before you touch a list.',
-    note: '[[Daily Focus Brief]]',
-    contact: 'Elena Vance · Design review Thu',
-  },
-  {
-    id: 'organise',
-    label: 'Organise',
-    icon: CheckSquare,
-    headline: 'Tasks, projects, and calendar in quiet alignment.',
-    note: '[[Q2 Launch Plan]]',
-    contact: 'Marcus Chen · Sprint handoff',
-  },
-  {
-    id: 'knowledge',
-    label: 'Knowledge',
-    icon: BookOpen,
-    headline: 'Capture once. Connect ideas over time.',
-    note: '[[Systems Thinking Notes]]',
-    contact: 'Dr. Priya Nair · Research check-in',
-  },
-  {
-    id: 'create',
-    label: 'Create',
-    icon: Feather,
-    headline: 'Turn research into finished writing and work.',
-    note: '[[Essay: Calm Software]]',
-    contact: 'Samira Ali · Editorial draft',
-  },
-  {
-    id: 'growth',
-    label: 'Growth',
-    icon: Sprout,
-    headline: 'Steady rhythm without streak anxiety.',
-    note: '[[Sunday Reset Reflection]]',
-    contact: 'Coach Dan · Mobility session',
-  },
-] as const;
+const CHORD_FREQUENCIES: Record<DepthEnergyMood, readonly [number, number]> = {
+  neutral: [146.83, 220.0], // D3 + A3
+  slate_noise: [130.81, 196.0], // C3 + G3
+  sage_rhythm: [164.81, 246.94], // E3 + B3
+  warm_stone: [155.56, 233.08], // Eb3 + Bb3
+  dusk_pewter: [138.59, 207.65], // C#3 + G#3
+  early_morning: [174.61, 261.63], // F3 + C4
+  afternoon: [164.81, 246.94], // E3 + B3
+  late_night: [110.0, 164.81], // A2 + E3
+};
+
+const FILM_GRAIN_DATA_URI =
+  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E\")";
 
 const SCENE_VARIANTS = {
   enter: (direction: number) => ({
     opacity: 0,
     scale: direction >= 0 ? 0.96 : 1.04,
-    x: direction >= 0 ? 28 : -28,
   }),
   center: {
     opacity: 1,
     scale: 1,
-    x: 0,
   },
   exit: (direction: number) => ({
     opacity: 0,
     scale: direction >= 0 ? 1.06 : 0.96,
-    x: direction >= 0 ? -28 : 28,
   }),
 };
 
 /**
- * Cross-fading GPU-only atmospheric color-temperature washes driven by Beat 2 energy choice.
- * Animates strictly opacity so lighting shifts run silky smooth with zero repaints.
+ * Full-bleed atmospheric color-grade lighting layers cross-fading strictly via opacity.
  */
-function StageAtmosphere({
+function CinemaColorGrade({
   isDark,
-  mood,
+  grade,
 }: {
   isDark: boolean;
-  mood: DepthEnergyMood;
+  grade: DepthEnergyMood;
 }) {
-  const layers: Array<{ id: DepthEnergyMood; bgLight: string; bgDark: string }> = [
+  const washes: Array<{ id: DepthEnergyMood; light: string; dark: string }> = [
     {
       id: 'neutral',
-      bgLight:
-        'radial-gradient(circle at 50% 44%, rgba(20, 22, 30, 0.08), rgba(236, 236, 232, 0) 68%)',
-      bgDark:
-        'radial-gradient(circle at 50% 44%, rgba(226, 230, 240, 0.09), rgba(8, 8, 10, 0) 68%)',
+      light:
+        'radial-gradient(ellipse 85% 75% at 50% 42%, rgba(28, 30, 38, 0.08), rgba(232, 232, 228, 0) 70%)',
+      dark:
+        'radial-gradient(ellipse 85% 75% at 50% 42%, rgba(220, 224, 236, 0.11), rgba(8, 8, 10, 0) 70%)',
+    },
+    {
+      id: 'slate_noise',
+      light:
+        'radial-gradient(ellipse 90% 80% at 48% 38%, rgba(56, 98, 148, 0.24), rgba(92, 130, 174, 0.1) 48%, rgba(232, 234, 238, 0) 78%)',
+      dark:
+        'radial-gradient(ellipse 90% 80% at 48% 38%, rgba(74, 128, 192, 0.28), rgba(32, 58, 96, 0.14) 50%, rgba(8, 10, 14, 0) 78%)',
+    },
+    {
+      id: 'sage_rhythm',
+      light:
+        'radial-gradient(ellipse 90% 80% at 52% 40%, rgba(58, 126, 104, 0.22), rgba(98, 152, 134, 0.09) 48%, rgba(232, 236, 234, 0) 78%)',
+      dark:
+        'radial-gradient(ellipse 90% 80% at 52% 40%, rgba(74, 152, 126, 0.24), rgba(30, 68, 56, 0.12) 50%, rgba(8, 10, 10, 0) 78%)',
+    },
+    {
+      id: 'warm_stone',
+      light:
+        'radial-gradient(ellipse 90% 80% at 54% 40%, rgba(164, 136, 98, 0.22), rgba(196, 176, 146, 0.1) 48%, rgba(236, 234, 230, 0) 78%)',
+      dark:
+        'radial-gradient(ellipse 90% 80% at 54% 40%, rgba(186, 158, 118, 0.22), rgba(88, 72, 52, 0.12) 50%, rgba(10, 10, 8, 0) 78%)',
+    },
+    {
+      id: 'dusk_pewter',
+      light:
+        'radial-gradient(ellipse 90% 80% at 50% 44%, rgba(98, 94, 136, 0.22), rgba(132, 128, 162, 0.09) 48%, rgba(234, 234, 236, 0) 78%)',
+      dark:
+        'radial-gradient(ellipse 90% 80% at 50% 44%, rgba(122, 116, 168, 0.26), rgba(52, 48, 82, 0.13) 50%, rgba(8, 8, 12, 0) 78%)',
     },
     {
       id: 'early_morning',
-      bgLight:
-        'radial-gradient(circle at 46% 36%, rgba(228, 174, 98, 0.22), rgba(242, 224, 192, 0.08) 42%, rgba(236, 236, 232, 0) 72%)',
-      bgDark:
-        'radial-gradient(circle at 46% 36%, rgba(238, 184, 106, 0.16), rgba(140, 96, 52, 0.07) 44%, rgba(8, 8, 10, 0) 72%)',
+      light:
+        'radial-gradient(ellipse 92% 82% at 44% 34%, rgba(236, 164, 68, 0.34), rgba(246, 206, 132, 0.14) 46%, rgba(238, 234, 224, 0) 78%)',
+      dark:
+        'radial-gradient(ellipse 92% 82% at 44% 34%, rgba(244, 174, 78, 0.3), rgba(146, 86, 30, 0.14) 48%, rgba(10, 8, 6, 0) 78%)',
     },
     {
       id: 'afternoon',
-      bgLight:
-        'radial-gradient(circle at 56% 42%, rgba(196, 176, 134, 0.2), rgba(226, 222, 208, 0.08) 44%, rgba(236, 236, 232, 0) 72%)',
-      bgDark:
-        'radial-gradient(circle at 56% 42%, rgba(214, 198, 162, 0.14), rgba(120, 108, 86, 0.06) 44%, rgba(8, 8, 10, 0) 72%)',
+      light:
+        'radial-gradient(ellipse 92% 82% at 56% 36%, rgba(212, 206, 192, 0.34), rgba(234, 232, 226, 0.14) 48%, rgba(236, 236, 232, 0) 78%)',
+      dark:
+        'radial-gradient(ellipse 92% 82% at 56% 36%, rgba(226, 222, 212, 0.2), rgba(112, 108, 98, 0.1) 50%, rgba(10, 10, 10, 0) 78%)',
     },
     {
       id: 'late_night',
-      bgLight:
-        'radial-gradient(circle at 52% 48%, rgba(72, 98, 152, 0.18), rgba(92, 114, 164, 0.06) 44%, rgba(236, 236, 232, 0) 72%)',
-      bgDark:
-        'radial-gradient(circle at 52% 48%, rgba(108, 146, 224, 0.19), rgba(44, 62, 108, 0.08) 46%, rgba(8, 8, 10, 0) 74%)',
+      light:
+        'radial-gradient(ellipse 92% 82% at 52% 46%, rgba(56, 72, 168, 0.28), rgba(74, 92, 184, 0.12) 46%, rgba(228, 230, 238, 0) 78%)',
+      dark:
+        'radial-gradient(ellipse 92% 82% at 52% 46%, rgba(78, 104, 218, 0.34), rgba(34, 44, 118, 0.18) 48%, rgba(6, 6, 12, 0) 78%)',
     },
   ];
 
   return (
-    <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
-      {layers.map((layer) => {
-        const active = mood === layer.id;
-        return (
-          <div
-            key={layer.id}
-            style={{ background: isDark ? layer.bgDark : layer.bgLight }}
-            className={cn(
-              'absolute inset-0 transition-opacity duration-700 ease-out will-change-[opacity]',
-              active ? 'opacity-100' : 'opacity-0'
-            )}
-          />
-        );
-      })}
-      {/* Soft orbital reticle */}
-      <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[540px] sm:w-[780px] h-[540px] sm:h-[780px] opacity-65">
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+      {washes.map((w) => (
+        <div
+          key={w.id}
+          style={{ background: isDark ? w.dark : w.light }}
+          className={cn(
+            'absolute inset-0 transition-opacity duration-1000 ease-out will-change-[opacity]',
+            grade === w.id ? 'opacity-100' : 'opacity-0'
+          )}
+        />
+      ))}
+      {/* Subtle orbital horizon rings */}
+      <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[520px] sm:w-[760px] h-[520px] sm:h-[760px] opacity-55">
         <div className="absolute inset-0 rounded-full border border-rule/75 forma-orbit-slow" />
-        <div className="absolute inset-16 rounded-full border border-rule/80 forma-orbit-reverse" />
+        <div className="absolute inset-16 rounded-full border border-rule/75 forma-orbit-reverse" />
       </div>
     </div>
   );
 }
 
 /**
- * Interactive response scene adapting immediately to the visitor's Beat 1 selection.
+ * Minimal open-frame live response visual for Beat 1 (sits directly in the widescreen frame).
  */
-function LiveResponseCard({
+function OpenResponseVisual({
   pull,
   desktopTilt,
 }: {
   pull: PullChoice;
   desktopTilt: boolean;
 }) {
-  const [calmSwap, setCalmSwap] = useState(false);
+  const [showLater, setShowLater] = useState(false);
   const [anchors, setAnchors] = useState([true, false, true]);
   const [lightDay, setLightDay] = useState(false);
   const [pickedOne, setPickedOne] = useState(false);
 
   return (
-    <PointerTiltCard maxTiltDeg={4} disabled={!desktopTilt} className="w-full max-w-2xl mx-auto">
-      <div className="rounded-[28px] bg-surface/96 border border-rule-strong p-5 sm:p-7 space-y-5 forma-float-shadow text-left">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-            {pull.responseTag}
-          </span>
-          <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-secondary px-2.5 py-1 rounded-full bg-canvas border border-rule">
-            Live preview
-          </span>
-        </div>
-
-        <div className="space-y-1">
-          <h3 className="font-display text-xl sm:text-2xl font-semibold tracking-[-0.025em] text-ink">
-            {pull.responseTitle}
-          </h3>
-          <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
-            {pull.responseBody}
-          </p>
+    <PointerTiltCard maxTiltDeg={4} disabled={!desktopTilt} className="w-full max-w-xl mx-auto">
+      <div className="rounded-[24px] border border-rule-strong/75 bg-surface/72 px-5 sm:px-7 py-5 sm:py-6 space-y-4 text-left forma-float-shadow">
+        <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-[0.14em] text-ink-muted">
+          <span>{pull.shortLabel}</span>
+          <span>Live frame</span>
         </div>
 
         {pull.id === 'overwhelm' && (
           <div className="space-y-2.5">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {['Outline essay hook', 'Reply to Maya', 'Walk 20 min'].map((item, idx) => (
-                <div
-                  key={item}
-                  className="rounded-2xl bg-canvas border border-rule px-3.5 py-3 flex items-center gap-2"
-                >
-                  <span className="font-mono text-[10px] text-ink-muted tabular-nums">
-                    0{idx + 1}
-                  </span>
-                  <span className="text-xs font-medium text-ink truncate">{item}</span>
-                </div>
-              ))}
-            </div>
+            {['Outline opening essay', 'Reply to Maya', 'Walk 20 min'].map((item, idx) => (
+              <div
+                key={item}
+                className="flex items-center justify-between gap-3 border-b border-rule/70 pb-2.5 last:border-b-0 last:pb-0 text-sm"
+              >
+                <span className="font-mono text-[10px] text-ink-muted tabular-nums">
+                  0{idx + 1}
+                </span>
+                <span className="flex-1 text-ink font-medium truncate">{item}</span>
+                <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-ink-muted">
+                  Today
+                </span>
+              </div>
+            ))}
             <button
               type="button"
-              onClick={() => setCalmSwap((v) => !v)}
-              className="w-full min-h-[44px] rounded-2xl border border-dashed border-rule-strong bg-canvas/60 px-4 flex items-center justify-between gap-3 text-xs text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+              onClick={() => setShowLater((v) => !v)}
+              className="w-full min-h-[44px] rounded-full border border-dashed border-rule-strong/80 px-4 flex items-center justify-between text-xs text-ink-secondary hover:text-ink transition-colors cursor-pointer"
             >
-              <span>{calmSwap ? 'Showing 7 quiet items in Later' : '7 lower-priority items tucked away'}</span>
-              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-ink shrink-0">
-                {calmSwap ? 'Hide' : 'Peek'}
+              <span>
+                {showLater ? '7 quiet items waiting in Later' : '7 items tucked out of sight'}
+              </span>
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-ink">
+                {showLater ? 'Hide' : 'Peek'}
               </span>
             </button>
           </div>
         )}
 
         {pull.id === 'consistency' && (
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             {[
               { label: 'Morning walk', cue: 'After coffee' },
               { label: 'Read 20 pages', cue: 'Midday pause' },
               { label: 'Evening reset', cue: 'Before sleep' },
-            ].map((habit, idx) => {
+            ].map((item, idx) => {
               const done = anchors[idx];
               return (
                 <button
-                  key={habit.label}
+                  key={item.label}
                   type="button"
                   onClick={() =>
                     setAnchors((prev) => prev.map((v, i) => (i === idx ? !v : v)))
                   }
-                  className="w-full min-h-[48px] rounded-2xl bg-canvas border border-rule px-4 flex items-center justify-between gap-3 text-left hover:border-rule-strong transition-colors cursor-pointer"
+                  className="w-full min-h-[46px] flex items-center justify-between gap-3 border-b border-rule/60 last:border-b-0 text-left hover:opacity-85 transition-opacity cursor-pointer"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <span className="flex items-center gap-3 min-w-0">
                     <span
                       className={cn(
                         'h-5 w-5 rounded-full border flex items-center justify-center shrink-0 transition-colors',
                         done
                           ? 'bg-accent border-accent text-accent-ink'
-                          : 'border-rule-strong bg-surface'
+                          : 'border-rule-strong bg-transparent'
                       )}
                     >
                       {done && <Check className="w-3 h-3" />}
                     </span>
                     <span
                       className={cn(
-                        'text-xs sm:text-sm font-medium truncate',
+                        'text-sm font-medium truncate',
                         done ? 'text-ink-muted line-through' : 'text-ink'
                       )}
                     >
-                      {habit.label}
+                      {item.label}
                     </span>
-                  </div>
+                  </span>
                   <span className="font-mono text-[10px] text-ink-muted shrink-0">
-                    {habit.cue}
+                    {item.cue}
                   </span>
                 </button>
               );
@@ -411,20 +366,19 @@ function LiveResponseCard({
 
         {pull.id === 'work_life_blur' && (
           <div className="space-y-3">
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 gap-3 text-center">
               {[
-                { label: 'Core block', span: lightDay ? '90m light' : '3h focused' },
-                { label: 'Open margin', span: lightDay ? 'Protected' : 'Flexible' },
-                { label: 'Off-grid', span: 'After 18:00' },
+                { label: 'Core', val: lightDay ? '90m' : '3h' },
+                { label: 'Margin', val: lightDay ? 'Protected' : 'Flexible' },
+                { label: 'Off-grid', val: '18:00' },
               ].map((win) => (
-                <div
-                  key={win.label}
-                  className="rounded-2xl bg-canvas border border-rule px-3 py-3 space-y-1"
-                >
-                  <p className="font-mono text-[9px] uppercase tracking-[0.1em] text-ink-muted">
+                <div key={win.label} className="rounded-2xl border border-rule/80 bg-canvas/55 py-3 px-2">
+                  <p className="font-mono text-[9px] uppercase tracking-[0.12em] text-ink-muted">
                     {win.label}
                   </p>
-                  <p className="text-xs font-semibold text-ink">{win.span}</p>
+                  <p className="font-display text-sm sm:text-base font-semibold text-ink mt-0.5">
+                    {win.val}
+                  </p>
                 </div>
               ))}
             </div>
@@ -432,13 +386,13 @@ function LiveResponseCard({
               type="button"
               onClick={() => setLightDay((v) => !v)}
               className={cn(
-                'w-full min-h-[44px] rounded-2xl border px-4 flex items-center justify-between text-xs font-medium transition-colors cursor-pointer',
+                'w-full min-h-[44px] rounded-full border px-4 flex items-center justify-between text-xs font-medium transition-colors cursor-pointer',
                 lightDay
                   ? 'bg-accent text-accent-ink border-accent'
-                  : 'bg-canvas text-ink border-rule hover:border-rule-strong'
+                  : 'border-rule-strong/80 text-ink hover:bg-surface/90'
               )}
             >
-              <span>{lightDay ? 'Light Day active — margin protected' : 'Try Light Day mode'}</span>
+              <span>{lightDay ? 'Light Day active — margin protected' : 'Toggle Light Day'}</span>
               <span className="font-mono text-[10px] uppercase tracking-[0.1em]">
                 {lightDay ? 'On' : 'Off'}
               </span>
@@ -447,35 +401,40 @@ function LiveResponseCard({
         )}
 
         {pull.id === 'restart' && (
-          <div className="rounded-2xl bg-canvas border border-rule p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
-                From yesterday &amp; earlier
-              </p>
-              <p className="text-sm font-medium text-ink">
-                {pickedOne
-                  ? 'Send design notes moved to Today — everything else waits calmly.'
-                  : '3 unfinished items carried quietly. Pick just one for today.'}
-              </p>
-            </div>
+          <div className="space-y-3">
+            <p className="text-sm text-ink leading-relaxed">
+              {pickedOne
+                ? 'One item moved to Today. Everything else waits quietly without red warnings.'
+                : '3 unfinished items from earlier are carried softly. Choose just one step to begin.'}
+            </p>
             <button
               type="button"
               onClick={() => setPickedOne((v) => !v)}
               className={cn(
-                'min-h-[44px] px-4 rounded-full text-xs font-medium shrink-0 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer',
+                'min-h-[44px] px-5 rounded-full border text-xs font-medium inline-flex items-center gap-2 transition-colors cursor-pointer',
                 pickedOne
-                  ? 'bg-surface border border-rule-strong text-ink'
-                  : 'bg-accent text-accent-ink'
+                  ? 'bg-surface border-rule-strong text-ink'
+                  : 'bg-accent text-accent-ink border-accent'
               )}
             >
               {pickedOne && <Check className="w-3.5 h-3.5" />}
-              {pickedOne ? 'Ready for today' : 'Pick 1 for today'}
+              {pickedOne ? 'One step chosen' : 'Pick 1 for today'}
             </button>
           </div>
         )}
       </div>
     </PointerTiltCard>
   );
+}
+
+/**
+ * Minimal ambient Web Audio engine (defaults strictly muted; cleaned up completely on unmount).
+ */
+interface AmbientAudioHandle {
+  ctx: AudioContext;
+  oscA: OscillatorNode;
+  oscB: OscillatorNode;
+  masterGain: GainNode;
 }
 
 export function PublicLanding({
@@ -490,11 +449,9 @@ export function PublicLanding({
   const reduced = Boolean(useReducedMotion());
   const desktopTilt = useVisorDesktopStage();
 
-  // Initialize from any saved landingSeed so returning visitors keep their choices.
   const [initialSeed] = useState(() => readLandingSeed());
   const [sceneIndex, setSceneIndex] = useState(0);
   const [direction, setDirection] = useState(1);
-  const [autoAdvance, setAutoAdvance] = useState(!reduced);
   const [selectedPullId, setSelectedPullId] = useState<LandingPullId>(
     initialSeed?.primaryPull ?? 'overwhelm'
   );
@@ -502,65 +459,120 @@ export function PublicLanding({
   const [selectedEnergyId, setSelectedEnergyId] = useState<LandingEnergyWindowId | null>(
     initialSeed?.energyWindow ?? null
   );
-  const [focusRunning, setFocusRunning] = useState(false);
-  const [destIdx, setDestIdx] = useState(0);
   const [launchingPortal, setLaunchingPortal] = useState(false);
-  const [pageHidden, setPageHidden] = useState(
-    () => typeof document !== 'undefined' && document.hidden
-  );
+  const [soundEnabled, setSoundEnabled] = useState(false);
 
-  const beatTimerRef = useRef<number | null>(null);
   const portalTimerRef = useRef<number | null>(null);
-  const autoTimerRef = useRef<number | null>(null);
+  const audioRef = useRef<AmbientAudioHandle | null>(null);
 
-  const clearTimers = useCallback(() => {
-    if (beatTimerRef.current !== null) {
-      window.clearTimeout(beatTimerRef.current);
-      beatTimerRef.current = null;
-    }
-    if (portalTimerRef.current !== null) {
-      window.clearTimeout(portalTimerRef.current);
-      portalTimerRef.current = null;
-    }
-    if (autoTimerRef.current !== null) {
-      window.clearTimeout(autoTimerRef.current);
-      autoTimerRef.current = null;
+  const activePull =
+    PULL_CHOICES.find((c) => c.id === selectedPullId) ?? PULL_CHOICES[0];
+  const activeEnergy =
+    ENERGY_CHOICES.find((e) => e.id === selectedEnergyId) ?? ENERGY_CHOICES[1];
+  const currentScene = SCENES[sceneIndex];
+
+  // Dynamic color grade driven by viewer's choices (Beat 2 energy mood takes priority once chosen).
+  const activeGrade: DepthEnergyMood = selectedEnergyId
+    ? activeEnergy.grade
+    : hasPickedPull
+    ? activePull.grade
+    : 'neutral';
+
+  const teardownAudio = useCallback(() => {
+    const handle = audioRef.current;
+    if (!handle) return;
+    audioRef.current = null;
+    try {
+      const now = handle.ctx.currentTime;
+      handle.masterGain.gain.cancelScheduledValues(now);
+      handle.masterGain.gain.setTargetAtTime(0.0001, now, 0.04);
+      handle.oscA.stop(now + 0.12);
+      handle.oscB.stop(now + 0.12);
+      window.setTimeout(() => {
+        void handle.ctx.close().catch(() => {});
+      }, 160);
+    } catch {
+      try {
+        void handle.ctx.close().catch(() => {});
+      } catch {
+        // ignore close errors
+      }
     }
   }, []);
 
-  // Ensure no scroll-snap class remains on documentElement while the cinema stage is mounted.
+  // Ensure no scroll-snap lingers and clean up all timers & audio nodes on unmount.
   useEffect(() => {
     const root = document.documentElement;
     root.classList.remove('forma-landing-snap');
     root.style.scrollSnapType = '';
     return () => {
-      clearTimers();
+      if (portalTimerRef.current !== null) {
+        window.clearTimeout(portalTimerRef.current);
+        portalTimerRef.current = null;
+      }
+      teardownAudio();
     };
-  }, [clearTimers]);
+  }, [teardownAudio]);
 
-  // Pause auto-advance cleanly when tab loses visibility.
+  // Smoothly shift ambient drone frequencies when color grade changes.
   useEffect(() => {
-    const onVis = () => setPageHidden(document.hidden);
-    document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
-  }, []);
+    const handle = audioRef.current;
+    if (!handle) return;
+    const [freqA, freqB] = CHORD_FREQUENCIES[activeGrade];
+    const now = handle.ctx.currentTime;
+    handle.oscA.frequency.setTargetAtTime(freqA, now, 0.45);
+    handle.oscB.frequency.setTargetAtTime(freqB, now, 0.45);
+  }, [activeGrade]);
 
-  const currentScene = SCENES[sceneIndex];
-  const effectiveAutoAdvance = autoAdvance && !reduced;
-  const activePull =
-    PULL_CHOICES.find((c) => c.id === selectedPullId) ?? PULL_CHOICES[0];
-  const activeEnergy =
-    ENERGY_CHOICES.find((e) => e.id === selectedEnergyId) ?? ENERGY_CHOICES[1];
-  const energyMood: DepthEnergyMood = selectedEnergyId ?? 'neutral';
+  const toggleSound = useCallback(() => {
+    if (soundEnabled) {
+      setSoundEnabled(false);
+      teardownAudio();
+      return;
+    }
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const oscA = ctx.createOscillator();
+      const oscB = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const masterGain = ctx.createGain();
+      const [freqA, freqB] = CHORD_FREQUENCIES[activeGrade];
+
+      oscA.type = 'sine';
+      oscB.type = 'triangle';
+      oscA.frequency.value = freqA;
+      oscB.frequency.value = freqB;
+
+      filter.type = 'lowpass';
+      filter.frequency.value = 340;
+      filter.Q.value = 0.7;
+
+      masterGain.gain.value = 0.0001;
+      oscA.connect(filter);
+      oscB.connect(filter);
+      filter.connect(masterGain);
+      masterGain.connect(ctx.destination);
+
+      oscA.start();
+      oscB.start();
+      const now = ctx.currentTime;
+      masterGain.gain.setTargetAtTime(0.032, now, 0.5);
+
+      audioRef.current = { ctx, oscA, oscB, masterGain };
+      setSoundEnabled(true);
+    } catch {
+      setSoundEnabled(false);
+    }
+  }, [activeGrade, soundEnabled, teardownAudio]);
 
   const goToScene = useCallback(
     (nextIndex: number) => {
       if (launchingPortal) return;
       const clamped = Math.max(0, Math.min(SCENES.length - 1, nextIndex));
-      if (beatTimerRef.current !== null) {
-        window.clearTimeout(beatTimerRef.current);
-        beatTimerRef.current = null;
-      }
       if (clamped === sceneIndex) return;
       setDirection(clamped > sceneIndex ? 1 : -1);
       setSceneIndex(clamped);
@@ -576,45 +588,37 @@ export function PublicLanding({
     goToScene(sceneIndex - 1);
   }, [goToScene, sceneIndex]);
 
-  const handlePickPull = useCallback(
-    (choice: PullChoice) => {
-      setSelectedPullId(choice.id);
-      setHasPickedPull(true);
-      writeLandingSeed({
-        primaryPull: choice.id,
-        bottleneck: choice.bottleneck,
-      });
-      if (beatTimerRef.current !== null) {
-        window.clearTimeout(beatTimerRef.current);
-      }
-      beatTimerRef.current = window.setTimeout(() => {
-        beatTimerRef.current = null;
-        setDirection(1);
-        setSceneIndex(2);
-      }, reduced ? 120 : 480);
-    },
-    [reduced]
-  );
+  const handlePickPull = useCallback((choice: PullChoice) => {
+    setSelectedPullId(choice.id);
+    setHasPickedPull(true);
+    writeLandingSeed({
+      primaryPull: choice.id,
+      bottleneck: choice.bottleneck,
+    });
+  }, []);
 
   const handlePickEnergy = useCallback((choice: EnergyChoice) => {
     setSelectedEnergyId(choice.id);
-    writeLandingSeed({ energyWindow: choice.id });
+    writeLandingSeed({
+      energyWindow: choice.id,
+    });
   }, []);
 
   const handlePortalLaunch = useCallback(() => {
-    // Persist effective defaults so EnvironmentArchitectFullScreen always receives a clean seed.
     writeLandingSeed({
       primaryPull: activePull.id,
       bottleneck: activePull.bottleneck,
       energyWindow: selectedEnergyId ?? undefined,
     });
+    teardownAudio();
+    setSoundEnabled(false);
+
     const enterTarget = onEnterOnboardingInterview ?? onEnterPreview;
     if (reduced) {
       enterTarget();
       return;
     }
     if (launchingPortal) return;
-    setAutoAdvance(false);
     setLaunchingPortal(true);
     portalTimerRef.current = window.setTimeout(() => {
       portalTimerRef.current = null;
@@ -629,44 +633,17 @@ export function PublicLanding({
     onEnterPreview,
     reduced,
     selectedEnergyId,
+    teardownAudio,
   ]);
 
   const handleSkipToSignIn = useCallback(() => {
-    setAutoAdvance(false);
+    teardownAudio();
+    setSoundEnabled(false);
     if (isAuthenticated) onEnterWorkspace();
     else onOpenAuth();
-  }, [isAuthenticated, onEnterWorkspace, onOpenAuth]);
+  }, [isAuthenticated, onEnterWorkspace, onOpenAuth, teardownAudio]);
 
-  // Auto-advance showcase scenes when enabled and tab is visible.
-  useEffect(() => {
-    if (autoTimerRef.current !== null) {
-      window.clearTimeout(autoTimerRef.current);
-      autoTimerRef.current = null;
-    }
-    if (
-      !effectiveAutoAdvance ||
-      pageHidden ||
-      launchingPortal ||
-      !currentScene.autoAdvanceable ||
-      sceneIndex >= SCENES.length - 1
-    ) {
-      return;
-    }
-    autoTimerRef.current = window.setTimeout(() => {
-      autoTimerRef.current = null;
-      setDirection(1);
-      setSceneIndex((prev) => Math.min(SCENES.length - 1, prev + 1));
-    }, AUTO_ADVANCE_MS);
-
-    return () => {
-      if (autoTimerRef.current !== null) {
-        window.clearTimeout(autoTimerRef.current);
-        autoTimerRef.current = null;
-      }
-    };
-  }, [currentScene.autoAdvanceable, effectiveAutoAdvance, launchingPortal, pageHidden, sceneIndex]);
-
-  // Full keyboard support: ArrowRight, ArrowLeft, and Enter (outside interactive targets).
+  // Keyboard support: ArrowRight, ArrowLeft, Enter — never auto-advances on a timer.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
@@ -704,64 +681,94 @@ export function PublicLanding({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleBack, handleNext, handlePortalLaunch, launchingPortal, sceneIndex]);
 
-  const activeDest = DESTINATIONS[destIdx];
-  const progressRunning =
-    effectiveAutoAdvance && !pageHidden && !launchingPortal && currentScene.autoAdvanceable;
+  const isPortal = currentScene.id === 'portal';
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="fixed inset-0 h-svh w-screen overflow-hidden bg-canvas text-ink flex flex-col justify-between selection:bg-accent selection:text-accent-ink">
-        {/* Atmosphere Layer 1: GPU-friendly canvas depth field + cross-fading color-temperature washes */}
-        <div className="fixed inset-0 z-0 pointer-events-none">
+      <div className="fixed inset-0 h-svh w-screen overflow-hidden bg-canvas text-ink selection:bg-accent selection:text-accent-ink">
+        {/* Continuous Ambient Camera Drift Layer (transform-only 18s breathing shot) */}
+        <motion.div
+          aria-hidden="true"
+          animate={reduced ? undefined : { scale: [1, 1.055, 1] }}
+          transition={{ duration: 18, repeat: Infinity, ease: 'easeInOut' }}
+          className="fixed inset-0 z-0 pointer-events-none origin-center will-change-transform"
+        >
           <DepthFieldCanvas
             isDark={isDark}
             moodIndex={sceneIndex}
-            energyMood={energyMood}
+            energyMood={activeGrade}
           />
-        </div>
-        <StageAtmosphere isDark={isDark} mood={energyMood} />
+          <CinemaColorGrade isDark={isDark} grade={activeGrade} />
+        </motion.div>
 
-        {/* Minimal Floating Top Chrome */}
-        <header className="relative z-20 shrink-0 h-[62px] sm:h-[68px] px-4 sm:px-8 flex items-center justify-between gap-3">
+        {/* Subtle 35mm SVG Film-Grain Overlay (GPU-safe, zero network cost) */}
+        <div
+          aria-hidden="true"
+          style={{ backgroundImage: FILM_GRAIN_DATA_URI, backgroundRepeat: 'repeat' }}
+          className={cn(
+            'pointer-events-none fixed inset-0 z-10',
+            isDark ? 'opacity-[0.055]' : 'opacity-[0.032]'
+          )}
+        />
+
+        {/* Soft lower-third cinema vignette for crisp subtitle legibility */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-x-0 bottom-0 h-[44svh] z-10"
+          style={{
+            background: isDark
+              ? 'linear-gradient(to top, rgba(6,6,8,0.68) 0%, rgba(6,6,8,0.22) 55%, rgba(6,6,8,0) 100%)'
+              : 'linear-gradient(to top, rgba(236,236,232,0.72) 0%, rgba(236,236,232,0.24) 55%, rgba(236,236,232,0) 100%)',
+          }}
+        />
+
+        {/* Top Cinema Letterbox Bar (opens slightly wider on portal via scaleY transform only) */}
+        <motion.div
+          aria-hidden="true"
+          initial={false}
+          animate={{ scaleY: isPortal ? 0.62 : 1 }}
+          transition={reduced ? { duration: 0 } : { duration: 0.9, ease: MOTION_EASE }}
+          className="pointer-events-none fixed top-0 left-0 right-0 z-30 h-[clamp(74px,11svh,104px)] bg-[#070709] origin-top will-change-transform"
+        />
+
+        {/* Bottom Cinema Letterbox Bar (opens slightly wider on portal via scaleY transform only) */}
+        <motion.div
+          aria-hidden="true"
+          initial={false}
+          animate={{ scaleY: isPortal ? 0.62 : 1 }}
+          transition={reduced ? { duration: 0 } : { duration: 0.9, ease: MOTION_EASE }}
+          className="pointer-events-none fixed bottom-0 left-0 right-0 z-30 h-[clamp(76px,11.5svh,108px)] bg-[#070709] origin-bottom will-change-transform"
+        />
+
+        {/* Minimal Top Corner Controls (inside top letterbox band) */}
+        <header className="fixed top-0 left-0 right-0 z-40 h-[46px] sm:h-[54px] px-4 sm:px-8 flex items-center justify-between text-[#f2f1ed]">
           <button
             type="button"
             onClick={() => goToScene(0)}
-            className="min-h-[44px] flex items-center gap-2.5 cursor-pointer shrink-0"
+            className="min-h-[44px] flex items-center gap-2.5 cursor-pointer shrink-0 hover:opacity-85 transition-opacity"
           >
-            <span className="h-7 w-7 rounded-full bg-accent text-accent-ink inline-flex items-center justify-center font-display text-xs font-semibold">
+            <span className="h-6 w-6 rounded-full bg-[#f2f1ed] text-[#070709] inline-flex items-center justify-center font-display text-[11px] font-semibold">
               F
             </span>
-            <span className="font-display text-sm font-semibold tracking-[0.14em] whitespace-nowrap">
+            <span className="font-display text-xs sm:text-sm font-semibold tracking-[0.18em] whitespace-nowrap">
               FORMA
             </span>
           </button>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="hidden sm:inline font-mono text-[10px] uppercase tracking-[0.16em] text-ink-muted mr-2">
-              {currentScene.index} / 0{SCENES.length} · {currentScene.label}
-            </span>
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label="Toggle theme"
-              className="h-11 w-11 rounded-full border border-rule bg-surface/90 text-ink-secondary hover:text-ink inline-flex items-center justify-center transition-colors cursor-pointer"
-            >
-              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-            <button
-              type="button"
-              onClick={handleSkipToSignIn}
-              className="min-h-[44px] px-4 rounded-full border border-rule bg-surface/90 text-xs font-medium text-ink hover:border-rule-strong transition-colors cursor-pointer whitespace-nowrap"
-            >
-              {isAuthenticated ? 'Open Workspace' : 'Sign in'}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label="Toggle theme"
+            className="h-11 w-11 rounded-full text-[#d4d3ce] hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer"
+          >
+            {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
         </header>
 
-        {/* Center Interactive Cinema Stage */}
+        {/* Widescreen Film Frame Stage */}
         <main
           style={{ perspective: desktopTilt ? '1200px' : undefined }}
-          className="relative z-10 flex-1 min-h-0 flex items-center justify-center px-4 sm:px-8 overflow-y-auto overscroll-contain"
+          className="relative z-20 h-full w-full flex flex-col justify-end px-4 sm:px-10 pt-[clamp(80px,12svh,114px)] pb-[clamp(82px,12.5svh,118px)] overflow-hidden"
         >
           <AnimatePresence mode="wait" custom={direction} initial={false}>
             <motion.div
@@ -770,520 +777,323 @@ export function PublicLanding({
               variants={SCENE_VARIANTS}
               initial="enter"
               animate={
-                launchingPortal && currentScene.id === 'portal'
-                  ? { opacity: 0, scale: 1.18, x: 0 }
+                launchingPortal && isPortal
+                  ? { opacity: 0, scale: 1.16 }
                   : 'center'
               }
               exit="exit"
               transition={
                 launchingPortal
                   ? { duration: 0.38, ease: MOTION_EASE }
-                  : { duration: 0.42, ease: MOTION_EASE }
+                  : { duration: 0.48, ease: MOTION_EASE }
               }
-              className="w-full max-w-5xl py-3 will-change-transform"
+              className="w-full max-w-4xl mx-auto h-full flex flex-col justify-between will-change-transform"
             >
               {/* SCENE 0: Opening Title Frame */}
               {currentScene.id === 'opening' && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-10 items-center">
-                  <div className="lg:col-span-7 space-y-5 text-center lg:text-left">
-                    <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-ink-muted">
-                      01 · Personal Operating Environment
-                    </p>
-                    <h1 className="font-display text-4xl sm:text-5xl xl:text-[60px] font-semibold tracking-[-0.04em] leading-[1.03] text-ink text-balance">
-                      A calmer place to think, plan, create, and grow.
-                    </h1>
-                    <p className="mx-auto lg:mx-0 max-w-lg text-sm sm:text-base text-ink-secondary leading-relaxed">
-                      Answer two quick questions and watch FORMA shape itself around how your mind
-                      actually works.
-                    </p>
-                    <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3 pt-1">
-                      <Button
-                        size="lg"
+                <>
+                  <div className="flex-1 flex flex-col items-center justify-center text-center px-2">
+                    <motion.p
+                      initial={reduced ? false : { opacity: 0 }}
+                      animate={{ opacity: 0.65 }}
+                      transition={{ duration: 0.7, ease: MOTION_EASE }}
+                      className="font-mono text-[10px] sm:text-[11px] uppercase tracking-[0.28em] text-ink-muted mb-4"
+                    >
+                      A personal operating environment
+                    </motion.p>
+                    <motion.h1
+                      initial={reduced ? false : { opacity: 0, scale: 0.96 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      transition={{ duration: 0.75, ease: MOTION_EASE }}
+                      className="font-display text-6xl sm:text-8xl lg:text-[112px] font-semibold tracking-[0.14em] leading-none text-ink pl-[0.14em]"
+                    >
+                      FORMA
+                    </motion.h1>
+                  </div>
+
+                  {/* Lower-third subtitle + minimal cue */}
+                  <div className="pb-2 sm:pb-4 text-center space-y-5 max-w-2xl mx-auto">
+                    <FilmSubtitleLine
+                      text="A calmer place to think, plan, create, and grow."
+                      className="font-display text-xl sm:text-2xl lg:text-[28px] font-medium tracking-[-0.025em] leading-snug text-ink"
+                    />
+                    <div className="flex items-center justify-center gap-3">
+                      <button
+                        type="button"
                         onClick={handleNext}
-                        className="w-full sm:w-auto min-h-[48px] rounded-full px-8 whitespace-nowrap"
+                        className="min-h-[46px] px-8 rounded-full bg-accent text-accent-ink text-sm font-medium inline-flex items-center gap-2 hover:opacity-90 transition-opacity cursor-pointer"
                       >
                         Begin
                         <ArrowRight className="w-4 h-4" />
-                      </Button>
-                      <Button
-                        size="lg"
-                        variant="outline"
-                        onClick={onEnterPreview}
-                        className="w-full sm:w-auto min-h-[48px] rounded-full px-7 bg-surface/95 whitespace-nowrap"
-                      >
-                        Explore live preview
-                      </Button>
+                      </button>
                     </div>
                   </div>
-
-                  <div className="lg:col-span-5 hidden sm:block">
-                    <PointerTiltCard maxTiltDeg={4} disabled={!desktopTilt}>
-                      <div className="rounded-[28px] bg-invert text-invert-ink p-6 space-y-5 border border-invert-rule forma-float-shadow">
-                        <div className="flex items-start justify-between gap-4">
-                          <div>
-                            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-invert-muted">
-                              Live Preview · Overview
-                            </p>
-                            <p className="font-display text-2xl font-semibold tracking-[-0.03em] mt-1">
-                              Today.
-                            </p>
-                          </div>
-                          <span className="font-mono text-xs tabular-nums px-2.5 py-1 rounded-full bg-invert-chip">
-                            68% flow
-                          </span>
-                        </div>
-
-                        <div className="rounded-2xl bg-invert-chip border border-invert-rule p-4 flex items-center justify-between gap-4">
-                          <div>
-                            <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-invert-muted">
-                              Focus Studio
-                            </p>
-                            <p className="font-display text-2xl font-semibold tabular-nums mt-0.5">
-                              {focusRunning ? '24:48' : '25:00'}
-                            </p>
-                            <p className="text-xs text-invert-muted mt-0.5">
-                              Outline quarterly essay
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setFocusRunning((v) => !v)}
-                            aria-label={
-                              focusRunning
-                                ? 'Pause preview focus session'
-                                : 'Start preview focus session'
-                            }
-                            className="min-h-[44px] px-4 rounded-full bg-surface text-ink text-xs font-medium inline-flex items-center gap-1.5 hover:bg-canvas transition-colors cursor-pointer shrink-0"
-                          >
-                            {focusRunning ? (
-                              <Pause className="w-3.5 h-3.5" />
-                            ) : (
-                              <Play className="w-3.5 h-3.5" />
-                            )}
-                            {focusRunning ? 'In flow' : 'Focus'}
-                          </button>
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-2 text-left">
-                          <div className="rounded-xl bg-invert-chip px-3 py-2.5">
-                            <p className="font-mono text-[9px] uppercase text-invert-muted">
-                              Actions
-                            </p>
-                            <p className="font-display text-sm font-semibold tabular-nums mt-0.5">
-                              3 open
-                            </p>
-                          </div>
-                          <div className="rounded-xl bg-invert-chip px-3 py-2.5">
-                            <p className="font-mono text-[9px] uppercase text-invert-muted">
-                              Habits
-                            </p>
-                            <p className="font-display text-sm font-semibold tabular-nums mt-0.5">
-                              2 / 3
-                            </p>
-                          </div>
-                          <div className="rounded-xl bg-invert-chip px-3 py-2.5">
-                            <p className="font-mono text-[9px] uppercase text-invert-muted">
-                              Inbox
-                            </p>
-                            <p className="font-display text-sm font-semibold tabular-nums mt-0.5">
-                              1 note
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    </PointerTiltCard>
-                  </div>
-                </div>
+                </>
               )}
 
               {/* SCENE 1: Beat 1 — What's pulling at you most right now? */}
               {currentScene.id === 'beat_pull' && (
-                <div className="max-w-3xl mx-auto space-y-6 text-center">
-                  <div className="space-y-2">
-                    <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted">
-                      02 · First question
-                    </p>
-                    <h2 className="font-display text-3xl sm:text-5xl font-semibold tracking-[-0.035em] leading-[1.08] text-balance">
-                      What&apos;s pulling at you most right now?
-                    </h2>
+                <>
+                  <div className="flex-1 flex flex-col items-center justify-center text-center px-2">
+                    <AnimatePresence mode="wait">
+                      <motion.div
+                        key={hasPickedPull ? activePull.id : 'unpicked'}
+                        initial={{ opacity: 0, scale: 0.98 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 1.02 }}
+                        transition={{ duration: 0.32, ease: MOTION_EASE }}
+                        className="space-y-3 max-w-xl"
+                      >
+                        <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-ink-muted">
+                          Scene 02 · First choice
+                        </p>
+                        <p className="font-display text-2xl sm:text-4xl font-medium tracking-[-0.03em] leading-tight text-ink text-balance">
+                          {hasPickedPull
+                            ? activePull.reactionLine
+                            : 'Every mind gets pulled in a different direction.'}
+                        </p>
+                      </motion.div>
+                    </AnimatePresence>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
-                    {PULL_CHOICES.map((choice) => {
-                      const active = hasPickedPull && selectedPullId === choice.id;
-                      return (
-                        <button
-                          key={choice.id}
-                          type="button"
-                          onClick={() => handlePickPull(choice)}
-                          className={cn(
-                            'min-h-[88px] rounded-[24px] border p-5 flex flex-col justify-between gap-2 transition-[transform,background-color,border-color,color] duration-200 cursor-pointer active:scale-[0.985]',
-                            active
-                              ? 'bg-invert text-invert-ink border-invert forma-float-shadow'
-                              : 'bg-surface/95 text-ink border-rule hover:border-rule-strong'
-                          )}
-                        >
-                          <div className="flex items-start justify-between gap-3">
-                            <span className="font-display text-lg font-semibold tracking-[-0.02em]">
-                              {choice.label}
-                            </span>
-                            <span
-                              className={cn(
-                                'h-5 w-5 rounded-full border inline-flex items-center justify-center shrink-0 mt-0.5',
-                                active
-                                  ? 'bg-surface text-ink border-surface'
-                                  : 'border-rule-strong'
-                              )}
-                            >
-                              {active && <Check className="w-3 h-3" />}
-                            </span>
-                          </div>
-                          <p
+                  {/* Lower-third dialogue + minimal translucent choice pills */}
+                  <div className="pb-1 sm:pb-3 text-center space-y-4">
+                    <FilmSubtitleLine
+                      text="What's pulling at you most right now?"
+                      className="font-display text-lg sm:text-2xl font-medium tracking-[-0.02em] text-ink"
+                    />
+                    <div className="flex flex-wrap items-center justify-center gap-2 max-w-2xl mx-auto">
+                      {PULL_CHOICES.map((choice) => {
+                        const active = hasPickedPull && selectedPullId === choice.id;
+                        return (
+                          <button
+                            key={choice.id}
+                            type="button"
+                            onClick={() => handlePickPull(choice)}
+                            aria-pressed={active}
                             className={cn(
-                              'text-xs sm:text-[13px] leading-relaxed',
-                              active ? 'text-invert-muted' : 'text-ink-secondary'
+                              'min-h-[44px] px-4 sm:px-5 rounded-full border text-xs sm:text-sm font-medium inline-flex items-center gap-2 transition-[background-color,border-color,color,transform] duration-200 cursor-pointer active:scale-[0.98]',
+                              active
+                                ? 'bg-accent text-accent-ink border-accent'
+                                : 'bg-surface/72 border-rule-strong/75 text-ink hover:bg-surface/92'
                             )}
                           >
-                            {choice.description}
-                          </p>
-                        </button>
-                      );
-                    })}
+                            {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                            <span>{choice.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={handleNext}
+                        className="min-h-[44px] px-7 rounded-full border border-rule-strong bg-surface/80 text-ink text-xs sm:text-sm font-medium inline-flex items-center gap-2 hover:bg-accent hover:text-accent-ink hover:border-accent transition-colors cursor-pointer"
+                      >
+                        Continue
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
-                </div>
+                </>
               )}
 
-              {/* SCENE 2: Live Response to Beat 1 */}
+              {/* SCENE 2: Live Response Demonstration */}
               {currentScene.id === 'response' && (
-                <div className="max-w-3xl mx-auto space-y-6 text-center">
-                  <div className="space-y-2">
-                    <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted">
-                      03 · Tailored to {activePull.label.toLowerCase()}
-                    </p>
-                    <h2 className="font-display text-3xl sm:text-4xl lg:text-[46px] font-semibold tracking-[-0.035em] leading-[1.08] text-balance">
-                      Here&apos;s how FORMA meets you there.
-                    </h2>
+                <>
+                  <div className="flex-1 flex flex-col items-center justify-center py-2">
+                    <OpenResponseVisual pull={activePull} desktopTilt={desktopTilt} />
                   </div>
 
-                  <LiveResponseCard pull={activePull} desktopTilt={desktopTilt} />
-
-                  <div className="pt-1">
-                    <Button
-                      size="lg"
+                  <div className="pb-1 sm:pb-3 text-center space-y-4 max-w-2xl mx-auto">
+                    <FilmSubtitleLine
+                      text={activePull.subtitle}
+                      className="font-display text-lg sm:text-2xl font-medium tracking-[-0.02em] leading-snug text-ink"
+                    />
+                    <button
+                      type="button"
                       onClick={handleNext}
-                      className="min-h-[46px] rounded-full px-7 whitespace-nowrap"
+                      className="min-h-[46px] px-7 rounded-full bg-accent text-accent-ink text-sm font-medium inline-flex items-center gap-2 hover:opacity-90 transition-opacity cursor-pointer"
                     >
-                      Set your energy rhythm
+                      Continue
                       <ArrowRight className="w-4 h-4" />
-                    </Button>
+                    </button>
                   </div>
-                </div>
+                </>
               )}
 
               {/* SCENE 3: Beat 2 — When does your mind actually wake up? */}
               {currentScene.id === 'beat_energy' && (
-                <div className="max-w-3xl mx-auto space-y-6 text-center">
-                  <div className="space-y-2">
-                    <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted">
-                      04 · Second question
-                    </p>
-                    <h2 className="font-display text-3xl sm:text-5xl font-semibold tracking-[-0.035em] leading-[1.08] text-balance">
-                      When does your mind actually wake up?
-                    </h2>
-                    <p className="text-xs sm:text-sm text-ink-secondary">
-                      Watch the room lighting and daily clock shift with your answer.
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
-                    {ENERGY_CHOICES.map((choice) => {
-                      const Icon = choice.icon;
-                      const active = selectedEnergyId === choice.id;
-                      return (
-                        <button
-                          key={choice.id}
-                          type="button"
-                          onClick={() => handlePickEnergy(choice)}
-                          className={cn(
-                            'min-h-[132px] rounded-[24px] border p-5 flex flex-col justify-between gap-4 transition-[transform,background-color,border-color,color] duration-200 cursor-pointer active:scale-[0.985]',
-                            active
-                              ? 'bg-invert text-invert-ink border-invert forma-float-shadow'
-                              : 'bg-surface/95 text-ink border-rule hover:border-rule-strong'
-                          )}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <Icon className="w-5 h-5" />
-                            <span
-                              className={cn(
-                                'font-mono text-xs tabular-nums',
-                                active ? 'text-invert-muted' : 'text-ink-muted'
-                              )}
-                            >
-                              {choice.clock}
-                            </span>
-                          </div>
-                          <div className="space-y-1">
-                            <p className="font-display text-lg font-semibold tracking-[-0.02em]">
-                              {choice.label}
-                            </p>
-                            <p
-                              className={cn(
-                                'text-xs leading-relaxed',
-                                active ? 'text-invert-muted' : 'text-ink-secondary'
-                              )}
-                            >
-                              {choice.description}
-                            </p>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Live clock & rhythm boundary preview */}
-                  <div className="rounded-[24px] bg-surface/95 border border-rule px-5 py-4 flex flex-col sm:flex-row items-center justify-between gap-4 max-w-2xl mx-auto">
-                    <div className="flex items-center gap-3">
-                      <span className="font-display text-2xl sm:text-3xl font-semibold tabular-nums text-ink">
-                        {activeEnergy.clock}
-                      </span>
-                      <div className="text-left">
-                        <p className="text-xs font-semibold text-ink">{activeEnergy.period}</p>
-                        <p className="font-mono text-[10px] text-ink-muted">
+                <>
+                  <div className="flex-1 flex flex-col items-center justify-center text-center px-2">
+                    <AnimatePresence mode="wait">
+                      <motion.div
+                        key={activeEnergy.id}
+                        initial={{ opacity: 0, scale: 0.96 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 1.04 }}
+                        transition={{ duration: 0.34, ease: MOTION_EASE }}
+                        className="space-y-2"
+                      >
+                        <p className="font-mono text-[10px] uppercase tracking-[0.24em] text-ink-muted">
+                          {activeEnergy.moodLabel}
+                        </p>
+                        <p className="font-display text-6xl sm:text-8xl font-semibold tracking-[-0.04em] leading-none tabular-nums text-ink">
+                          {activeEnergy.clock}
+                        </p>
+                        <p className="font-mono text-[11px] text-ink-secondary pt-1">
                           {activeEnergy.boundaries}
                         </p>
-                      </div>
-                    </div>
-                    <Button
-                      size="sm"
-                      onClick={handleNext}
-                      className="min-h-[44px] rounded-full px-5 whitespace-nowrap w-full sm:w-auto"
-                    >
-                      Continue
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </Button>
-                  </div>
-                </div>
-              )}
-
-              {/* SCENE 4: Five Connected Destinations */}
-              {currentScene.id === 'system' && (
-                <div className="max-w-3xl mx-auto space-y-6 text-center">
-                  <div className="space-y-2">
-                    <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted">
-                      05 · Five quiet destinations
-                    </p>
-                    <h2 className="font-display text-3xl sm:text-5xl font-semibold tracking-[-0.035em] leading-[1.08] text-balance">
-                      Everything lives where you expect it.
-                    </h2>
+                      </motion.div>
+                    </AnimatePresence>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    {DESTINATIONS.map((dest, idx) => (
-                      <button
-                        key={dest.id}
-                        type="button"
-                        onClick={() => setDestIdx(idx)}
-                        className={cn(
-                          'min-h-[44px] px-4 rounded-full border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
-                          destIdx === idx
-                            ? 'bg-accent text-accent-ink border-accent'
-                            : 'bg-surface/95 border-rule text-ink-secondary hover:text-ink hover:border-rule-strong'
-                        )}
-                      >
-                        {dest.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <PointerTiltCard maxTiltDeg={4} disabled={!desktopTilt}>
-                    <div className="rounded-[28px] bg-surface/96 border border-rule-strong p-6 sm:p-8 text-left space-y-4 forma-float-shadow">
-                      <AnimatePresence mode="wait">
-                        <motion.div
-                          key={activeDest.id}
-                          initial={{ opacity: 0, y: 8 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -8 }}
-                          transition={{ duration: 0.22, ease: MOTION_EASE }}
-                          className="space-y-4"
-                        >
-                          <div className="flex items-center gap-2.5 text-ink-muted">
-                            <activeDest.icon className="w-4 h-4" />
-                            <span className="font-mono text-[11px] uppercase tracking-[0.14em]">
-                              {activeDest.label}
-                            </span>
-                          </div>
-                          <h3 className="font-display text-xl sm:text-3xl font-semibold tracking-[-0.03em] text-ink">
-                            {activeDest.headline}
-                          </h3>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                            <div className="rounded-2xl bg-canvas border border-rule px-4 py-3 text-xs font-mono text-ink truncate">
-                              {activeDest.note}
-                            </div>
-                            <div className="rounded-2xl bg-canvas border border-rule px-4 py-3 flex items-center gap-2 text-xs text-ink-secondary truncate">
-                              <Users className="w-3.5 h-3.5 shrink-0 text-ink-muted" />
-                              <span className="truncate">{activeDest.contact}</span>
-                            </div>
-                          </div>
-                        </motion.div>
-                      </AnimatePresence>
+                  {/* Lower-third question + translucent energy pills */}
+                  <div className="pb-1 sm:pb-3 text-center space-y-4">
+                    <FilmSubtitleLine
+                      text="When does your mind actually wake up?"
+                      className="font-display text-lg sm:text-2xl font-medium tracking-[-0.02em] text-ink"
+                    />
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {ENERGY_CHOICES.map((choice) => {
+                        const Icon = choice.icon;
+                        const active = selectedEnergyId === choice.id;
+                        return (
+                          <button
+                            key={choice.id}
+                            type="button"
+                            onClick={() => handlePickEnergy(choice)}
+                            aria-pressed={active}
+                            className={cn(
+                              'min-h-[44px] px-5 rounded-full border text-xs sm:text-sm font-medium inline-flex items-center gap-2 transition-[background-color,border-color,color,transform] duration-200 cursor-pointer active:scale-[0.98]',
+                              active
+                                ? 'bg-accent text-accent-ink border-accent'
+                                : 'bg-surface/72 border-rule-strong/75 text-ink hover:bg-surface/92'
+                            )}
+                          >
+                            <Icon className="w-3.5 h-3.5 shrink-0" />
+                            <span>{choice.label}</span>
+                          </button>
+                        );
+                      })}
                     </div>
-                  </PointerTiltCard>
-                </div>
-              )}
-
-              {/* SCENE 5: Beat 3 — Finale Portal shaped by BOTH answers */}
-              {currentScene.id === 'portal' && (
-                <PointerTiltCard
-                  maxTiltDeg={4}
-                  disabled={!desktopTilt || launchingPortal}
-                  className="max-w-3xl mx-auto"
-                >
-                  <div className="rounded-[34px] bg-invert text-invert-ink border border-invert-rule p-7 sm:p-11 text-center space-y-6 forma-float-shadow">
-                    <span className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.16em] text-invert-muted">
-                      <Sparkles className="w-3.5 h-3.5" />
-                      06 · Your starting environment is ready
-                    </span>
-
-                    <h2 className="font-display text-3xl sm:text-5xl font-semibold tracking-[-0.04em] leading-[1.04] text-balance">
-                      Step inside a calmer version of your day.
-                    </h2>
-
-                    {/* Live personalized preview summary driven by both Beat 1 & Beat 2 */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left max-w-xl mx-auto">
-                      <div className="rounded-2xl bg-invert-chip border border-invert-rule p-4 space-y-1">
-                        <p className="font-mono text-[9px] uppercase tracking-[0.12em] text-invert-muted">
-                          Daily setup
-                        </p>
-                        <p className="font-display text-base font-semibold text-invert-ink">
-                          {activePull.shortLabel}
-                        </p>
-                        <p className="text-xs text-invert-muted leading-snug">
-                          {activePull.portalSummary}
-                        </p>
-                      </div>
-                      <div className="rounded-2xl bg-invert-chip border border-invert-rule p-4 space-y-1">
-                        <p className="font-mono text-[9px] uppercase tracking-[0.12em] text-invert-muted">
-                          Peak rhythm
-                        </p>
-                        <p className="font-display text-base font-semibold text-invert-ink tabular-nums">
-                          {activeEnergy.label} · {activeEnergy.clock}
-                        </p>
-                        <p className="text-xs text-invert-muted leading-snug">
-                          {activeEnergy.moodLabel} · {activeEnergy.boundaries}
-                        </p>
-                      </div>
-                    </div>
-
                     <div className="pt-1">
-                      <Button
-                        size="lg"
-                        onClick={handlePortalLaunch}
-                        disabled={launchingPortal}
-                        className="w-full sm:w-auto min-h-[50px] rounded-full px-9 bg-surface text-ink hover:bg-canvas whitespace-nowrap"
+                      <button
+                        type="button"
+                        onClick={handleNext}
+                        className="min-h-[44px] px-7 rounded-full border border-rule-strong bg-surface/80 text-ink text-xs sm:text-sm font-medium inline-flex items-center gap-2 hover:bg-accent hover:text-accent-ink hover:border-accent transition-colors cursor-pointer"
                       >
-                        Personalise &amp; Enter FORMA
+                        Continue
                         <ArrowRight className="w-4 h-4" />
-                      </Button>
+                      </button>
                     </div>
                   </div>
-                </PointerTiltCard>
+                </>
+              )}
+
+              {/* SCENE 4: Beat 3 — Finale Portal (letterbox bars open slightly wider) */}
+              {currentScene.id === 'portal' && (
+                <>
+                  <div className="flex-1 flex flex-col items-center justify-center text-center px-2 space-y-5">
+                    <p className="font-mono text-[10px] sm:text-[11px] uppercase tracking-[0.24em] text-ink-muted">
+                      {activePull.shortLabel} · {activeEnergy.label} ({activeEnergy.clock})
+                    </p>
+                    <h2 className="font-display text-4xl sm:text-6xl lg:text-[66px] font-semibold tracking-[-0.04em] leading-[1.03] text-ink text-balance max-w-3xl">
+                      Your calmer space is ready to build.
+                    </h2>
+                  </div>
+
+                  <div className="pb-2 sm:pb-4 text-center space-y-5 max-w-2xl mx-auto">
+                    <FilmSubtitleLine
+                      text="Finish your life-area setup in under two minutes — your intro choices are already saved."
+                      className="text-sm sm:text-lg text-ink-secondary leading-relaxed"
+                      wordDelay={0.03}
+                    />
+                    <button
+                      type="button"
+                      onClick={handlePortalLaunch}
+                      disabled={launchingPortal}
+                      className="min-h-[50px] px-9 rounded-full bg-accent text-accent-ink text-sm sm:text-base font-medium inline-flex items-center gap-2.5 hover:opacity-90 transition-opacity disabled:opacity-60 cursor-pointer"
+                    >
+                      Personalise &amp; Enter FORMA
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </>
               )}
             </motion.div>
           </AnimatePresence>
         </main>
 
-        {/* Minimal Bottom Reel Bar (all 44px+ hit targets) */}
-        <footer className="relative z-20 shrink-0 border-t border-rule/80 bg-canvas/92 px-4 sm:px-8 pt-1 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-          <div className="mx-auto max-w-5xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-4">
-            {/* Chapter Progress Segments */}
+        {/* Subtle Bottom Corner Controls (inside bottom letterbox band) */}
+        <footer className="fixed bottom-0 left-0 right-0 z-40 h-[46px] sm:h-[56px] px-4 sm:px-8 flex items-center justify-between gap-2 text-[#f2f1ed]">
+          {/* Left corner: Back + scene dot indicator */}
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={handleBack}
+              disabled={sceneIndex === 0}
+              aria-label="Previous scene"
+              className="min-h-[44px] min-w-[44px] rounded-full text-[#d4d3ce] hover:text-white inline-flex items-center justify-center gap-1.5 text-xs transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span className="hidden sm:inline">Back</span>
+            </button>
+
             <div
               role="tablist"
-              aria-label="Cinema scenes"
-              className="flex items-center gap-1.5 w-full sm:flex-1 sm:max-w-[260px]"
+              aria-label="Film scenes"
+              className="flex items-center gap-1"
             >
               {SCENES.map((scene, idx) => {
-                const isActive = idx === sceneIndex;
-                const isDone = idx < sceneIndex;
+                const active = idx === sceneIndex;
                 return (
                   <button
                     key={scene.id}
                     type="button"
                     role="tab"
-                    aria-selected={isActive}
+                    aria-selected={active}
                     aria-label={`Scene ${scene.index}: ${scene.label}`}
                     onClick={() => goToScene(idx)}
-                    className="flex-1 min-h-[44px] flex items-center cursor-pointer group"
+                    className="min-h-[44px] min-w-[20px] flex items-center justify-center cursor-pointer group"
                   >
-                    <span className="relative block w-full h-[3px] rounded-full bg-rule overflow-hidden">
-                      {isDone && <span className="absolute inset-0 bg-ink" />}
-                      {isActive && (
-                        <motion.span
-                          key={`${scene.id}-${progressRunning ? 'play' : 'pause'}`}
-                          initial={{ scaleX: progressRunning ? 0 : 1 }}
-                          animate={{ scaleX: 1 }}
-                          transition={
-                            progressRunning
-                              ? { duration: AUTO_ADVANCE_MS / 1000, ease: 'linear' }
-                              : { duration: 0.2 }
-                          }
-                          className="absolute inset-0 bg-ink origin-left will-change-transform"
-                        />
+                    <span
+                      className={cn(
+                        'block rounded-full transition-[transform,opacity] duration-300',
+                        active
+                          ? 'w-4 h-1.5 bg-[#f2f1ed] opacity-100'
+                          : 'w-1.5 h-1.5 bg-[#f2f1ed] opacity-35 group-hover:opacity-75'
                       )}
-                    </span>
+                    />
                   </button>
                 );
               })}
             </div>
+          </div>
 
-            {/* Playback & Navigation Controls */}
-            <div className="flex items-center justify-between sm:justify-end gap-1.5 w-full sm:w-auto shrink-0">
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleBack}
-                  disabled={sceneIndex === 0}
-                  aria-label="Previous scene"
-                  className="min-h-[44px] min-w-[44px] px-2.5 rounded-full border border-rule bg-surface/90 text-ink inline-flex items-center justify-center gap-1 text-xs font-medium hover:border-rule-strong transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                  <span className="hidden md:inline">Back</span>
-                </button>
+          {/* Right corner: Optional ambient audio toggle + Skip to sign in */}
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={toggleSound}
+              aria-label={soundEnabled ? 'Mute ambient tone' : 'Enable subtle ambient tone'}
+              aria-pressed={soundEnabled}
+              className="min-h-[44px] min-w-[44px] rounded-full text-[#d4d3ce] hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer"
+            >
+              {soundEnabled ? (
+                <Volume2 className="w-4 h-4" />
+              ) : (
+                <VolumeX className="w-4 h-4 opacity-75" />
+              )}
+            </button>
 
-                <button
-                  type="button"
-                  onClick={() => setAutoAdvance((v) => !v)}
-                  disabled={reduced}
-                  aria-label={effectiveAutoAdvance ? 'Pause auto-advance' : 'Resume auto-advance'}
-                  className="min-h-[44px] min-w-[44px] px-3 rounded-full border border-rule bg-surface/90 text-ink inline-flex items-center justify-center gap-1.5 text-xs font-medium hover:border-rule-strong transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
-                >
-                  {effectiveAutoAdvance ? (
-                    <Pause className="w-3.5 h-3.5" />
-                  ) : (
-                    <Play className="w-3.5 h-3.5" />
-                  )}
-                  <span className="hidden md:inline">{effectiveAutoAdvance ? 'Pause' : 'Play'}</span>
-                </button>
-
-                {sceneIndex < SCENES.length - 1 && (
-                  <button
-                    type="button"
-                    onClick={handleNext}
-                    aria-label="Next scene"
-                    className="min-h-[44px] min-w-[44px] rounded-full border border-rule bg-surface/90 text-ink inline-flex items-center justify-center hover:border-rule-strong transition-colors cursor-pointer"
-                  >
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={handleSkipToSignIn}
-                className="min-h-[44px] px-3 text-xs text-ink-secondary hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
-              >
-                {isAuthenticated ? 'Skip to app' : 'Skip to sign in'}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={handleSkipToSignIn}
+              className="min-h-[44px] px-2.5 sm:px-3 text-xs text-[#d4d3ce] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {isAuthenticated ? 'Skip to app' : 'Skip to sign in'}
+            </button>
           </div>
         </footer>
       </div>
