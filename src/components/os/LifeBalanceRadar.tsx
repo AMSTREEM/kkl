@@ -81,7 +81,7 @@ export function LifeBalanceRadar({ data }: { data: LifeBalanceDatum[] }) {
               key={ratio}
               points={ringPts}
               fill="none"
-              stroke="var(--forma-rule-strong)"
+              stroke="var(--input)"
               strokeDasharray="3 3"
               strokeWidth={1}
             />
@@ -96,16 +96,17 @@ export function LifeBalanceRadar({ data }: { data: LifeBalanceDatum[] }) {
               y1={CY}
               x2={p.ox.toFixed(1)}
               y2={p.oy.toFixed(1)}
-              stroke="var(--forma-rule)"
+              stroke="var(--border)"
               strokeWidth={1}
             />
             <text
               x={p.lx.toFixed(1)}
               y={(p.ly + 3).toFixed(1)}
               textAnchor={p.textAnchor}
-              fill={hoveredIdx === idx ? 'var(--forma-ink)' : 'var(--forma-ink-secondary)'}
+              fill={hoveredIdx === idx ? 'var(--foreground)' : 'var(--muted-foreground)'}
               fontSize="9.5"
               fontWeight={hoveredIdx === idx ? 600 : 400}
+              className="tabular-nums"
               style={{ fontFamily: 'var(--font-sans)' }}
             >
               {shortAreaLabel(p.area)}
@@ -113,12 +114,12 @@ export function LifeBalanceRadar({ data }: { data: LifeBalanceDatum[] }) {
           </g>
         ))}
 
-        {/* Score polygon */}
+        {/* Score polygon bound strictly to fixed Balance chart token (--chart-5) */}
         <polygon
           points={polygonPoints}
-          fill="var(--forma-chart-1)"
+          fill="var(--chart-5)"
           fillOpacity={0.22}
-          stroke="var(--forma-chart-1)"
+          stroke="var(--chart-5)"
           strokeWidth={2}
           strokeLinejoin="round"
         />
@@ -142,9 +143,9 @@ export function LifeBalanceRadar({ data }: { data: LifeBalanceDatum[] }) {
               <circle
                 cx={p.vx}
                 cy={p.vy}
-                r={isHovered ? 4.5 : 2.75}
-                fill="var(--forma-chart-1)"
-                stroke="var(--forma-surface)"
+                r={isHovered ? 4.5 : 3}
+                fill="var(--chart-5)"
+                stroke="var(--card)"
                 strokeWidth={1.5}
               />
             </g>
@@ -155,12 +156,7 @@ export function LifeBalanceRadar({ data }: { data: LifeBalanceDatum[] }) {
       {activePoint && (
         <div
           role="status"
-          className="pointer-events-none absolute top-2 right-2 rounded-[14px] border px-3 py-1.5 text-xs shadow-sm"
-          style={{
-            backgroundColor: 'var(--forma-invert-bg)',
-            borderColor: 'var(--forma-invert-rule)',
-            color: 'var(--forma-invert-ink)',
-          }}
+          className="pointer-events-none absolute top-2 right-2 rounded-md border border-border bg-foreground px-2.5 py-1 text-xs text-background shadow-sm"
         >
           <span className="font-medium">{activePoint.area}</span>
           <span className="ml-2 font-mono tabular-nums">{activePoint.score}</span>

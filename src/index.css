@@ -1,11 +1,247 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 @custom-variant dark (&:where(.dark, .dark *));
 
-@theme {
+/* Change this one hue (252) to re-theme the entire OS consistently */
+:root {
+  --brand-hue: 252;
+
+  /* ── Surfaces & Ink ─────────────────────────────────────────────── */
+  --background: oklch(0.985 0.003 var(--brand-hue));      /* App canvas */
+  --foreground: oklch(0.185 0.014 var(--brand-hue));      /* Primary text */
+  --card: oklch(1 0 0);                                   /* Raised panels */
+  --card-foreground: oklch(0.185 0.014 var(--brand-hue));
+  --popover: oklch(1 0 0);                                /* Menus, command, AI drawer */
+  --popover-foreground: oklch(0.185 0.014 var(--brand-hue));
+  --muted: oklch(0.955 0.006 var(--brand-hue));           /* Recessed slots, chips */
+  --muted-foreground: oklch(0.47 0.016 var(--brand-hue)); /* >= 4.5:1 on bg & muted */
+
+  /* ── Navigation Rail (OsShell) ──────────────────────────────────── */
+  --sidebar: oklch(0.968 0.004 var(--brand-hue));
+  --sidebar-foreground: oklch(0.24 0.016 var(--brand-hue));
+  --sidebar-primary: oklch(0.29 0.075 var(--brand-hue));
+  --sidebar-primary-foreground: oklch(0.985 0.002 var(--brand-hue));
+  --sidebar-accent: oklch(0.928 0.010 var(--brand-hue));
+  --sidebar-accent-foreground: oklch(0.185 0.014 var(--brand-hue));
+  --sidebar-border: oklch(0.895 0.006 var(--brand-hue));
+  --sidebar-ring: oklch(0.50 0.11 var(--brand-hue));
+
+  /* ── Interactive Actions ────────────────────────────────────────── */
+  --primary: oklch(0.29 0.075 var(--brand-hue));          /* Primary CTA / active state */
+  --primary-foreground: oklch(0.985 0.002 var(--brand-hue));
+  --secondary: oklch(0.942 0.008 var(--brand-hue));
+  --secondary-foreground: oklch(0.22 0.016 var(--brand-hue));
+  --accent: oklch(0.935 0.018 var(--brand-hue));          /* Hover / selected row wash */
+  --accent-foreground: oklch(0.21 0.030 var(--brand-hue));
+
+  /* ── Borders & Focus ────────────────────────────────────────────── */
+  --border: oklch(0.895 0.006 var(--brand-hue));
+  --input: oklch(0.845 0.009 var(--brand-hue));
+  --ring: oklch(0.50 0.11 var(--brand-hue));              /* >= 3:1 focus ring */
+
+  /* ── Semantic Status & SaveStateBadge ───────────────────────────── */
+  --destructive: oklch(0.52 0.19 25);
+  --destructive-foreground: oklch(0.985 0.004 25);
+  --destructive-subtle: oklch(0.955 0.025 25);
+
+  --success: oklch(0.45 0.12 152);                        /* Synced / habit done */
+  --success-foreground: oklch(0.985 0.004 152);
+  --success-subtle: oklch(0.948 0.030 152);
+
+  --warning: oklch(0.52 0.13 72);                         /* Local-only / overdue soon */
+  --warning-foreground: oklch(0.18 0.025 72);
+  --warning-subtle: oklch(0.955 0.042 82);
+
+  --info: oklch(0.46 0.11 235);                           /* Syncing / AI suggestion */
+  --info-foreground: oklch(0.985 0.004 235);
+  --info-subtle: oklch(0.948 0.026 235);
+
+  /* ── Fixed Domain Charts (never reorder across views) ───────────── */
+  --chart-1: oklch(0.50 0.13 252); /* Work & execution */
+  --chart-2: oklch(0.56 0.12 162); /* Habits & health */
+  --chart-3: oklch(0.60 0.13 68);  /* Energy & focus */
+  --chart-4: oklch(0.52 0.13 305); /* Vault & knowledge */
+  --chart-5: oklch(0.54 0.11 210); /* Balance & reserve */
+
+  /* ── Geometry, Layout & Motion ──────────────────────────────────── */
+  --radius: 0.625rem;               /* 10px base: calm, crisp, not bubbly */
+  --sidebar-width: 15.5rem;         /* 248px desktop rail */
+  --sidebar-width-icon: 3.5rem;     /* 56px collapsed rail */
+  --sidebar-width-mobile: 18rem;    /* 288px drawer */
+  --topbar-height: 3.25rem;         /* 52px */
+  --drawer-ai-width: 26rem;         /* 416px FormaAiDrawer */
+  --bottomnav-height: 3.75rem;      /* 60px + safe-area inset */
+
+  --duration-instant: 90ms;         /* Press / checkbox tick */
+  --duration-fast: 150ms;           /* Hover, tabs, tooltip, popovers */
+  --duration-panel: 200ms;          /* Sheet, drawer, command modal */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  /* ── Typography (keeps Space Grotesk, DM Sans, IBM Plex Mono) ───── */
   --font-display: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
+  /* ── Backward-compatible --forma-* aliases mapped to OKLCH tokens ─ */
+  --forma-canvas: var(--background);
+  --forma-surface: var(--card);
+  --forma-surface-elevated: var(--popover);
+  --forma-surface-muted: var(--muted);
+  --forma-rule: var(--border);
+  --forma-rule-strong: var(--input);
+  --forma-ink: var(--foreground);
+  --forma-ink-secondary: color-mix(in oklch, var(--foreground) 78%, var(--muted-foreground));
+  --forma-ink-muted: var(--muted-foreground);
+  --forma-accent: var(--primary);
+  --forma-accent-hover: color-mix(in oklch, var(--primary) 88%, var(--foreground));
+  --forma-accent-soft: var(--accent);
+  --forma-accent-ink: var(--primary-foreground);
+
+  --forma-invert-bg: var(--foreground);
+  --forma-invert-ink: var(--background);
+  --forma-invert-muted: color-mix(in oklch, var(--background) 70%, var(--muted-foreground));
+  --forma-invert-rule: color-mix(in oklch, var(--background) 16%, transparent);
+  --forma-invert-chip: color-mix(in oklch, var(--background) 12%, transparent);
+
+  --forma-positive: var(--success);
+  --forma-warning: var(--warning);
+  --forma-danger: var(--destructive);
+  --forma-danger-ink: var(--destructive-foreground);
+
+  --forma-chart-1: var(--chart-1);
+  --forma-chart-2: var(--chart-2);
+  --forma-chart-3: var(--chart-3);
+  --forma-chart-4: var(--chart-4);
+  --forma-chart-5: var(--chart-5);
+
+  --forma-dot: color-mix(in oklch, var(--foreground) 7%, transparent);
+  --forma-spotlight: color-mix(in oklch, var(--primary) 6%, transparent);
+  --forma-spotlight-invert: color-mix(in oklch, var(--background) 14%, transparent);
+  --forma-shadow-card: 0 1px 2px color-mix(in oklch, var(--foreground) 5%, transparent);
+  --forma-shadow-float: 0 12px 32px -12px color-mix(in oklch, var(--foreground) 16%, transparent), 0 0 0 1px var(--border);
+  color-scheme: light;
+}
+
+.dark {
+  /* Override for dark perception—never invert. Lighten borders & calm primary chroma */
+  --background: oklch(0.145 0.010 var(--brand-hue));
+  --foreground: oklch(0.955 0.004 var(--brand-hue));
+  --card: oklch(0.185 0.012 var(--brand-hue));
+  --card-foreground: oklch(0.955 0.004 var(--brand-hue));
+  --popover: oklch(0.21 0.013 var(--brand-hue));
+  --popover-foreground: oklch(0.955 0.004 var(--brand-hue));
+  --muted: oklch(0.235 0.012 var(--brand-hue));
+  --muted-foreground: oklch(0.71 0.014 var(--brand-hue));
+
+  --sidebar: oklch(0.125 0.010 var(--brand-hue));
+  --sidebar-foreground: oklch(0.90 0.008 var(--brand-hue));
+  --sidebar-primary: oklch(0.74 0.085 var(--brand-hue));
+  --sidebar-primary-foreground: oklch(0.155 0.018 var(--brand-hue));
+  --sidebar-accent: oklch(0.22 0.015 var(--brand-hue));
+  --sidebar-accent-foreground: oklch(0.955 0.004 var(--brand-hue));
+  --sidebar-border: oklch(0.255 0.012 var(--brand-hue));
+  --sidebar-ring: oklch(0.66 0.105 var(--brand-hue));
+
+  --primary: oklch(0.74 0.085 var(--brand-hue));
+  --primary-foreground: oklch(0.155 0.018 var(--brand-hue));
+  --secondary: oklch(0.24 0.012 var(--brand-hue));
+  --secondary-foreground: oklch(0.93 0.005 var(--brand-hue));
+  --accent: oklch(0.26 0.022 var(--brand-hue));
+  --accent-foreground: oklch(0.955 0.004 var(--brand-hue));
+
+  --border: oklch(0.275 0.012 var(--brand-hue));
+  --input: oklch(0.325 0.014 var(--brand-hue));
+  --ring: oklch(0.66 0.105 var(--brand-hue));
+
+  --destructive: oklch(0.68 0.17 25);
+  --destructive-foreground: oklch(0.155 0.02 25);
+  --destructive-subtle: oklch(0.245 0.048 25);
+
+  --success: oklch(0.70 0.125 152);
+  --success-foreground: oklch(0.15 0.025 152);
+  --success-subtle: oklch(0.235 0.040 152);
+
+  --warning: oklch(0.76 0.13 76);
+  --warning-foreground: oklch(0.17 0.03 76);
+  --warning-subtle: oklch(0.25 0.042 76);
+
+  --info: oklch(0.72 0.105 235);
+  --info-foreground: oklch(0.155 0.022 235);
+  --info-subtle: oklch(0.235 0.038 235);
+
+  --chart-1: oklch(0.70 0.12 252);
+  --chart-2: oklch(0.72 0.12 162);
+  --chart-3: oklch(0.77 0.12 72);
+  --chart-4: oklch(0.72 0.12 305);
+  --chart-5: oklch(0.72 0.10 210);
+
+  --forma-ink-secondary: color-mix(in oklch, var(--foreground) 80%, var(--muted-foreground));
+  --forma-accent-hover: color-mix(in oklch, var(--primary) 90%, var(--foreground));
+  --forma-dot: color-mix(in oklch, var(--foreground) 6%, transparent);
+  --forma-spotlight: color-mix(in oklch, var(--primary) 8%, transparent);
+  --forma-spotlight-invert: color-mix(in oklch, var(--background) 10%, transparent);
+  --forma-shadow-card: 0 1px 2px color-mix(in oklch, black 35%, transparent);
+  --forma-shadow-float: 0 16px 38px -14px color-mix(in oklch, black 65%, transparent), 0 0 0 1px var(--border);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+
+  /* Soft row/hover wash token for shadcn primitives */
+  --color-accent-surface: var(--accent);
+  --color-accent-surface-foreground: var(--accent-foreground);
+  /* Legacy alias: existing views use bg-accent + text-accent-ink for primary fills */
+  --color-accent: var(--primary);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent-hover: var(--forma-accent-hover);
+  --color-accent-soft: var(--accent);
+  --color-accent-ink: var(--primary-foreground);
+
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-subtle: var(--destructive-subtle);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-success-subtle: var(--success-subtle);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning-subtle: var(--warning-subtle);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-info-subtle: var(--info-subtle);
+
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  /* Legacy FORMA semantic aliases */
   --color-canvas: var(--forma-canvas);
   --color-surface: var(--forma-surface);
   --color-surface-elevated: var(--forma-surface-elevated);
@@ -15,137 +251,72 @@
   --color-ink: var(--forma-ink);
   --color-ink-secondary: var(--forma-ink-secondary);
   --color-ink-muted: var(--forma-ink-muted);
-  --color-accent: var(--forma-accent);
-  --color-accent-hover: var(--forma-accent-hover);
-  --color-accent-soft: var(--forma-accent-soft);
-  --color-accent-ink: var(--forma-accent-ink);
   --color-invert: var(--forma-invert-bg);
   --color-invert-ink: var(--forma-invert-ink);
   --color-invert-muted: var(--forma-invert-muted);
   --color-invert-rule: var(--forma-invert-rule);
   --color-invert-chip: var(--forma-invert-chip);
   --color-positive: var(--forma-positive);
-  --color-warning: var(--forma-warning);
   --color-danger: var(--forma-danger);
 
-  /* shadcn/ui semantic token aliases mapped to FORMA palette */
-  --color-background: var(--forma-canvas);
-  --color-foreground: var(--forma-ink);
-  --color-card: var(--forma-surface);
-  --color-card-foreground: var(--forma-ink);
-  --color-popover: var(--forma-surface);
-  --color-popover-foreground: var(--forma-ink);
-  --color-primary: var(--forma-accent);
-  --color-primary-foreground: var(--forma-accent-ink);
-  --color-secondary: var(--forma-canvas);
-  --color-secondary-foreground: var(--forma-ink);
-  --color-muted: var(--forma-surface-muted);
-  --color-muted-foreground: var(--forma-ink-muted);
-  --color-destructive: var(--forma-danger);
-  --color-destructive-foreground: var(--forma-danger-ink);
-  --color-border: var(--forma-rule);
-  --color-input: var(--forma-rule-strong);
-  --color-ring: var(--forma-accent);
+  --font-display: var(--font-display);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+
+  --radius-sm: calc(var(--radius) - 4px); /* 6px — badges, kbd, chips */
+  --radius-md: calc(var(--radius) - 2px); /* 8px — buttons, inputs, rows */
+  --radius-lg: var(--radius);             /* 10px — cards, dialogs */
+  --radius-xl: calc(var(--radius) + 4px); /* 14px — modals, command bar */
 }
 
-/* Light Monochrome — Porcelain & Obsidian */
-:root {
-  --forma-canvas: #ECECE8;
-  --forma-surface: #FFFFFF;
-  --forma-surface-elevated: #F8F8F6;
-  --forma-surface-muted: #E3E3DE;
-  --forma-rule: rgba(12, 12, 13, 0.09);
-  --forma-rule-strong: rgba(12, 12, 13, 0.22);
-  --forma-ink: #0B0B0C;
-  --forma-ink-secondary: #343439;
-  --forma-ink-muted: #595960;
-  --forma-accent: #0B0B0C;
-  --forma-accent-hover: #262629;
-  --forma-accent-soft: #E5E5E0;
-  --forma-accent-ink: #FFFFFF;
-
-  --forma-invert-bg: #0B0B0C;
-  --forma-invert-ink: #FAFAFA;
-  --forma-invert-muted: #B4B4BC;
-  --forma-invert-rule: rgba(255, 255, 255, 0.14);
-  --forma-invert-chip: rgba(255, 255, 255, 0.11);
-
-  --forma-positive: #0B0B0C;
-  --color-warning-fallback: #52525B;
-  --forma-warning: #713F12;
-  --forma-danger: #9F1239;
-  --forma-danger-ink: #FFFFFF;
-
-  --forma-chart-1: #0B0B0C;
-  --forma-chart-2: #4A4A50;
-  --forma-chart-3: #85858C;
-  --forma-chart-4: #C4C4C8;
-  --forma-chart-5: #DFDFDC;
-  --forma-dot: rgba(11, 11, 12, 0.085);
-  --forma-spotlight: rgba(11, 11, 12, 0.055);
-  --forma-spotlight-invert: rgba(255, 255, 255, 0.14);
-  --forma-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 14px 34px -24px rgba(11, 11, 12, 0.28);
-  --forma-shadow-float: 0 18px 44px -18px rgba(11, 11, 12, 0.22), 0 0 0 1px rgba(11, 11, 12, 0.08);
-  color-scheme: light;
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  html {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    margin: 0;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+    html.forma-landing-snap {
+      scroll-snap-type: none !important;
+    }
+    .forma-marquee-track,
+    .forma-breathe-ring,
+    .forma-ambient-sheen,
+    .forma-tour-pulse,
+    .forma-page-enter,
+    .forma-orbit-slow,
+    .forma-orbit-reverse {
+      animation: none !important;
+    }
+  }
 }
 
-/* Dark Monochrome — Void & Chalk */
-.dark {
-  --forma-canvas: #060607;
-  --forma-surface: #111113;
-  --forma-surface-elevated: #17171A;
-  --forma-surface-muted: #1D1D21;
-  --forma-rule: rgba(255, 255, 255, 0.1);
-  --forma-rule-strong: rgba(255, 255, 255, 0.24);
-  --forma-ink: #F5F5F3;
-  --forma-ink-secondary: #C4C4CC;
-  --forma-ink-muted: #92929D;
-  --forma-accent: #F5F5F3;
-  --forma-accent-hover: #DCDCD8;
-  --forma-accent-soft: #212126;
-  --forma-accent-ink: #08080A;
-
-  --forma-invert-bg: #F4F4F0;
-  --forma-invert-ink: #0A0A0B;
-  --forma-invert-muted: #52525A;
-  --forma-invert-rule: rgba(10, 10, 11, 0.14);
-  --forma-invert-chip: rgba(10, 10, 11, 0.08);
-
-  --forma-positive: #F5F5F3;
-  --forma-warning: #FDE68A;
-  --forma-danger: #FDA4AF;
-  --forma-danger-ink: #0A0A0B;
-
-  --forma-chart-1: #F5F5F3;
-  --forma-chart-2: #A6A6AE;
-  --forma-chart-3: #686872;
-  --forma-chart-4: #3D3D44;
-  --forma-chart-5: #232328;
-  --forma-dot: rgba(255, 255, 255, 0.07);
-  --forma-spotlight: rgba(255, 255, 255, 0.065);
-  --forma-spotlight-invert: rgba(10, 10, 11, 0.09);
-  --forma-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 20px 44px -26px rgba(0, 0, 0, 0.75);
-  --forma-shadow-float: 0 20px 52px -18px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.1);
-  color-scheme: dark;
-}
-
-html {
-  background-color: var(--forma-canvas);
-  color: var(--forma-ink);
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
-
-body {
-  background-color: var(--forma-canvas);
-  color: var(--forma-ink);
-  margin: 0;
-  min-height: 100vh;
-}
-
+/* Quiet architectural dot grid used selectively by PublicLanding */
 .forma-dot-canvas {
-  background-color: var(--forma-canvas);
+  background-color: var(--background);
   background-image: radial-gradient(var(--forma-dot) 1.05px, transparent 1.05px);
   background-size: 22px 22px;
 }
@@ -159,32 +330,18 @@ body {
 }
 
 @keyframes forma-marquee {
-  from {
-    transform: translateX(0);
-  }
-  to {
-    transform: translateX(-50%);
-  }
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
 }
 
 @keyframes forma-breathe {
-  0%, 100% {
-    transform: scale(1);
-    opacity: 0.45;
-  }
-  50% {
-    transform: scale(1.06);
-    opacity: 0.85;
-  }
+  0%, 100% { transform: scale(1); opacity: 0.45; }
+  50% { transform: scale(1.06); opacity: 0.85; }
 }
 
 @keyframes forma-sheen-drift {
-  0%, 100% {
-    transform: translate3d(-4%, -3%, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(5%, 4%, 0) scale(1.08);
-  }
+  0%, 100% { transform: translate3d(-4%, -3%, 0) scale(1); }
+  50% { transform: translate3d(5%, 4%, 0) scale(1.08); }
 }
 
 .forma-marquee-track {
@@ -208,14 +365,8 @@ body {
 }
 
 @keyframes forma-tour-pulse {
-  0%, 100% {
-    transform: scale(1);
-    opacity: 0.72;
-  }
-  50% {
-    transform: scale(1.035);
-    opacity: 0.22;
-  }
+  0%, 100% { transform: scale(1); opacity: 0.72; }
+  50% { transform: scale(1.035); opacity: 0.22; }
 }
 
 .forma-tour-pulse {
@@ -224,27 +375,17 @@ body {
 }
 
 @keyframes forma-page-enter {
-  from {
-    opacity: 0.85;
-    transform: translate3d(0, 6px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .forma-page-enter {
-  animation: forma-page-enter 0.14s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: forma-page-enter var(--duration-fast) var(--ease-standard) both;
 }
 
 @keyframes forma-orbit-slow {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
 .forma-orbit-slow {
@@ -257,14 +398,8 @@ body {
   transform-origin: center;
 }
 
-/* Clean section anchor offsets on landing page without trapping tall scroll tracks */
 .forma-snap-section {
   scroll-margin-top: 72px;
-}
-
-:focus-visible {
-  outline: 2px solid var(--forma-accent);
-  outline-offset: 2px;
 }
 
 .font-display {
@@ -279,33 +414,10 @@ body {
   text-wrap: balance;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-  html.forma-landing-snap {
-    scroll-snap-type: none !important;
-  }
-  .forma-marquee-track,
-  .forma-breathe-ring,
-  .forma-ambient-sheen,
-  .forma-tour-pulse,
-  .forma-page-enter,
-  .forma-orbit-slow,
-  .forma-orbit-reverse {
-    animation: none !important;
-  }
-}
-
 /* Soft minimal scrollbars */
 .forma-scroll {
   scrollbar-width: thin;
-  scrollbar-color: var(--forma-rule-strong) transparent;
+  scrollbar-color: var(--input) transparent;
 }
 .forma-scroll::-webkit-scrollbar {
   width: 6px;
@@ -315,46 +427,46 @@ body {
   background: transparent;
 }
 .forma-scroll::-webkit-scrollbar-thumb {
-  background: var(--forma-rule-strong);
+  background: var(--input);
   border-radius: 999px;
 }
 .forma-scroll::-webkit-scrollbar-thumb:hover {
-  background: var(--forma-ink-muted);
+  background: var(--muted-foreground);
 }
 
 /* Crisp minimal prose styling for Read & Split modes */
 .forma-prose h1 {
   font-family: var(--font-display);
-  font-size: 1.4rem;
-  line-height: 1.22;
+  font-size: 1.35rem;
+  line-height: 1.24;
   font-weight: 600;
   margin-top: 1.35rem;
   margin-bottom: 0.65rem;
   letter-spacing: -0.025em;
-  color: var(--forma-ink);
+  color: var(--foreground);
 }
 .forma-prose h2 {
   font-family: var(--font-display);
-  font-size: 1.15rem;
+  font-size: 1.1rem;
   line-height: 1.3;
   font-weight: 600;
   margin-top: 1.5rem;
   margin-bottom: 0.5rem;
   letter-spacing: -0.015em;
-  color: var(--forma-ink);
+  color: var(--foreground);
 }
 .forma-prose h3 {
-  font-size: 1rem;
+  font-size: 0.95rem;
   line-height: 1.4;
   font-weight: 600;
   margin-top: 1.25rem;
   margin-bottom: 0.35rem;
-  color: var(--forma-ink);
+  color: var(--foreground);
 }
 .forma-prose p {
   margin-top: 0;
   margin-bottom: 1rem;
-  line-height: 1.72;
+  line-height: 1.68;
   color: var(--forma-ink-secondary);
 }
 .forma-prose ul,
@@ -366,37 +478,37 @@ body {
 }
 .forma-prose li {
   margin-bottom: 0.35rem;
-  line-height: 1.65;
+  line-height: 1.6;
 }
 .forma-prose blockquote {
   margin: 1.4rem 0;
   padding: 1rem 1.25rem;
-  background-color: var(--forma-surface-muted);
-  border-radius: 20px;
-  font-size: 1rem;
+  background-color: var(--muted);
+  border-radius: var(--radius-lg);
+  font-size: 0.95rem;
   line-height: 1.65;
   font-style: italic;
-  color: var(--forma-ink);
+  color: var(--foreground);
 }
 .forma-prose pre {
   margin: 1.25rem 0;
   padding: 1rem 1.25rem;
-  background-color: var(--forma-surface-muted);
-  border: 1px solid var(--forma-rule);
-  border-radius: 18px;
+  background-color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   overflow-x: auto;
   font-family: var(--font-mono);
   font-size: 0.82rem;
   line-height: 1.6;
-  color: var(--forma-ink);
+  color: var(--foreground);
 }
 .forma-prose code {
   font-family: var(--font-mono);
   font-size: 0.86em;
-  background-color: var(--forma-surface-muted);
-  padding: 0.14rem 0.42rem;
-  border-radius: 8px;
-  color: var(--forma-ink);
+  background-color: var(--muted);
+  padding: 0.14rem 0.4rem;
+  border-radius: var(--radius-sm);
+  color: var(--foreground);
 }
 .forma-prose pre code {
   background: transparent;
@@ -405,6 +517,6 @@ body {
 }
 .forma-prose hr {
   border: 0;
-  border-top: 1px solid var(--forma-rule);
+  border-top: 1px solid var(--border);
   margin: 2rem 0;
 }
