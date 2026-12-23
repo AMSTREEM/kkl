@@ -4,9 +4,14 @@ import {
   OptionalModuleId,
   OverviewSectionId,
   PrimaryDestination,
+  UserLifeProfile,
   UserProfileData,
   WorkspaceView,
 } from '../types/os';
+import {
+  compactUserLifeProfileForCloud,
+  sanitizeUserLifeProfile,
+} from './lifeProfile';
 
 export const ENV_CONFIG_STORAGE_PREFIX = 'forma_env_config_v1:';
 
@@ -349,6 +354,7 @@ export function migrateEnvironmentConfig(
           .map((w) => w.trim().slice(0, 140))
           .slice(0, 5)
       : undefined,
+    ...(obj.userLifeProfile ? { userLifeProfile: sanitizeUserLifeProfile(obj.userLifeProfile) } : {}),
     ...(pickedLocalPending ? { syncPending: true } : {}),
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : fallback.updatedAt,
   };
@@ -362,6 +368,10 @@ const MAX_CLOUD_ENV_JSON_BYTES = 3900;
  */
 export function serializeEnvironmentConfigForCloud(config: EnvironmentConfig): string {
   const byteLen = (str: string) => new TextEncoder().encode(str).length;
+  const safeLifeProfile = config.userLifeProfile
+    ? sanitizeUserLifeProfile(config.userLifeProfile)
+    : undefined;
+
   const compact: EnvironmentConfig = {
     version: 1,
     enabledCapabilities: sanitizeCapabilityList(config.enabledCapabilities),
@@ -381,6 +391,7 @@ export function serializeEnvironmentConfigForCloud(config: EnvironmentConfig): s
     ...(config.suggestedWorkflows?.length
       ? { suggestedWorkflows: config.suggestedWorkflows.slice(0, 4).map((w) => w.slice(0, 120)) }
       : {}),
+    ...(safeLifeProfile ? { userLifeProfile: safeLifeProfile } : {}),
     updatedAt: config.updatedAt,
   };
 
@@ -401,6 +412,13 @@ export function serializeEnvironmentConfigForCloud(config: EnvironmentConfig): s
   delete compact.architectSummary;
   serialized = JSON.stringify(compact);
   if (byteLen(serialized) <= MAX_CLOUD_ENV_JSON_BYTES) return serialized;
+
+  // Step 4: Strip optional freeform custom notes from life profile while keeping all selections intact
+  if (compact.userLifeProfile) {
+    compact.userLifeProfile = compactUserLifeProfileForCloud(compact.userLifeProfile, true);
+    serialized = JSON.stringify(compact);
+    if (byteLen(serialized) <= MAX_CLOUD_ENV_JSON_BYTES) return serialized;
+  }
 
   throw new Error('Environment configuration exceeds supported cloud storage size.');
 }
@@ -442,6 +460,7 @@ export function applyEnvironmentPatch(
     summary?: string;
     understandingSummary?: string;
     suggestedWorkflows?: string[];
+    userLifeProfile?: UserLifeProfile;
     markArchitectCompleted?: boolean;
     markArchitectSkipped?: boolean;
     syncPending?: boolean;
@@ -479,6 +498,10 @@ export function applyEnvironmentPatch(
       ? patch.feedbackTone
       : current.feedbackTone || 'gentle';
 
+  const nextLifeProfile = patch.userLifeProfile
+    ? sanitizeUserLifeProfile(patch.userLifeProfile)
+    : current.userLifeProfile;
+
   const next: EnvironmentConfig = {
     ...current,
     enabledCapabilities: Array.from(nextCaps),
@@ -498,6 +521,7 @@ export function applyEnvironmentPatch(
     suggestedWorkflows: patch.suggestedWorkflows
       ? patch.suggestedWorkflows.slice(0, 5).map((w) => w.slice(0, 140))
       : current.suggestedWorkflows,
+    ...(nextLifeProfile ? { userLifeProfile: nextLifeProfile } : {}),
     updatedAt: new Date().toISOString(),
   };
   if (patch.syncPending === true) {

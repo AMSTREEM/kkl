@@ -1,5 +1,12 @@
-import { EnvironmentConfig, OptionalModuleId, UserProfileData, WorkspaceView } from '../types/os';
+import {
+  EnvironmentConfig,
+  OptionalModuleId,
+  UserLifeProfile,
+  UserProfileData,
+  WorkspaceView,
+} from '../types/os';
 import { isCapabilityEnabled, isOverviewSectionVisible } from './environment';
+import { buildSeededTemplates, getAreaMeta } from './lifeProfile';
 
 export type OnboardingFocusMode = 'simple' | 'full';
 export type OnboardingTrack = 'essentials' | 'full';
@@ -976,12 +983,183 @@ export function buildAdaptiveTourSteps(config: EnvironmentConfig): OnboardingSte
   return steps;
 }
 
+/**
+ * Crisp, skippable spotlight walkthrough strictly across the user's pinned views,
+ * referencing the real starter items generated from their setup answers.
+ */
+export function buildLifeProfileTourSteps(
+  profile: UserLifeProfile,
+  config?: EnvironmentConfig
+): OnboardingStepMeta[] {
+  const templates = buildSeededTemplates(profile);
+  const firstByArea = (areaId: string) => templates.find((t) => t.lifeArea === areaId);
+  const pinnedAreas =
+    profile.primaryAreas.length > 0
+      ? profile.primaryAreas
+      : profile.selectedAreas.slice(0, 2);
+
+  const steps: OnboardingStepMeta[] = [
+    {
+      id: 'welcome',
+      track: 'full',
+      sectionKey: 'welcome',
+      sectionLabel: 'Start',
+      eyebrow: 'Your personalised FORMA',
+      title: 'Walk through the areas you pinned.',
+      description:
+        config?.architectSummary ||
+        'This brief spotlight tour visits only your primary areas and the starter items we created from your answers. Skip anytime.',
+      tip: 'Every other module stays one click away under All Modules.',
+      view: 'command',
+      centered: true,
+    },
+    {
+      id: 'overview-today',
+      track: 'full',
+      sectionKey: 'overview',
+      sectionLabel: 'Today',
+      eyebrow: 'Overview · Your anchor',
+      title: 'Start every day calmly here',
+      description:
+        profile.bottleneck === 'overwhelm'
+          ? 'Your daily priorities are capped to 3 items at a time so Today stays calm. Expand whenever you want more.'
+          : 'See your daily priorities, active rhythm check-in, and progress without digging through menus.',
+      tip:
+        profile.rhythm.checkInMoments.length > 0
+          ? `Tuned for your ${profile.rhythm.checkInMoments.join(' & ')} rhythm.`
+          : 'Adjust your layout anytime from Personalise my FORMA.',
+      view: 'command',
+      target: '[data-tour="hero-today"]',
+    },
+  ];
+
+  const areaStepMap = (areaId: (typeof pinnedAreas)[number]): OnboardingStepMeta | null => {
+    const meta = getAreaMeta(areaId);
+    const seed = firstByArea(areaId);
+    const itemLine = seed ? ` Starter ready: “${seed.title}”.` : '';
+
+    switch (areaId) {
+      case 'habits_health':
+        return {
+          id: 'pinned-habits',
+          track: 'full',
+          sectionKey: 'habits',
+          sectionLabel: meta.shortLabel,
+          eyebrow: `${meta.label} · Pinned`,
+          title: seed ? `Track “${seed.title}”` : 'Gentle daily consistency',
+          description: `Check off habits with one tap on the rolling matrix.${itemLine} Blank days stay neutral rather than punishing you.`,
+          tip: seed?.cue ? `Cue: ${seed.cue}` : 'Add or pause habits anytime.',
+          view: 'habits',
+          target: '[data-tour="habit-matrix"]',
+        };
+      case 'work_projects':
+        return {
+          id: 'pinned-work',
+          track: 'full',
+          sectionKey: 'work',
+          sectionLabel: meta.shortLabel,
+          eyebrow: `${meta.label} · Pinned`,
+          title: seed ? `Start with “${seed.title}”` : 'Clear next actions',
+          description: `Keep concrete commitments and priorities together in one calm list.${itemLine}`,
+          tip: 'Switch between List and Board views freely.',
+          view: seed?.kind === 'project' ? 'projects' : 'tasks',
+          target: seed?.kind === 'project' ? '[data-tour="work-projects"]' : '[data-tour="work-tasks"]',
+        };
+      case 'creative':
+        return {
+          id: 'pinned-create',
+          track: 'full',
+          sectionKey: 'create',
+          sectionLabel: meta.shortLabel,
+          eyebrow: `${meta.label} · Pinned`,
+          title: seed ? `Open “${seed.title}”` : 'Your focused studio',
+          description: `Shape rough sparks into finished drafts inside Create Studio.${itemLine}`,
+          tip: 'Everything connects directly to your Knowledge Vault and Tasks.',
+          view: 'create',
+          centered: true,
+        };
+      case 'people_contacts':
+        return {
+          id: 'pinned-people',
+          track: 'full',
+          sectionKey: 'people',
+          sectionLabel: meta.shortLabel,
+          eyebrow: `${meta.label} · Pinned`,
+          title: seed ? `Keep “${seed.title}” close` : 'Thoughtful follow-ups',
+          description: `Store context and gentle follow-up reminders for the people who matter.${itemLine}`,
+          tip: 'Edit starter cards with real names anytime.',
+          view: 'contacts',
+          target: '[data-tour="vault-workspace"]',
+        };
+      case 'reflection':
+        return {
+          id: 'pinned-review',
+          track: 'full',
+          sectionKey: 'review',
+          sectionLabel: meta.shortLabel,
+          eyebrow: `${meta.label} · Pinned`,
+          title: seed ? `Check in: “${seed.title}”` : 'A calm reset ritual',
+          description: `Step back, note what worked, and clear open loops without pressure.${itemLine}`,
+          tip: 'Notes autosave as you write.',
+          view: 'reset',
+          target: '[data-tour="review-checklist"]',
+        };
+      case 'quick_capture':
+        return {
+          id: 'pinned-inbox',
+          track: 'full',
+          sectionKey: 'inbox',
+          sectionLabel: meta.shortLabel,
+          eyebrow: `${meta.label} · Pinned`,
+          title: seed ? `Inbox ready: “${seed.title}”` : 'Unload thoughts first',
+          description: `Drop notes, links, or tasks here and sort them later.${itemLine}`,
+          tip: 'Press C anytime to capture from anywhere in FORMA.',
+          view: 'inbox',
+          target: '[data-tour="inbox-capture"]',
+        };
+      default:
+        return null;
+    }
+  };
+
+  for (const areaId of pinnedAreas) {
+    const step = areaStepMap(areaId);
+    if (step) steps.push(step);
+  }
+
+  steps.push({
+    id: 'settings-ready',
+    track: 'full',
+    sectionKey: 'ready',
+    sectionLabel: 'Done',
+    eyebrow: 'Ready when you are',
+    title: 'Your space is set up.',
+    description:
+      'Focus on your pinned areas first. Reopen Personalise my FORMA anytime to expand or adjust any life area.',
+    tip: 'Use All Modules in the top bar whenever you want to visit another corner.',
+    view: 'command',
+    centered: true,
+  });
+
+  return steps;
+}
+
 export function buildTourSteps(params: {
   simpleMode: boolean;
   enabledModules: OptionalModuleId[];
   track?: OnboardingTrack;
   environmentConfig?: EnvironmentConfig;
 }): OnboardingStepMeta[] {
+  if (
+    params.environmentConfig?.userLifeProfile &&
+    params.environmentConfig.userLifeProfile.selectedAreas.length > 0 &&
+    params.track === 'full'
+  ) {
+    return buildLifeProfileTourSteps(
+      params.environmentConfig.userLifeProfile,
+      params.environmentConfig
+    );
+  }
   if (params.environmentConfig && params.track === 'full') {
     return buildAdaptiveTourSteps(params.environmentConfig);
   }

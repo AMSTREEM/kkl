@@ -6,6 +6,7 @@ import {
   BookOpen,
   CheckSquare,
   Feather,
+  Grid2x2,
   HelpCircle,
   LayoutGrid,
   Menu,
@@ -25,6 +26,7 @@ import {
   PrimaryDestination,
   ReadingWidthPreference,
   SaveState,
+  UserLifeProfile,
   WorkspaceView,
 } from '../../types/os';
 import {
@@ -32,6 +34,7 @@ import {
   resolveDefaultViewForDestination,
   viewToDestination,
 } from '../../core/environment';
+import { ALL_MODULES_CATALOG, getAreaMeta } from '../../core/lifeProfile';
 import { FormaMark } from '../FormaMark';
 import { MOTION_SPRING, ScrollProgressRail } from '../MotionPrimitives';
 import { SaveStateBadge } from './SaveStateBadge';
@@ -41,6 +44,7 @@ interface OsShellProps {
   activeView: WorkspaceView;
   onSelectView: (view: WorkspaceView) => void;
   environmentConfig: EnvironmentConfig;
+  userLifeProfile?: UserLifeProfile;
   readingWidth: ReadingWidthPreference;
   isDark: boolean;
   onToggleTheme: () => void;
@@ -78,6 +82,7 @@ export function OsShell({
   activeView,
   onSelectView,
   environmentConfig,
+  userLifeProfile,
   readingWidth,
   isDark,
   onToggleTheme,
@@ -98,9 +103,28 @@ export function OsShell({
 }: OsShellProps) {
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [allModulesOpen, setAllModulesOpen] = useState(false);
   const [showTopBtn, setShowTopBtn] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
+  const allModulesRef = useRef<HTMLDivElement>(null);
   const activeDest = viewToDestination(activeView);
+  const effectiveLifeProfile = userLifeProfile ?? environmentConfig.userLifeProfile;
+  const hasPinnedAreas = Boolean(effectiveLifeProfile && effectiveLifeProfile.primaryAreas.length > 0);
+  const pinnedNavItems = hasPinnedAreas
+    ? [
+        { id: 'overview', label: 'Overview', shortLabel: 'Overview', view: 'command' as WorkspaceView, dest: 'overview' as PrimaryDestination },
+        ...effectiveLifeProfile!.primaryAreas.map((areaId) => {
+          const meta = getAreaMeta(areaId);
+          return {
+            id: areaId,
+            label: meta.label,
+            shortLabel: meta.shortLabel,
+            view: meta.defaultView,
+            dest: meta.destination,
+          };
+        }),
+      ]
+    : [];
 
   useEffect(() => {
     const onScroll = () => {
@@ -113,11 +137,12 @@ export function OsShell({
   }, []);
 
   useEffect(() => {
-    if (!mobileSheetOpen && !moreMenuOpen) return;
+    if (!mobileSheetOpen && !moreMenuOpen && !allModulesOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setMobileSheetOpen(false);
         setMoreMenuOpen(false);
+        setAllModulesOpen(false);
       }
     };
     const onPointerDown = (e: MouseEvent) => {
@@ -129,6 +154,14 @@ export function OsShell({
       ) {
         setMoreMenuOpen(false);
       }
+      if (
+        allModulesOpen &&
+        allModulesRef.current &&
+        e.target instanceof Node &&
+        !allModulesRef.current.contains(e.target)
+      ) {
+        setAllModulesOpen(false);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('mousedown', onPointerDown);
@@ -136,7 +169,7 @@ export function OsShell({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('mousedown', onPointerDown);
     };
-  }, [mobileSheetOpen, moreMenuOpen]);
+  }, [mobileSheetOpen, moreMenuOpen, allModulesOpen]);
 
   const defaultViewForDest = (dest: PrimaryDestination): WorkspaceView =>
     resolveDefaultViewForDestination(environmentConfig, dest);
@@ -171,38 +204,139 @@ export function OsShell({
             </div>
           </div>
 
-          {/* Center: The Five Fixed Primary Destinations */}
+          {/* Center: Pinned Primary Areas (when personalized) or Five Primary Destinations + All Modules Switcher */}
           <nav
             data-tour="top-nav"
             aria-label="Primary workspace navigation"
             className="pointer-events-auto hidden lg:flex items-center gap-0.5 p-1.5 rounded-full bg-surface/96 border border-rule forma-float-shadow text-xs font-medium"
           >
-            {PRIMARY_DESTINATIONS.map((dest) => {
-              const active = activeView !== 'settings' && activeDest === dest.id;
-              return (
-                <button
-                  key={dest.id}
-                  type="button"
-                  onClick={() => onSelectView(defaultViewForDest(dest.id))}
-                  className={cn(
-                    'px-4 py-1.5 rounded-full transition-[color,background-color] duration-150 whitespace-nowrap cursor-pointer flex items-center gap-1.5',
-                    active ? 'bg-accent text-accent-ink' : 'text-ink-secondary hover:text-ink hover:bg-canvas'
-                  )}
-                >
-                  <span>{dest.label}</span>
-                  {dest.id === 'knowledge' && inboxCount > 0 && (
-                    <span
+            {hasPinnedAreas
+              ? pinnedNavItems.map((item) => {
+                  const active =
+                    item.view === 'command'
+                      ? activeView === 'command'
+                      : activeView === item.view;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onSelectView(item.view)}
                       className={cn(
-                        'px-1.5 py-0.5 rounded-full font-mono text-[10px] leading-none tabular-nums',
-                        active ? 'bg-invert-chip text-accent-ink' : 'bg-surface-muted text-ink'
+                        'px-4 py-1.5 rounded-full transition-[color,background-color] duration-150 whitespace-nowrap cursor-pointer flex items-center gap-1.5',
+                        active ? 'bg-accent text-accent-ink' : 'text-ink-secondary hover:text-ink hover:bg-canvas'
                       )}
                     >
-                      {inboxCount}
+                      <span>{item.shortLabel}</span>
+                      {item.view === 'inbox' && inboxCount > 0 && (
+                        <span
+                          className={cn(
+                            'px-1.5 py-0.5 rounded-full font-mono text-[10px] leading-none tabular-nums',
+                            active ? 'bg-invert-chip text-accent-ink' : 'bg-surface-muted text-ink'
+                          )}
+                        >
+                          {inboxCount}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
+              : PRIMARY_DESTINATIONS.map((dest) => {
+                  const active = activeView !== 'settings' && activeDest === dest.id;
+                  return (
+                    <button
+                      key={dest.id}
+                      type="button"
+                      onClick={() => onSelectView(defaultViewForDest(dest.id))}
+                      className={cn(
+                        'px-4 py-1.5 rounded-full transition-[color,background-color] duration-150 whitespace-nowrap cursor-pointer flex items-center gap-1.5',
+                        active ? 'bg-accent text-accent-ink' : 'text-ink-secondary hover:text-ink hover:bg-canvas'
+                      )}
+                    >
+                      <span>{dest.label}</span>
+                      {dest.id === 'knowledge' && inboxCount > 0 && (
+                        <span
+                          className={cn(
+                            'px-1.5 py-0.5 rounded-full font-mono text-[10px] leading-none tabular-nums',
+                            active ? 'bg-invert-chip text-accent-ink' : 'bg-surface-muted text-ink'
+                          )}
+                        >
+                          {inboxCount}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+
+            <div ref={allModulesRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setAllModulesOpen((v) => !v)}
+                aria-expanded={allModulesOpen}
+                aria-haspopup="menu"
+                aria-label="All Modules"
+                className={cn(
+                  'px-3.5 py-1.5 rounded-full transition-[color,background-color] duration-150 whitespace-nowrap cursor-pointer flex items-center gap-1.5',
+                  allModulesOpen
+                    ? 'bg-canvas text-ink border border-rule-strong'
+                    : 'text-ink-secondary hover:text-ink hover:bg-canvas'
+                )}
+              >
+                <Grid2x2 className="w-3.5 h-3.5" />
+                <span>All Modules</span>
+              </button>
+
+              {allModulesOpen && (
+                <div
+                  role="menu"
+                  aria-label="All workspace modules"
+                  className="forma-page-enter absolute right-0 mt-2.5 w-[420px] rounded-[24px] border border-rule-strong bg-surface p-4 forma-float-shadow z-50 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-rule">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
+                      All Modules
                     </span>
-                  )}
-                </button>
-              );
-            })}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAllModulesOpen(false);
+                        onOpenArchitect();
+                      }}
+                      className="text-[11px] font-medium text-ink hover:underline underline-offset-4 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <SlidersHorizontal className="w-3 h-3" />
+                      Customize Environment
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 max-h-[60svh] overflow-y-auto forma-scroll">
+                    {ALL_MODULES_CATALOG.map((mod) => {
+                      const active = activeView === mod.view;
+                      return (
+                        <button
+                          key={mod.view}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setAllModulesOpen(false);
+                            onSelectView(mod.view);
+                          }}
+                          className={cn(
+                            'rounded-xl px-3 py-2 text-left transition-colors cursor-pointer flex flex-col gap-0.5',
+                            active
+                              ? 'bg-accent text-accent-ink'
+                              : 'hover:bg-canvas text-ink'
+                          )}
+                        >
+                          <span className="text-xs font-medium">{mod.label}</span>
+                          <span className={cn('text-[10px] leading-tight truncate', active ? 'opacity-80' : 'text-ink-muted')}>
+                            {mod.description}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
           </nav>
 
           {/* Right: 4 Focused Global Actions (Search, AI, Capture, More Menu) */}
@@ -536,6 +670,35 @@ export function OsShell({
                     <HelpCircle className="w-4 h-4" />
                     Guide
                   </button>
+                </div>
+
+                <div className="pt-2 border-t border-rule space-y-2">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
+                    All Modules
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {ALL_MODULES_CATALOG.filter((m) => m.view !== 'settings').map((mod) => {
+                      const active = activeView === mod.view;
+                      return (
+                        <button
+                          key={mod.view}
+                          type="button"
+                          onClick={() => {
+                            setMobileSheetOpen(false);
+                            onSelectView(mod.view);
+                          }}
+                          className={cn(
+                            'min-h-[42px] px-3 py-2 rounded-xl border text-left text-xs font-medium transition-colors cursor-pointer truncate',
+                            active
+                              ? 'bg-accent text-accent-ink border-accent'
+                              : 'bg-canvas text-ink border-rule hover:border-rule-strong'
+                          )}
+                        >
+                          {mod.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {showResumeTour && onResumeTour && (

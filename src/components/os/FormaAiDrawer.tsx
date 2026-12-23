@@ -22,9 +22,11 @@ import {
   AiProposedAction,
   EnvironmentConfig,
   PrimaryDestination,
+  UserLifeProfile,
   WorkspaceView,
 } from '../../types/os';
 import { AiClientError, requestFormaAssist } from '../../core/aiClient';
+import { buildLifeProfileAiContext, getAreaMeta } from '../../core/lifeProfile';
 import { MOTION_SPRING } from '../MotionPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -58,6 +60,7 @@ interface FormaAiDrawerProps {
   destination: PrimaryDestination;
   activeView: WorkspaceView;
   config: EnvironmentConfig;
+  userLifeProfile?: UserLifeProfile;
   contextSummary: string;
   auditLog: AiAuditEntry[];
   onUndoAuditEntry: (id: string) => Promise<void>;
@@ -158,6 +161,7 @@ export function FormaAiDrawer({
   destination,
   activeView,
   config,
+  userLifeProfile,
   contextSummary,
   auditLog,
   onUndoAuditEntry,
@@ -167,6 +171,8 @@ export function FormaAiDrawer({
   onOpenAuth,
   onExecuteAction,
 }: FormaAiDrawerProps) {
+  const effectiveLifeProfile = userLifeProfile ?? config.userLifeProfile;
+  const lifeProfileContext = buildLifeProfileAiContext(effectiveLifeProfile);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -193,12 +199,13 @@ export function FormaAiDrawer({
     setMessages((prev) => [...prev, userMsg]);
     setSending(true);
     try {
+      const mergedContext = [contextSummary, lifeProfileContext].filter(Boolean).join('\n');
       const res = await requestFormaAssist({
         message: clean,
         destination,
         activeView,
         enabledCapabilities: config.enabledCapabilities,
-        contextSummary,
+        contextSummary: mergedContext,
         history: historyPayload,
       });
       setMessages((prev) => [
@@ -505,6 +512,15 @@ export function FormaAiDrawer({
                         <LogIn className="w-3.5 h-3.5" />
                         Sign in with Google
                       </Button>
+                    )}
+                    {effectiveLifeProfile && effectiveLifeProfile.selectedAreas.length > 0 && (
+                      <p className="text-[11px] text-ink-muted pt-2 border-t border-rule/70">
+                        Aware of:{' '}
+                        {effectiveLifeProfile.selectedAreas.map((id) => getAreaMeta(id).shortLabel).join(', ')}
+                        {effectiveLifeProfile.rhythm.energyWindow
+                          ? ` · peak ${effectiveLifeProfile.rhythm.energyWindow.replace('_', ' ')}`
+                          : ''}
+                      </p>
                     )}
                   </div>
 

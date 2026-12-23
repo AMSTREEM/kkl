@@ -28,9 +28,15 @@ import {
   StudentCourse,
   TaskItem,
   TaskStatus,
+  UserLifeProfile,
   WorkspaceView,
 } from '../../types/os';
 import { isCapabilityEnabled, isOverviewSectionVisible } from '../../core/environment';
+import {
+  getDailyPriorityCap,
+  resolveBottleneckTip,
+  resolveRhythmCheckInCard,
+} from '../../core/lifeProfile';
 import {
   calculateAgencyMetrics,
   calculateAreaBalance,
@@ -95,6 +101,7 @@ interface OverviewViewProps {
   onDismissSetupInvite?: () => void;
   onOpenAi?: () => void;
   environmentConfig?: EnvironmentConfig;
+  userLifeProfile?: UserLifeProfile;
   onFocusStarted?: (taskId?: string | null) => void;
   focusStartSignal?: number;
   preferredFocusTaskId?: string | null;
@@ -492,6 +499,7 @@ export const OverviewView = memo(function OverviewView({
   onDismissSetupInvite,
   onOpenAi: _onOpenAi,
   environmentConfig,
+  userLifeProfile,
   onFocusStarted,
   focusStartSignal = 0,
   preferredFocusTaskId = null,
@@ -513,7 +521,18 @@ export const OverviewView = memo(function OverviewView({
   const [quickTaskDraft, setQuickTaskDraft] = useState('');
   const [quickTaskSaving, setQuickTaskSaving] = useState(false);
   const [localChecklistDismissed, setLocalChecklistDismissed] = useState(false);
+  const [showAllPriorities, setShowAllPriorities] = useState(false);
   const [greetingHour] = useState(() => new Date().getHours());
+  const effectiveLifeProfile = userLifeProfile ?? environmentConfig?.userLifeProfile;
+  const dailyPriorityCap = getDailyPriorityCap(effectiveLifeProfile);
+  const rhythmCard = useMemo(
+    () => resolveRhythmCheckInCard(effectiveLifeProfile, greetingHour),
+    [effectiveLifeProfile, greetingHour]
+  );
+  const bottleneckTip = useMemo(
+    () => resolveBottleneckTip(effectiveLifeProfile),
+    [effectiveLifeProfile]
+  );
   const onFocusStartedRef = useRef(onFocusStarted);
 
   useEffect(() => {
@@ -554,15 +573,18 @@ export const OverviewView = memo(function OverviewView({
     return toLocalIsoDate(d);
   }, [todayIso]);
 
-  const nextActions = useMemo(
+  const sortedOpenTasks = useMemo(
     () =>
-      [...openTasks]
-        .sort((a, b) => {
-          const rank = { now: 0, high: 1, normal: 2, quick: 3 };
-          return rank[a.priority] - rank[b.priority] || (a.dueDate || '9999').localeCompare(b.dueDate || '9999');
-        })
-        .slice(0, 5),
+      [...openTasks].sort((a, b) => {
+        const rank = { now: 0, high: 1, normal: 2, quick: 3 };
+        return rank[a.priority] - rank[b.priority] || (a.dueDate || '9999').localeCompare(b.dueDate || '9999');
+      }),
     [openTasks]
+  );
+
+  const nextActions = useMemo(
+    () => sortedOpenTasks.slice(0, showAllPriorities ? 8 : dailyPriorityCap),
+    [sortedOpenTasks, showAllPriorities, dailyPriorityCap]
   );
 
   const activeLinkedTask = useMemo(() => {
@@ -770,6 +792,33 @@ export const OverviewView = memo(function OverviewView({
           onStartSetup={onOpenArchitect}
           onDismiss={onDismissSetupInvite}
         />
+      )}
+
+      {/* Personalized check-in rhythm & peak energy window highlight */}
+      {rhythmCard && !showSetupBanner && !showTourInvite && (
+        <SpotlightCard className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0 space-y-0.5">
+            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
+              {rhythmCard.eyebrow}
+            </p>
+            <p className="text-sm font-medium text-ink">
+              {rhythmCard.headline}
+            </p>
+            <p className="text-xs text-ink-secondary">
+              {rhythmCard.body}
+              {rhythmCard.energyNote ? ` · ${rhythmCard.energyNote}` : ''}
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => onNavigate(rhythmCard.actionView)}
+            className="shrink-0 rounded-full min-h-[38px]"
+          >
+            {rhythmCard.actionLabel}
+            <ArrowUpRight className="w-3.5 h-3.5" />
+          </Button>
+        </SpotlightCard>
       )}
 
       {/* Dismissible 3-step Getting Started checklist for new accounts */}
@@ -998,7 +1047,7 @@ export const OverviewView = memo(function OverviewView({
                 <div key={secId} className={spanClass}>
                   <div data-tour="next-actions" className="h-full">
                     <SpotlightCard hoverLift className="h-full p-6">
-                      <div className="flex items-center justify-between mb-3.5">
+                      <div className="flex items-center justify-between mb-2">
                         <h2 className="font-display text-lg font-semibold text-ink">Next Actions</h2>
                         <button
                           type="button"
@@ -1008,6 +1057,11 @@ export const OverviewView = memo(function OverviewView({
                           All tasks <ArrowUpRight className="w-3.5 h-3.5" />
                         </button>
                       </div>
+                      {bottleneckTip && (
+                        <p className="text-[11px] text-ink-muted mb-3 leading-snug">
+                          {bottleneckTip}
+                        </p>
+                      )}
                       {onQuickCreateTask && (
                         <form onSubmit={(e) => void handleInlineQuickTask(e)} className="flex items-center gap-1.5 mb-3">
                           <Input
@@ -1093,6 +1147,17 @@ export const OverviewView = memo(function OverviewView({
                             );
                           })}
                         </ul>
+                      )}
+                      {sortedOpenTasks.length > dailyPriorityCap && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllPriorities((v) => !v)}
+                          className="mt-3 text-xs font-medium text-ink-secondary hover:text-ink underline underline-offset-4 cursor-pointer"
+                        >
+                          {showAllPriorities
+                            ? `Show top ${dailyPriorityCap}`
+                            : `Show all (${sortedOpenTasks.length})`}
+                        </button>
                       )}
                     </SpotlightCard>
                   </div>

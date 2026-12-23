@@ -1,6 +1,7 @@
 import { OsCollectionName, OsPaginationMap, OsWorkspaceData } from '../types/os';
 import { normalizeEnabledModules } from '../core/osEngine';
 import { createCleanOsWorkspace } from '../core/osSeed';
+import { sanitizeUserLifeProfile } from '../core/lifeProfile';
 
 export const OS_PAGE_SIZES: Record<OsCollectionName, number> = {
   tasks: 120,
@@ -77,6 +78,7 @@ export function loadPreviewOsWorkspace(): OsWorkspaceData {
           ...parsed,
           ownerId: 'preview',
           enabledModules: normalizeEnabledModules(parsed.enabledModules),
+          userLifeProfile: sanitizeUserLifeProfile(parsed.userLifeProfile),
           tasks: parsed.tasks,
           habits: parsed.habits,
           projects: Array.isArray(parsed.projects) ? parsed.projects : [],

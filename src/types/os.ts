@@ -50,6 +50,76 @@ export type WorkspaceView =
 
 export type FeedbackTone = 'gentle' | 'direct' | 'quiet';
 
+export type LifeAreaId =
+  | 'habits_health'
+  | 'work_projects'
+  | 'creative'
+  | 'people_contacts'
+  | 'reflection'
+  | 'quick_capture';
+
+export type FocusTagId = 'faith' | 'study' | 'finances' | 'family';
+
+export type BottleneckId =
+  | 'forgetting'
+  | 'overwhelm'
+  | 'shifting_schedule'
+  | 'low_energy';
+
+export type CheckInMomentId = 'morning' | 'midday' | 'evening';
+
+export type EnergyWindowId = 'early_morning' | 'afternoon' | 'late_night';
+
+export interface LifeAreaConfigs {
+  habitsFirst?: string[];
+  dailyHabitCount?: '1_3' | '4_plus';
+  habitsCustom?: string;
+  workStyle?: 'solo_focus' | 'client_deliverables' | 'long_term_milestones';
+  workProjectLoad?: '1_2' | '3_5' | '6_plus';
+  workCustom?: string;
+  creativeMedium?: 'writing' | 'design_video' | 'code' | 'idea_vault';
+  creativeCadence?: 'daily' | 'weekly' | 'when_inspired';
+  creativeCustom?: string;
+  peopleFocus?: string[];
+  peopleCustom?: string;
+  reflectionDepth?: 'quick_2min' | 'deep_weekly';
+  reflectionCustom?: string;
+  captureHabit?: 'voice_text' | 'links_ideas' | 'tasks_on_go';
+  captureCustom?: string;
+  faithPractice?: string;
+  studyFocus?: string;
+  financesFocus?: string;
+  familyFocus?: string;
+}
+
+export interface SeededTemplateItem {
+  key: string;
+  kind: 'task' | 'habit' | 'project' | 'note' | 'inbox' | 'contact' | 'event';
+  title: string;
+  detail?: string;
+  areaId: string;
+  priority?: TaskPriority;
+  category?: string;
+  cue?: string;
+  view: WorkspaceView;
+  lifeArea?: LifeAreaId;
+  focusTag?: FocusTagId;
+}
+
+export interface UserLifeProfile {
+  selectedAreas: LifeAreaId[];
+  primaryAreas: LifeAreaId[];
+  focusTags: FocusTagId[];
+  areaConfigs: LifeAreaConfigs;
+  bottleneck?: BottleneckId;
+  rhythm: {
+    checkInMoments: CheckInMomentId[];
+    energyWindow?: EnergyWindowId;
+  };
+  seededTemplates: string[];
+  updatedAt: string;
+}
+
 export interface EnvironmentConfig {
   version: 1;
   enabledCapabilities: CapabilityId[];
@@ -62,6 +132,7 @@ export interface EnvironmentConfig {
   architectSummary?: string;
   understandingSummary?: string;
   suggestedWorkflows?: string[];
+  userLifeProfile?: UserLifeProfile;
   syncPending?: boolean;
   updatedAt: string;
 }
@@ -485,6 +556,7 @@ export interface UserProfileData {
   onboardingStepId?: string;
   onboardingCompletedSteps?: string[];
   environmentConfigJson?: string;
+  userLifeProfile?: UserLifeProfile;
 }
 
 export interface OsWorkspaceData extends UserProfileData {

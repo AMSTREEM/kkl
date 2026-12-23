@@ -49,6 +49,7 @@ import {
   resolveDisplayedAmount,
 } from '../core/osEngine';
 import { createStarterOsWorkspace } from '../core/osSeed';
+import { sanitizeUserLifeProfile } from '../core/lifeProfile';
 import {
   isOptionalIsoDate,
   OS_LIMITS,
@@ -419,6 +420,15 @@ export async function ensureCloudOsWorkspace(
         ...(typeof d.environmentConfigJson === 'string' && d.environmentConfigJson.length <= 4000
           ? { environmentConfigJson: d.environmentConfigJson }
           : {}),
+        userLifeProfile: (() => {
+          if (typeof d.environmentConfigJson !== 'string' || !d.environmentConfigJson.trim()) return undefined;
+          try {
+            const parsed = JSON.parse(d.environmentConfigJson) as { userLifeProfile?: unknown };
+            return sanitizeUserLifeProfile(parsed.userLifeProfile);
+          } catch {
+            return undefined;
+          }
+        })(),
       };
     } else {
       profile = {
