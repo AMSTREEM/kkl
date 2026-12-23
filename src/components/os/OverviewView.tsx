@@ -129,6 +129,7 @@ interface OverviewViewProps {
   freshStartDays?: number;
   onPickFreshStartTask?: (taskId: string) => void;
   onDismissFreshStart?: () => void;
+  currentHour?: number;
 }
 
 type FocusMode = 'focus' | 'short' | 'long';
@@ -537,6 +538,7 @@ export const OverviewView = memo(function OverviewView({
   onSkipMissedHabit,
   onDropTask,
   onMoveAllMissedToToday,
+  currentHour,
 }: OverviewViewProps) {
   const todayIso = toLocalIsoDate();
   const monthPrefix = todayIso.slice(0, 7);
@@ -548,7 +550,8 @@ export const OverviewView = memo(function OverviewView({
   const [quickTaskSaving, setQuickTaskSaving] = useState(false);
   const [localChecklistDismissed, setLocalChecklistDismissed] = useState(false);
   const [showAllPriorities, setShowAllPriorities] = useState(false);
-  const [greetingHour] = useState(() => new Date().getHours());
+  const [fallbackHour] = useState(() => new Date().getHours());
+  const greetingHour = currentHour ?? fallbackHour;
   const effectiveLifeProfile = userLifeProfile ?? environmentConfig?.userLifeProfile;
   const basePriorityCap = getDailyPriorityCap(effectiveLifeProfile);
   const dailyPriorityCap = lightDayActive ? 1 : basePriorityCap;
@@ -782,7 +785,12 @@ export const OverviewView = memo(function OverviewView({
     habitsEnabled
       ? { id: 'habit', label: 'Track one daily habit', done: habits.length > 0, action: () => onNavigate('habits') }
       : { id: 'create', label: 'Open Create Studio', done: false, action: () => onNavigate('create') },
-    { id: 'tour', label: 'Personalise your environment', done: tourCompleted, action: () => (onOpenArchitect ? onOpenArchitect() : onOpenTour?.()) },
+    {
+      id: 'tour',
+      label: 'Personalise your environment',
+      done: Boolean(environmentConfig?.architectCompleted || tourCompleted),
+      action: () => (onOpenArchitect ? onOpenArchitect() : onOpenTour?.()),
+    },
   ];
   const checklistDoneCount = checklistSteps.filter((s) => s.done).length;
   const showSetupBanner =
@@ -1598,10 +1606,11 @@ export const OverviewView = memo(function OverviewView({
                         {activeProjects.map((p) => {
                           const prog = calculateProjectProgress(p, tasks) ?? 0;
                           return (
-                            <div
+                            <button
                               key={p.id}
+                              type="button"
                               onClick={() => onNavigate('projects')}
-                              className="rounded-2xl border border-rule bg-canvas p-3.5 cursor-pointer hover:border-rule-strong hover:-translate-y-0.5 transition-[transform,colors] duration-150"
+                              className="w-full text-left rounded-2xl border border-rule bg-canvas p-3.5 cursor-pointer hover:border-rule-strong hover:-translate-y-0.5 transition-[transform,colors] duration-150"
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <p className="text-xs font-semibold text-ink truncate">{p.title}</p>
@@ -1611,7 +1620,7 @@ export const OverviewView = memo(function OverviewView({
                               <p className="mt-1.5 font-mono text-[10px] uppercase text-ink-muted">
                                 {p.kind} · {p.quarter} {p.dueDate ? `· Due ${p.dueDate}` : ''}
                               </p>
-                            </div>
+                            </button>
                           );
                         })}
                       </div>

@@ -254,16 +254,17 @@ export function OnboardingTour({
     if (!open) return;
     scrolledForStepRef.current = null;
     const timers: number[] = [];
+    let rafId = 0;
 
     const scrollAndMeasure = () => {
       if (!step.centered && step.target) {
         const el = document.querySelector<HTMLElement>(step.target);
         if (el && scrolledForStepRef.current !== step.id) {
           scrolledForStepRef.current = step.id;
-          const isMobile = window.innerWidth < 640;
+          const isMobileView = window.innerWidth < 640;
           el.scrollIntoView({
             behavior: 'smooth',
-            block: isMobile ? 'start' : 'center',
+            block: isMobileView ? 'start' : 'center',
             inline: 'nearest',
           });
         }
@@ -271,14 +272,32 @@ export function OnboardingTour({
       measureTarget();
     };
 
-    timers.push(window.setTimeout(scrollAndMeasure, 110));
-    timers.push(window.setTimeout(measureTarget, 340));
-    timers.push(window.setTimeout(measureTarget, 680));
+    const scheduleMeasure = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        measureTarget();
+      });
+    };
+
+    scheduleMeasure();
+
+    let mo: MutationObserver | null = null;
+    if (!step.centered && step.target && typeof MutationObserver !== 'undefined') {
+      mo = new MutationObserver(scheduleMeasure);
+      mo.observe(document.body, { childList: true, subtree: true });
+    }
+
+    timers.push(window.setTimeout(scrollAndMeasure, 90));
+    timers.push(window.setTimeout(measureTarget, 320));
+    timers.push(window.setTimeout(measureTarget, 650));
 
     window.addEventListener('scroll', measureTarget, { passive: true, capture: true });
     window.addEventListener('resize', measureTarget);
     return () => {
       timers.forEach((t) => window.clearTimeout(t));
+      if (rafId) window.cancelAnimationFrame(rafId);
+      mo?.disconnect();
       window.removeEventListener('scroll', measureTarget, { capture: true });
       window.removeEventListener('resize', measureTarget);
     };
@@ -355,7 +374,7 @@ export function OnboardingTour({
     }
   };
 
-  // Compute safe popover card position (bottom sheet on mobile, anchored near spotlight on desktop)
+  // Compute safe popover card position without relying on inline transform (which Framer Motion overrides)
   const isMobile = viewport.w < 640;
   const isWideCentered = step.id === 'reflection' || step.id === 'essential-discover' || step.id === 'welcome';
   const cardWidth = Math.min(step.centered ? (isWideCentered ? 620 : 560) : 430, viewport.w - 24);
@@ -368,71 +387,92 @@ export function OnboardingTour({
       }
     : null;
 
+  let useCenteredLayout = Boolean(step.centered || !clampedRect);
   let cardStyle: React.CSSProperties = {};
-  if (step.centered) {
-    cardStyle = {
-      position: 'fixed',
-      left: '50%',
-      top: '50%',
-      transform: 'translate(-50%, -50%)',
-      width: cardWidth,
-      maxHeight: Math.min(viewport.h - 24, 720),
-    };
-  } else if (isMobile || !clampedRect) {
-    cardStyle = {
-      position: 'fixed',
-      left: 12,
-      right: 12,
-      bottom: 12,
-      maxHeight: Math.min(viewport.h * 0.64, 520),
-    };
-  } else {
-    const spaceBelow = viewport.h - (clampedRect.top + clampedRect.height);
-    const spaceAbove = clampedRect.top;
-    const spaceRight = viewport.w - (clampedRect.left + clampedRect.width);
-    const spaceLeft = clampedRect.left;
 
-    if (spaceBelow >= cardH + 20) {
-      cardStyle = {
-        position: 'fixed',
-        top: Math.min(viewport.h - cardH - 16, clampedRect.top + clampedRect.height + 14),
-        left: Math.max(16, Math.min(viewport.w - cardWidth - 16, clampedRect.left)),
-        width: cardWidth,
-        maxHeight: viewport.h - 32,
-      };
-    } else if (spaceAbove >= cardH + 20) {
-      cardStyle = {
-        position: 'fixed',
-        top: Math.max(16, clampedRect.top - cardH - 14),
-        left: Math.max(16, Math.min(viewport.w - cardWidth - 16, clampedRect.left)),
-        width: cardWidth,
-        maxHeight: viewport.h - 32,
-      };
-    } else if (spaceRight >= cardWidth + 24) {
-      cardStyle = {
-        position: 'fixed',
-        top: Math.max(16, Math.min(viewport.h - cardH - 16, clampedRect.top)),
-        left: clampedRect.left + clampedRect.width + 16,
-        width: cardWidth,
-        maxHeight: viewport.h - 32,
-      };
-    } else if (spaceLeft >= cardWidth + 24) {
-      cardStyle = {
-        position: 'fixed',
-        top: Math.max(16, Math.min(viewport.h - cardH - 16, clampedRect.top)),
-        left: Math.max(16, clampedRect.left - cardWidth - 16),
-        width: cardWidth,
-        maxHeight: viewport.h - 32,
-      };
+  if (!useCenteredLayout && clampedRect) {
+    const safeTop = isMobile ? 12 : 76;
+    const safeBottom = isMobile ? 84 : 20;
+
+    if (isMobile) {
+      const spaceBelow = viewport.h - safeBottom - (clampedRect.top + clampedRect.height) - 12;
+      const spaceAbove = clampedRect.top - safeTop - 12;
+      const minComfort = Math.min(cardH, 240);
+
+      if (spaceBelow >= minComfort && spaceBelow >= spaceAbove) {
+        const top = clampedRect.top + clampedRect.height + 12;
+        cardStyle = {
+          position: 'fixed',
+          top,
+          left: 12,
+          right: 12,
+          maxHeight: Math.min(Math.max(200, viewport.h - safeBottom - top), 480),
+        };
+      } else if (spaceAbove >= minComfort) {
+        const avail = Math.min(Math.max(200, spaceAbove), 480);
+        const top = Math.max(safeTop, clampedRect.top - Math.min(cardH, avail) - 12);
+        cardStyle = {
+          position: 'fixed',
+          top,
+          left: 12,
+          right: 12,
+          maxHeight: avail,
+        };
+      } else {
+        useCenteredLayout = true;
+      }
     } else {
-      cardStyle = {
-        position: 'fixed',
-        left: Math.max(12, Math.min(viewport.w - cardWidth - 12, viewport.w / 2 - cardWidth / 2)),
-        bottom: 16,
-        width: cardWidth,
-        maxHeight: Math.min(viewport.h * 0.58, 480),
-      };
+      const spaceBelow = viewport.h - safeBottom - (clampedRect.top + clampedRect.height) - 14;
+      const spaceAbove = clampedRect.top - safeTop - 14;
+      const spaceRight = viewport.w - 16 - (clampedRect.left + clampedRect.width) - 16;
+      const spaceLeft = clampedRect.left - 16 - 16;
+
+      if (spaceBelow >= cardH) {
+        const top = clampedRect.top + clampedRect.height + 14;
+        cardStyle = {
+          position: 'fixed',
+          top,
+          left: Math.max(16, Math.min(viewport.w - cardWidth - 16, clampedRect.left)),
+          width: cardWidth,
+          maxHeight: Math.min(viewport.h - safeBottom - top, 680),
+        };
+      } else if (spaceAbove >= cardH) {
+        cardStyle = {
+          position: 'fixed',
+          top: Math.max(safeTop, clampedRect.top - cardH - 14),
+          left: Math.max(16, Math.min(viewport.w - cardWidth - 16, clampedRect.left)),
+          width: cardWidth,
+          maxHeight: Math.min(clampedRect.top - 14 - safeTop, 680),
+        };
+      } else if (spaceRight >= cardWidth) {
+        const maxH = viewport.h - safeTop - safeBottom;
+        cardStyle = {
+          position: 'fixed',
+          top: Math.max(safeTop, Math.min(viewport.h - safeBottom - Math.min(cardH, maxH), clampedRect.top)),
+          left: clampedRect.left + clampedRect.width + 16,
+          width: cardWidth,
+          maxHeight: maxH,
+        };
+      } else if (spaceLeft >= cardWidth) {
+        const maxH = viewport.h - safeTop - safeBottom;
+        cardStyle = {
+          position: 'fixed',
+          top: Math.max(safeTop, Math.min(viewport.h - safeBottom - Math.min(cardH, maxH), clampedRect.top)),
+          left: Math.max(16, clampedRect.left - cardWidth - 16),
+          width: cardWidth,
+          maxHeight: maxH,
+        };
+      } else {
+        useCenteredLayout = true;
+      }
     }
+  }
+
+  if (useCenteredLayout) {
+    cardStyle = {
+      width: cardWidth,
+      maxHeight: isMobile ? Math.min(viewport.h - 104, 600) : Math.min(viewport.h - 48, 720),
+    };
   }
 
   // Real completed summary for the completion screen (zero fabricated metrics)
@@ -758,7 +798,7 @@ export function OnboardingTour({
                 if (actionError) setActionError(null);
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && draft.trim()) {
+                if (e.key === 'Enter' && draft.trim() && !submitting) {
                   void runAction(
                     () => onQuickCreateInbox(draft.trim()),
                     'Saving failed. Nothing was marked complete — please retry.',
@@ -838,7 +878,7 @@ export function OnboardingTour({
                 if (actionError) setActionError(null);
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && draft.trim()) {
+                if (e.key === 'Enter' && draft.trim() && !submitting) {
                   void runAction(
                     () =>
                       organiseKind === 'task'
@@ -892,7 +932,7 @@ export function OnboardingTour({
                 if (actionError) setActionError(null);
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && draft.trim()) {
+                if (e.key === 'Enter' && draft.trim() && !submitting) {
                   void runAction(
                     () => onQuickCreateEvent(draft.trim(), planTime),
                     'Could not save calendar block. Please retry.',
@@ -975,9 +1015,12 @@ export function OnboardingTour({
           <div className="flex gap-2">
             <Input
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                if (actionError) setActionError(null);
+              }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && draft.trim()) {
+                if (e.key === 'Enter' && draft.trim() && !submitting) {
                   void runAction(
                     () => onQuickCreateTask(draft.trim(), 'high'),
                     'Could not save task. Please retry.',
@@ -1015,7 +1058,19 @@ export function OnboardingTour({
           <div className="flex gap-2">
             <Input
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                if (actionError) setActionError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && draft.trim() && !submitting) {
+                  void runAction(
+                    () => onQuickCreateProject(draft.trim(), 'Q1'),
+                    'Could not save project. Please retry.',
+                    'project'
+                  );
+                }
+              }}
               placeholder="Name a project or goal…"
               aria-label="New project title"
               className="flex-1 h-9 text-xs"
@@ -1046,7 +1101,19 @@ export function OnboardingTour({
           <div className="flex gap-2">
             <Input
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                if (actionError) setActionError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && draft.trim() && !submitting) {
+                  void runAction(
+                    () => onQuickCreateHabit(draft.trim()),
+                    'Could not save habit. Please retry.',
+                    'habit'
+                  );
+                }
+              }}
               placeholder="Add a simple daily habit…"
               aria-label="New habit title"
               className="flex-1 h-9 text-xs"
@@ -1077,7 +1144,19 @@ export function OnboardingTour({
           <div className="flex gap-2">
             <Input
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                if (actionError) setActionError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && draft.trim() && !submitting) {
+                  void runAction(
+                    () => onQuickCreateNote(draft.trim(), ''),
+                    'Could not save note. Please retry.',
+                    'note'
+                  );
+                }
+              }}
               placeholder="Title a permanent note…"
               aria-label="New note title"
               className="flex-1 h-9 text-xs"
@@ -1210,52 +1289,58 @@ export function OnboardingTour({
           )}
 
           {/* Tour Card */}
-          <motion.div
-            ref={cardRef}
-            key={`${track}-${step.id}`}
-            initial={{ opacity: 0, y: 12, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.98 }}
-            transition={MOTION_SPRING}
-            style={cardStyle}
-            className="pointer-events-auto rounded-[26px] border border-rule-strong bg-surface forma-float-shadow flex flex-col overflow-hidden"
+          <div
+            className={cn(
+              'fixed inset-0 z-10 pointer-events-none',
+              useCenteredLayout && 'flex items-center justify-center p-3 sm:p-6 max-sm:pb-20'
+            )}
           >
-            {/* Header Strip */}
-            <div className="px-5 pt-4 pb-3 border-b border-rule flex items-center justify-between gap-2 shrink-0">
-              <div ref={navPillRef} className="flex items-center gap-1 overflow-x-auto forma-scroll min-w-0">
-                {steps.map((s, idx) => {
-                  const active = idx === clampedIndex;
-                  const done = completedSet.has(s.id);
-                  return (
-                    <button
-                      key={s.id}
-                      type="button"
-                      data-active-step={active ? 'true' : undefined}
-                      onClick={() => onStepChange(idx)}
-                      className={cn(
-                        'px-2 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0',
-                        active
-                          ? 'bg-accent text-accent-ink'
-                          : done
-                          ? 'text-ink bg-surface-muted'
-                          : 'text-ink-muted hover:text-ink hover:bg-canvas'
-                      )}
-                    >
-                      {s.sectionLabel}
-                    </button>
-                  );
-                })}
+            <motion.div
+              ref={cardRef}
+              key={`${track}-${step.id}`}
+              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.98 }}
+              transition={MOTION_SPRING}
+              style={cardStyle}
+              className="pointer-events-auto rounded-[26px] border border-rule-strong bg-surface forma-float-shadow flex flex-col overflow-hidden"
+            >
+              {/* Header Strip */}
+              <div className="px-5 pt-4 pb-3 border-b border-rule flex items-center justify-between gap-2 shrink-0">
+                <div ref={navPillRef} className="flex items-center gap-1 overflow-x-auto forma-scroll min-w-0">
+                  {steps.map((s, idx) => {
+                    const active = idx === clampedIndex;
+                    const done = completedSet.has(s.id);
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        data-active-step={active ? 'true' : undefined}
+                        onClick={() => onStepChange(idx)}
+                        className={cn(
+                          'px-2 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0',
+                          active
+                            ? 'bg-accent text-accent-ink'
+                            : done
+                            ? 'text-ink bg-surface-muted'
+                            : 'text-ink-muted hover:text-ink hover:bg-canvas'
+                        )}
+                      >
+                        {s.sectionLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onClose(false)}
+                  aria-label="Pause and close walkthrough"
+                  title="Pause walkthrough (Esc)"
+                  className="w-10 h-10 -mr-1.5 rounded-full flex items-center justify-center text-ink-muted hover:text-ink hover:bg-canvas transition-colors shrink-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => onClose(false)}
-                aria-label="Pause and close walkthrough"
-                title="Pause walkthrough (Esc)"
-                className="w-8 h-8 rounded-full flex items-center justify-center text-ink-muted hover:text-ink hover:bg-canvas transition-colors shrink-0 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
             {/* Scrollable Body */}
             <div className="px-5 py-4 overflow-y-auto forma-scroll flex-1">
@@ -1412,6 +1497,7 @@ export function OnboardingTour({
               </div>
             </div>
           </motion.div>
+          </div>
         </div>
       )}
     </AnimatePresence>

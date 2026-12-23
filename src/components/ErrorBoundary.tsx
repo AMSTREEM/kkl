@@ -35,7 +35,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       return (
         <main className="min-h-screen bg-canvas text-ink flex items-center justify-center p-5 sm:p-8">
           <div className="max-w-md w-full rounded-2xl border border-rule bg-surface p-7 sm:p-8">
-            <div className="flex items-center gap-2.5 text-ink-tertiary">
+            <div className="flex items-center gap-2.5 text-ink-muted">
               <Compass size={16} strokeWidth={1.6} aria-hidden="true" />
               <span className="font-display text-xs tracking-[0.2em] uppercase">FORMA</span>
             </div>
@@ -114,7 +114,7 @@ export class DestinationErrorBoundary extends React.Component<
           aria-live="polite"
           className="mx-auto max-w-xl my-10 rounded-2xl border border-rule bg-surface p-6 sm:p-8"
         >
-          <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-tertiary">
+          <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted">
             {this.props.destinationLabel}
           </p>
           <h2 className="mt-2 font-display text-xl sm:text-2xl font-medium tracking-tight text-ink">

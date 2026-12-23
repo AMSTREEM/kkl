@@ -42,7 +42,7 @@ import {
   isCapabilityEnabled,
   OVERVIEW_SECTION_CATALOG,
 } from '../../core/environment';
-import { SUPPORTED_CURRENCIES } from '../../core/osEngine';
+import { SUPPORTED_CURRENCIES, toLocalIsoDate } from '../../core/osEngine';
 import {
   ImportValidationResult,
   RemoteConflictReport,
@@ -186,7 +186,7 @@ export function OsSettingsView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `forma-os-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `forma-os-backup-${toLocalIsoDate()}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };

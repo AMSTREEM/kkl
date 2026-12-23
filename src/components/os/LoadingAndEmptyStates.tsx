@@ -14,7 +14,7 @@ export function PendingSyncBanner({
       className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-rule bg-surface px-4 py-3 text-sm"
     >
       <div className="flex items-start sm:items-center gap-3 min-w-0">
-        <CloudOff size={16} strokeWidth={1.75} className="text-ink-tertiary shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
+        <CloudOff size={16} strokeWidth={1.75} className="text-ink-muted shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
         <div className="min-w-0">
           <p className="text-ink font-medium leading-snug">
             Environment saved on this device

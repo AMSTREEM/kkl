@@ -1089,7 +1089,7 @@ export function buildLifeProfileTourSteps(
           description: `Store context and gentle follow-up reminders for the people who matter.${itemLine}`,
           tip: 'Edit starter cards with real names anytime.',
           view: 'contacts',
-          target: '[data-tour="vault-workspace"]',
+          target: '[data-tour="crm-workspace"]',
         };
       case 'reflection':
         return {

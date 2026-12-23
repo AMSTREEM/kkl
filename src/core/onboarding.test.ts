@@ -316,3 +316,36 @@ test('FORMA_PILLARS covers all 5 core pillars and STARTER_PRESETS have valid mod
     assert.ok(Array.isArray(preset.enabledModules));
   }
 });
+
+test('tailored tour targets crm-workspace when navigating to contacts', () => {
+  const tailored = buildTourSteps({
+    simpleMode: false,
+    enabledModules: [],
+    track: 'full',
+    environmentConfig: {
+      version: 1,
+      architectCompleted: true,
+      architectSkipped: false,
+      pace: 'full',
+      enabledCapabilities: ['contacts'],
+      defaultDestination: 'overview',
+      overviewSections: ['today', 'focus', 'priorities'],
+      feedbackTone: 'gentle',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      userLifeProfile: {
+        selectedAreas: ['people_contacts'],
+        primaryAreas: ['people_contacts'],
+        focusTags: [],
+        areaConfigs: {},
+        rhythm: { checkInMoments: [] },
+        seededTemplates: [],
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    },
+  });
+  const peopleStep = tailored.find((s) => s.id === 'pinned-people');
+  assert.ok(peopleStep);
+  assert.equal(peopleStep.view, 'contacts');
+  assert.equal(peopleStep.target, '[data-tour="crm-workspace"]');
+});
+

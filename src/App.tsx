@@ -164,13 +164,37 @@ function FormaOrynApp() {
   const [captureOpen, setCaptureOpen] = useState(false);
   const [captureInitialKind, setCaptureInitialKind] = useState<'inbox' | 'task'>('inbox');
   const [focusedRecord, setFocusedRecord] = useState<{ view: WorkspaceView; id: string } | null>(null);
-  const [aiOpen, setAiOpen] = useState(false);
-  const [architectOpen, setArchitectOpen] = useState(false);
+  const [aiState, setAiState] = useState({ open: false, mounted: false });
+  const [architectState, setArchitectState] = useState({ open: false, mounted: false });
   const [architectMode, setArchitectMode] = useState<'discover' | 'customise'>('discover');
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideTab, setGuideTab] = useState<'flow' | 'spotlights' | 'shortcuts'>('flow');
   const [syncModalOpen, setSyncModalOpen] = useState(false);
-  const [tourOpen, setTourOpen] = useState(false);
+  const [tourState, setTourState] = useState({ open: false, mounted: false });
+  const aiOpen = aiState.open;
+  const aiMounted = aiState.mounted;
+  const setAiOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    setAiState((prev) => {
+      const nextOpen = typeof next === 'function' ? next(prev.open) : next;
+      return { open: nextOpen, mounted: prev.mounted || nextOpen };
+    });
+  }, []);
+  const architectOpen = architectState.open;
+  const architectMounted = architectState.mounted;
+  const setArchitectOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    setArchitectState((prev) => {
+      const nextOpen = typeof next === 'function' ? next(prev.open) : next;
+      return { open: nextOpen, mounted: prev.mounted || nextOpen };
+    });
+  }, []);
+  const tourOpen = tourState.open;
+  const tourMounted = tourState.mounted;
+  const setTourOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    setTourState((prev) => {
+      const nextOpen = typeof next === 'function' ? next(prev.open) : next;
+      return { open: nextOpen, mounted: prev.mounted || nextOpen };
+    });
+  }, []);
   const [tourStep, setTourStep] = useState(0);
   const [tourArtifacts, setTourArtifacts] = useState<OnboardingArtifacts>({});
   const [focusStartSignal, setFocusStartSignal] = useState(0);
@@ -181,9 +205,6 @@ function FormaOrynApp() {
   const [showTourInvite, setShowTourInvite] = useState(false);
   const [retryingEnvSync, setRetryingEnvSync] = useState(false);
   const [enteredFromPortal, setEnteredFromPortal] = useState(false);
-  const [aiMounted, setAiMounted] = useState(false);
-  const [architectMounted, setArchitectMounted] = useState(false);
-  const [tourMounted, setTourMounted] = useState(false);
   const [sessionLastActiveIso, setSessionLastActiveIso] = useState<string | undefined>(undefined);
   const [localDismissedRhythmKey, setLocalDismissedRhythmKey] = useState<string | undefined>(undefined);
   const [localMissedDismissedIso, setLocalMissedDismissedIso] = useState<string | undefined>(undefined);
@@ -195,9 +216,6 @@ function FormaOrynApp() {
     }, 60_000 * 5);
     return () => window.clearInterval(id);
   }, []);
-  if (aiOpen && !aiMounted) setAiMounted(true);
-  if (architectOpen && !architectMounted) setArchitectMounted(true);
-  if (tourOpen && !tourMounted) setTourMounted(true);
   const lastFeedbackIndexRef = useRef<Record<string, number>>({});
   const aiUndoMapRef = useRef<Record<string, () => Promise<boolean>>>({});
   const prevOwnerRef = useRef<string | null>(null);
@@ -352,7 +370,7 @@ function FormaOrynApp() {
         )
       );
     }
-  }, [os.authReady, os.loadingCloud, os.mode, os.profile, effectiveUid]);
+  }, [os.authReady, os.loadingCloud, os.mode, os.profile, effectiveUid, setAiOpen, setArchitectOpen, setTourOpen]);
 
   const handleSelectView = useCallback((view: WorkspaceView) => {
     setFocusedRecord(null);
@@ -714,7 +732,7 @@ function FormaOrynApp() {
     setEnteredFromPortal(false);
     setArchitectMode(mode);
     setArchitectOpen(true);
-  }, []);
+  }, [setArchitectOpen]);
 
   const handleChangeScratchpad = useCallback(
     (val: string) => void os.updateProfilePatch({ scratchpad: val }, true),
@@ -736,7 +754,7 @@ function FormaOrynApp() {
     setCaptureOpen(true);
   }, []);
 
-  const handleOpenAiPanel = useCallback(() => setAiOpen(true), []);
+  const handleOpenAiPanel = useCallback(() => setAiOpen(true), [setAiOpen]);
   const handleDismissSetupInvite = useCallback(
     () => void persistEnvironmentPatch({ markArchitectSkipped: true }),
     [persistEnvironmentPatch]
@@ -873,7 +891,7 @@ function FormaOrynApp() {
         completedStepIds: startIndex === 0 ? [] : prev.completedStepIds,
       }));
     },
-    [os.profile.enabledModules, persistOnboarding]
+    [os.profile.enabledModules, persistOnboarding, setTourOpen]
   );
 
   const handleSwitchTrack = useCallback(
@@ -905,7 +923,7 @@ function FormaOrynApp() {
       ...prev,
       paused: false,
     }));
-  }, [tourSteps, persistOnboarding]);
+  }, [tourSteps, persistOnboarding, setTourOpen]);
 
   const handleStartFeatureTour = useCallback(
     (featureKey: string) => {
@@ -926,7 +944,7 @@ function FormaOrynApp() {
         currentStepId: stepId,
       }));
     },
-    [os.profile.enabledModules, persistOnboarding]
+    [os.profile.enabledModules, persistOnboarding, setTourOpen]
   );
 
   const handleCloseTour = useCallback(
@@ -941,7 +959,7 @@ function FormaOrynApp() {
         currentStepId: markCompleted ? doneStepId : currStepId,
       }));
     },
-    [tourSteps, tourStep, persistOnboarding]
+    [tourSteps, tourStep, persistOnboarding, setTourOpen]
   );
 
   const handleToggleModule = useCallback(
@@ -1252,6 +1270,8 @@ function FormaOrynApp() {
     handleOpenGuide,
     handleSelectView,
     handleToggleTheme,
+    setAiOpen,
+    setArchitectOpen,
   ]);
 
   const handleEnterPreview = useCallback(() => {
@@ -1276,7 +1296,7 @@ function FormaOrynApp() {
       setArchitectMode('discover');
       setArchitectOpen(true);
     }
-  }, [os, handleSelectView]);
+  }, [os, handleSelectView, setArchitectOpen]);
 
   const handleGoogleSignIn = useCallback(async () => {
     const ok = await os.handleGoogleSignIn();
@@ -1615,7 +1635,7 @@ function FormaOrynApp() {
           return finish(`Opened ${action.label || action.view}`, true);
       }
     },
-    [os, persistEnvironmentPatch, handleSelectView, pushToast, recordAudit]
+    [os, persistEnvironmentPatch, handleSelectView, pushToast, recordAudit, setAiOpen]
   );
 
   const inboxCount = os.vault.filter((v) => v.status === 'to_review' || v.kind === 'inbox').length;
@@ -1853,6 +1873,7 @@ function FormaOrynApp() {
                   onRescheduleTask={handleRescheduleTask}
                   onLowerTaskPriority={handleLowerTaskPriority}
                   lightDayActive={lightDayActive}
+                  currentHour={currentHour}
                   onToggleLightDay={handleToggleLightDay}
                   dismissedRhythmKey={localDismissedRhythmKey ?? environmentConfig.dismissedRhythmKey}
                   onDismissRhythmCard={handleDismissRhythmCard}
