@@ -15,7 +15,8 @@ import {
   isWeeklySuggestionDismissed,
   readWorkspaceUsageLog,
 } from '../../core/lifeProfile';
-import { AnimatedCheck, AnimatedCounter } from '../MotionPrimitives';
+import { AnimatedCheck, AnimatedCounter, SlidingPillTabs } from '../MotionPrimitives';
+import { LifeBalanceRadar } from './LifeBalanceRadar';
 import { MiniRing, RoomCard, RoomMetaLine, SectionHeading } from './OsPrimitives';
 import { Button } from '../ui/button';
 import { Textarea } from '../ui/textarea';
@@ -51,6 +52,7 @@ export function ReviewView({
   onOpenArchitect,
 }: ReviewViewProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [balanceView, setBalanceView] = useState<'radar' | 'bars'>('radar');
   const [dismissedWeek, setDismissedWeek] = useState<string | null>(null);
   const todayIso = toLocalIsoDate();
   const safeDoneIds = Array.isArray(doneIds) ? doneIds : [];
@@ -256,68 +258,98 @@ export function ReviewView({
           </RoomCard>
 
           <RoomCard>
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <h2 className="font-display text-lg font-semibold text-ink">Execution Balance</h2>
-              {hoveredIdx !== null && balance[hoveredIdx] && (
-                <span className="rounded-lg px-2.5 py-1 text-xs font-mono tabular-nums bg-invert text-invert-ink">
-                  {balance[hoveredIdx].area}: {balance[hoveredIdx].score}%
-                </span>
-              )}
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-ink">Life Balance</h2>
+                {balanceView === 'bars' && hoveredIdx !== null && balance[hoveredIdx] ? (
+                  <p className="text-xs font-mono tabular-nums text-ink-secondary">
+                    {balance[hoveredIdx].area}: {balance[hoveredIdx].score}%
+                  </p>
+                ) : (
+                  <p className="text-xs text-ink-muted">8 domains across your workspace</p>
+                )}
+              </div>
+              <SlidingPillTabs
+                layoutId="forma-review-balance-pill"
+                size="sm"
+                className="bg-canvas"
+                value={balanceView}
+                onChange={setBalanceView}
+                options={[
+                  { id: 'radar', label: 'Radar' },
+                  { id: 'bars', label: 'Bars' },
+                ]}
+              />
             </div>
-            <div
-              className="relative w-full h-[210px] flex flex-col justify-between pt-2 select-none"
-              role="img"
-              aria-label="Execution Balance across 8 domains"
-            >
-              <div className="relative flex-1 flex items-end gap-2 sm:gap-3 pl-7 pb-1 border-b border-rule">
-                {[25, 50, 75, 100].map((tick) => (
-                  <div
-                    key={tick}
-                    aria-hidden="true"
-                    className="pointer-events-none absolute left-0 right-0 flex items-center"
-                    style={{ bottom: `${tick}%` }}
-                  >
-                    <span className="w-6 text-right pr-1.5 font-mono text-[9px] text-ink-muted tabular-nums">
-                      {tick}
-                    </span>
-                    <span className="flex-1 border-t border-dashed border-rule" />
-                  </div>
-                ))}
-                {balance.map((item, idx) => {
-                  const pctScore = Math.max(0, Math.min(100, item.score));
-                  return (
-                    <button
-                      key={item.area}
-                      type="button"
-                      onMouseEnter={() => setHoveredIdx(idx)}
-                      onMouseLeave={() => setHoveredIdx((c) => (c === idx ? null : c))}
-                      onFocus={() => setHoveredIdx(idx)}
-                      onBlur={() => setHoveredIdx((c) => (c === idx ? null : c))}
-                      aria-label={`${item.area}: ${pctScore}%`}
-                      className="relative z-10 flex-1 h-full flex items-end justify-center group cursor-pointer outline-none"
+
+            {balanceView === 'radar' ? (
+              balance.some((item) => item.score > 0) ? (
+                <div data-tour="life-radar">
+                  <LifeBalanceRadar data={balance} />
+                </div>
+              ) : (
+                <div className="py-10 text-center">
+                  <p className="text-xs text-ink-muted max-w-[34ch] mx-auto leading-relaxed">
+                    Add tasks, projects, or events across your areas to map where your time and energy go.
+                  </p>
+                </div>
+              )
+            ) : (
+              <div
+                className="relative w-full h-[210px] flex flex-col justify-between pt-2 select-none"
+                role="img"
+                aria-label="Execution Balance across 8 domains"
+              >
+                <div className="relative flex-1 flex items-end gap-2 sm:gap-3 pl-7 pb-1 border-b border-rule">
+                  {[25, 50, 75, 100].map((tick) => (
+                    <div
+                      key={tick}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-0 right-0 flex items-center"
+                      style={{ bottom: `${tick}%` }}
                     >
-                      <span
-                        className="w-full max-w-[28px] rounded-t-lg bg-accent transition-[opacity,transform] duration-150 group-hover:opacity-85"
-                        style={{
-                          height: `${Math.max(pctScore > 0 ? 4 : 1, pctScore)}%`,
-                        }}
-                      />
-                    </button>
-                  );
-                })}
+                      <span className="w-6 text-right pr-1.5 font-mono text-[9px] text-ink-muted tabular-nums">
+                        {tick}
+                      </span>
+                      <span className="flex-1 border-t border-dashed border-rule" />
+                    </div>
+                  ))}
+                  {balance.map((item, idx) => {
+                    const pctScore = Math.max(0, Math.min(100, item.score));
+                    return (
+                      <button
+                        key={item.area}
+                        type="button"
+                        onMouseEnter={() => setHoveredIdx(idx)}
+                        onMouseLeave={() => setHoveredIdx((c) => (c === idx ? null : c))}
+                        onFocus={() => setHoveredIdx(idx)}
+                        onBlur={() => setHoveredIdx((c) => (c === idx ? null : c))}
+                        aria-label={`${item.area}: ${pctScore}%`}
+                        className="relative z-10 flex-1 h-full flex items-end justify-center group cursor-pointer outline-none"
+                      >
+                        <span
+                          className="w-full max-w-[28px] rounded-t-lg bg-accent transition-[opacity,transform] duration-150 group-hover:opacity-85"
+                          style={{
+                            height: `${Math.max(pctScore > 0 ? 4 : 1, pctScore)}%`,
+                          }}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-2 sm:gap-3 pl-7 pt-2">
+                  {balance.map((item) => (
+                    <span
+                      key={`${item.area}-lbl`}
+                      className="flex-1 text-center font-sans text-[9.5px] text-ink-muted truncate"
+                      title={item.area}
+                    >
+                      {item.area.length > 9 ? `${item.area.slice(0, 8)}…` : item.area}
+                    </span>
+                  ))}
+                </div>
               </div>
-              <div className="flex items-center gap-2 sm:gap-3 pl-7 pt-2">
-                {balance.map((item) => (
-                  <span
-                    key={`${item.area}-lbl`}
-                    className="flex-1 text-center font-sans text-[9.5px] text-ink-muted truncate"
-                    title={item.area}
-                  >
-                    {item.area.length > 9 ? `${item.area.slice(0, 8)}…` : item.area}
-                  </span>
-                ))}
-              </div>
-            </div>
+            )}
           </RoomCard>
         </div>
       </div>

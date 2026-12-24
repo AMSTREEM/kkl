@@ -199,17 +199,15 @@ describe('legacy hydration & malformed record normalization', () => {
     assert.doesNotThrow(() => deriveEnvironmentFromLifeProfile(partialProfile));
     assert.doesNotThrow(() => buildSeededTemplates(partialProfile));
     assert.doesNotThrow(() => buildLifeProfileAiContext(partialProfile));
-    assert.doesNotThrow(() => resolveDailyAnchors(partialProfile, 'morning'));
-    assert.doesNotThrow(() => buildRoomStarterAction('tasks', partialProfile));
+    assert.doesNotThrow(() => resolveDailyAnchors(partialProfile));
+    assert.doesNotThrow(() => buildRoomStarterAction('habits', partialProfile));
 
     const suggestion = computeWeeklyAdaptationSuggestion(
       partialProfile,
       {
-        weekStartIso: '2026-12-17',
         days: {
-          '2026-12-21': { dateIso: '2026-12-21', views: ['habits'], actions: 2 },
+          '2026-12-21': { habits: 2 },
         },
-        dismissedWeeks: [],
       },
       '2026-12-23'
     );

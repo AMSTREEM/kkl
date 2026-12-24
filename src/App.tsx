@@ -47,6 +47,7 @@ import {
 import { generateSafeId } from './core/osValidation';
 import { toLocalIsoDate } from './core/osEngine';
 import {
+  buildLifeProfileFromQuickSetup,
   buildTourSteps,
   ConfirmedWorkspaceAction,
   doesActionCompleteStep,
@@ -68,8 +69,10 @@ import { ToastHost, ToastItem } from './components/ToastHost';
 import { PageTransition } from './components/MotionPrimitives';
 import { OsShell } from './components/os/OsShell';
 import { DestinationSubnav, SubnavItem } from './components/os/DestinationSubnav';
+import { ViewInlineTip } from './components/os/ViewInlineTip';
 import type { AiActionExecutionResult } from './components/os/FormaAiDrawer';
 import type { ApplyEnvironmentPatch } from './components/os/EnvironmentArchitectDialog';
+import type { QuickSetupPayload } from './components/os/OnboardingTour';
 import { WorkspaceSkeleton } from './components/os/LoadingAndEmptyStates';
 
 const SignOutGuardDialog = lazy(() =>
@@ -347,8 +350,8 @@ function FormaOrynApp() {
       setAiOpen(false);
       if (pendingInterviewRef.current && os.mode !== 'landing') {
         pendingInterviewRef.current = false;
-        setArchitectMode('discover');
-        setArchitectOpen(true);
+        setArchitectOpen(false);
+        setTourOpen(true);
       } else {
         setArchitectOpen(false);
       }
@@ -1052,20 +1055,52 @@ function FormaOrynApp() {
   );
 
   const handleQuickCreateHabit = useCallback(
-    async (title: string, cue = ''): Promise<boolean> => {
+    async (title: string, cue = '', markDoneToday = true): Promise<boolean> => {
       const todayIso = toLocalIsoDate();
       return os.createHabit({
         title,
         category: 'Daily',
         polarity: 'good',
         targetDaysPerMonth: 20,
-        completedDates: [todayIso],
+        completedDates: markDoneToday ? [todayIso] : [],
         trackingStartDate: todayIso,
         missedDates: [],
         cue,
       });
     },
     [os]
+  );
+
+  const handleFinishQuickSetup = useCallback(
+    async (payload: QuickSetupPayload) => {
+      const cleanName = payload.name.trim();
+      if (cleanName) {
+        os.updateProfilePatch({ displayName: cleanName });
+      }
+      const { userLifeProfile, enabledCapabilities } = buildLifeProfileFromQuickSetup(
+        payload.selectedCardIds,
+        environmentConfigRef.current.userLifeProfile
+      );
+      await persistEnvironmentPatch({
+        userLifeProfile,
+        enableCapabilities: enabledCapabilities,
+        markArchitectCompleted: true,
+        summary: '',
+      });
+      if (payload.focusGoal.trim()) {
+        await handleQuickCreateTask(payload.focusGoal.trim(), 'high');
+      }
+      for (const h of payload.tinyHabits) {
+        if (h.title.trim()) {
+          await handleQuickCreateHabit(h.title.trim(), h.cue, false);
+        }
+      }
+      setShowTourInvite(false);
+      setGuideOpen(false);
+      setActiveView('command');
+      pushToast(cleanName ? `Welcome, ${cleanName}. Your day is ready.` : 'Your day is ready.', 'positive');
+    },
+    [os, persistEnvironmentPatch, handleQuickCreateTask, handleQuickCreateHabit, pushToast]
   );
 
   const handleQuickCreateNote = useCallback(
@@ -1304,10 +1339,10 @@ function FormaOrynApp() {
       handleSelectView('command');
     } else {
       setActiveView('command');
-      setArchitectMode('discover');
-      setArchitectOpen(true);
+      setArchitectOpen(false);
+      setTourOpen(true);
     }
-  }, [os, handleSelectView, setArchitectOpen]);
+  }, [os, handleSelectView, setArchitectOpen, setTourOpen]);
 
   const handleGoogleSignIn = useCallback(async () => {
     const ok = await os.handleGoogleSignIn();
@@ -1810,6 +1845,8 @@ function FormaOrynApp() {
             />
           )}
 
+          <ViewInlineTip ownerId={effectiveUid} view={activeView} />
+
           <DestinationErrorBoundary
             key={activeDestination}
             destinationLabel={activeDestination}
@@ -1857,6 +1894,7 @@ function FormaOrynApp() {
                   onOpenAi={handleOpenAiPanel}
                   onOpenCapture={handleOpenInboxCapture}
                   onQuickCreateTask={handleQuickCreateTask}
+                  onQuickCaptureInbox={handleQuickCreateInbox}
                   onLoadStarterData={os.loadStarterData}
                   tourCompleted={onboarding.completed}
                   hideChecklist={tourOpen}
@@ -2080,7 +2118,7 @@ function FormaOrynApp() {
                   onSetTheme={os.setTheme}
                   onSetEditorFont={(editorFont) => os.updateProfilePatch({ editorFont })}
                   onSetReadingWidth={(readingWidth) => os.updateProfilePatch({ readingWidth })}
-                  onChangeCurrency={os.changeCurrency}
+                  onChangeCurrency={async (currency) => { await os.changeCurrency(currency); }}
                   onSetGpaScale={os.setGpaScale}
                   onToggleModule={os.toggleModule}
                   onGoogleSignIn={() => {
@@ -2233,9 +2271,7 @@ function FormaOrynApp() {
                     };
                   }
                   const ok = await persistEnvironmentPatch(finalPatch);
-                  if (patch.markArchitectCompleted) {
-                    setShowTourInvite(true);
-                  }
+                  setShowTourInvite(false);
                   if (ok) {
                     pushToast('Your personal environment is ready.', 'positive');
                   } else if (os.mode === 'cloud') {
@@ -2302,6 +2338,8 @@ function FormaOrynApp() {
             <Suspense fallback={null}>
               <OnboardingTour
                 open={tourOpen}
+                initialName={os.profile.displayName}
+                onFinishQuickSetup={handleFinishQuickSetup}
                 track={onboarding.track}
                 stepIndex={tourStep}
                 onStepChange={handleTourStepChange}

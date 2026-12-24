@@ -1250,3 +1250,144 @@ export function getArchitectOpeningPrompt(config?: Pick<EnvironmentConfig, 'arch
   }
   return 'What does a normal week look like for you right now, and what feels hardest to keep in one calm place?';
 }
+
+export type QuickSetupAreaCardId =
+  | 'work_goals'
+  | 'daily_habits'
+  | 'health_energy'
+  | 'notes_inbox'
+  | 'crm_clients'
+  | 'create_ideas';
+
+export interface QuickSetupAreaOption {
+  id: QuickSetupAreaCardId;
+  label: string;
+  lifeArea: UserLifeProfile['selectedAreas'][number];
+  capability?: 'habits' | 'health' | 'contacts';
+}
+
+export const QUICK_SETUP_AREA_OPTIONS: QuickSetupAreaOption[] = [
+  { id: 'work_goals', label: 'Work & Goals', lifeArea: 'work_projects' },
+  { id: 'daily_habits', label: 'Daily Habits', lifeArea: 'habits_health', capability: 'habits' },
+  { id: 'health_energy', label: 'Health & Energy', lifeArea: 'habits_health', capability: 'health' },
+  { id: 'notes_inbox', label: 'Notes & Inbox', lifeArea: 'quick_capture' },
+  { id: 'crm_clients', label: 'CRM & Clients', lifeArea: 'people_contacts', capability: 'contacts' },
+  { id: 'create_ideas', label: 'Create & Ideas', lifeArea: 'creative' },
+];
+
+export const FOCUS_SUGGESTION_CHIPS: string[] = [
+  'Ship a key project',
+  'Build a steady routine',
+  'Clear my backlog',
+  'Create weekly',
+];
+
+export interface TinyHabitOption {
+  id: string;
+  label: string;
+  cue: string;
+}
+
+export const TINY_HABIT_OPTIONS: TinyHabitOption[] = [
+  { id: 'water', label: 'Drink one glass of water', cue: 'Right after waking up' },
+  { id: 'stretch', label: '2-minute stretch', cue: 'Before sitting down to work' },
+  { id: 'write', label: 'Write one line', cue: 'Morning quiet minute' },
+  { id: 'walk', label: '5-minute walk', cue: 'Right after lunch' },
+  { id: 'inbox', label: 'Clear one inbox item', cue: 'End of your workday' },
+  { id: 'read', label: 'Read two pages', cue: 'Before going to sleep' },
+];
+
+export function buildLifeProfileFromQuickSetup(
+  selectedCardIds: QuickSetupAreaCardId[],
+  existing?: UserLifeProfile
+): {
+  userLifeProfile: UserLifeProfile;
+  enabledCapabilities: EnvironmentConfig['enabledCapabilities'];
+} {
+  const safeCards: QuickSetupAreaCardId[] =
+    selectedCardIds.length > 0 ? selectedCardIds : ['work_goals', 'daily_habits'];
+
+  const areaSet = new Set<UserLifeProfile['selectedAreas'][number]>();
+  const primaryAreas: UserLifeProfile['primaryAreas'] = [];
+  const capSet = new Set<EnvironmentConfig['enabledCapabilities'][number]>();
+
+  for (const cardId of safeCards) {
+    const opt = QUICK_SETUP_AREA_OPTIONS.find((item) => item.id === cardId);
+    if (!opt) continue;
+    areaSet.add(opt.lifeArea);
+    if (!primaryAreas.includes(opt.lifeArea) && primaryAreas.length < 3) {
+      primaryAreas.push(opt.lifeArea);
+    }
+    if (opt.capability) capSet.add(opt.capability);
+  }
+
+  // Always keep habits available if user selected Health & Energy so Today's habit loop works smoothly
+  if (capSet.has('health')) capSet.add('habits');
+
+  const userLifeProfile: UserLifeProfile = {
+    selectedAreas: Array.from(areaSet),
+    primaryAreas: primaryAreas.slice(0, 3),
+    focusTags: existing?.focusTags ?? [],
+    areaConfigs: existing?.areaConfigs ?? {},
+    bottleneck: existing?.bottleneck ?? 'overwhelm',
+    rhythm: existing?.rhythm ?? { energyWindow: 'early_morning', checkInMoments: ['morning'] },
+    seededTemplates: existing?.seededTemplates ?? [],
+    updatedAt: new Date().toISOString(),
+  };
+
+  return {
+    userLifeProfile,
+    enabledCapabilities: Array.from(capSet),
+  };
+}
+
+export const VIEW_INLINE_TIPS: Partial<Record<WorkspaceView, string>> = {
+  tasks: 'Pick one priority first — everything else can wait its turn.',
+  projects: 'Keep projects to clear outcomes; small steps live in Tasks.',
+  calendar: 'Protect calm time blocks for what matters most.',
+  habits: 'Tap once to check in. Blank days stay neutral and guilt-free.',
+  health: 'Log basics lightly — deeper trends stay tucked away until needed.',
+  inbox: 'Unload thoughts here first. Sort them whenever you are ready.',
+  vault: 'Connect notes with [[links]] to keep ideas easy to revisit.',
+  contacts: 'Keep light follow-up notes for the people who matter.',
+  create: 'Shape rough sparks into drafts without switching tabs.',
+  reset: 'Step back once a week to review progress and reset calmly.',
+  settings: 'Toggle modules anytime — hiding never deletes saved records.',
+  student: 'Track courses and target grades without cluttering Today.',
+  agency: 'Keep active clients, stages, and follow-ups calm and clear.',
+  finance: 'Review balances and cashflow privately in one ledger.',
+};
+
+const VIEW_TIPS_STORAGE_PREFIX = 'forma_view_tips_v1:';
+
+export function getViewTipsStorageKey(uid: string): string {
+  const safe = uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || 'preview';
+  return `${VIEW_TIPS_STORAGE_PREFIX}${safe}`;
+}
+
+export function readDismissedViewTips(uid: string): string[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(getViewTipsStorageKey(uid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return sanitizeStepIdList(parsed);
+  } catch {
+    return [];
+  }
+}
+
+export function dismissViewTip(uid: string, view: WorkspaceView): string[] {
+  const current = readDismissedViewTips(uid);
+  if (current.includes(view)) return current;
+  const next = sanitizeStepIdList([...current, view]);
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.setItem(getViewTipsStorageKey(uid), JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return next;
+}
+

@@ -136,10 +136,8 @@ export function OsSettingsView({
   onRetryStaleCleanup,
   onLoadStarterData,
   onResetPreview,
-  simpleMode = false,
   onSetSimpleMode,
   onOpenTour,
-  onOpenFullTour,
   onOpenGuide,
   environmentConfig,
   onToggleCapability,
@@ -268,40 +266,28 @@ export function OsSettingsView({
         <SpotlightCard className="p-6 space-y-5">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="space-y-1">
-              <p className="font-mono text-[10px] uppercase text-ink-muted">Workspace Experience</p>
-              <h2 className="font-display text-lg font-semibold text-ink">Interface Pace &amp; Tutorial</h2>
+              <p className="font-mono text-[10px] uppercase text-ink-muted">Setup &amp; Guidance</p>
+              <h2 className="font-display text-lg font-semibold text-ink">Quick Setup &amp; Architect</h2>
               <p className="text-xs text-ink-secondary">
-                Use Simple Focus for a calmer layout, or Full Environment for all views handy. Your data stays intact either way.
+                Re-run the 4-step setup anytime, or open the full Environment Architect for deeper customization.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-3 shrink-0">
-              {onSetSimpleMode && (
-                <SlidingPillTabs
-                  layoutId="forma-settings-pace-pill"
-                  size="sm"
-                  className="bg-canvas"
-                  value={simpleMode ? 'simple' : 'full'}
-                  onChange={(v) => onSetSimpleMode(v === 'simple')}
-                  options={[
-                    { id: 'simple', label: 'Simple Focus' },
-                    { id: 'full', label: 'Full OS' },
-                  ]}
-                />
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {onOpenTour && (
+                <Button variant="outline" size="sm" onClick={onOpenTour} className="min-h-[40px]">
+                  <Compass className="w-3.5 h-3.5" />
+                  4-Step Setup
+                </Button>
+              )}
+              {onOpenArchitect && (
+                <Button variant="outline" size="sm" onClick={onOpenArchitect} className="min-h-[40px]">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Environment Architect
+                </Button>
               )}
               {onOpenGuide && (
-                <Button variant="outline" size="sm" onClick={onOpenGuide}>
-                  Open Guide
-                </Button>
-              )}
-              {onOpenTour && (
-                <Button variant="outline" size="sm" onClick={onOpenTour}>
-                  <Compass className="w-3.5 h-3.5" />
-                  Replay Quick Start
-                </Button>
-              )}
-              {onOpenFullTour && (
-                <Button variant="ghost" size="sm" onClick={onOpenFullTour}>
-                  Full OS Walkthrough
+                <Button variant="ghost" size="sm" onClick={onOpenGuide} className="min-h-[40px]">
+                  Shortcuts
                 </Button>
               )}
             </div>
@@ -438,24 +424,19 @@ export function OsSettingsView({
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
           <div>
             <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-              Personal Environment
+              Modules
             </p>
             <h2 className="mt-0.5 font-display text-lg font-semibold text-ink">
-              Capabilities &amp; Overview Layout
+              Show or hide workspace modules
             </h2>
             <p className="text-xs text-ink-muted mt-1 max-w-xl">
-              Hiding updates visibility only — saved records remain intact and return whenever you switch a capability back on.
+              Toggle what appears in your More menu. Hiding never deletes saved records.
             </p>
-            {environmentConfig?.architectSummary && (
-              <p className="mt-2 text-[11px] text-ink-secondary bg-canvas border border-rule rounded-2xl px-3.5 py-2 max-w-xl">
-                {environmentConfig.architectSummary}
-              </p>
-            )}
           </div>
           {onOpenArchitect && (
-            <Button size="sm" onClick={onOpenArchitect} className="shrink-0">
+            <Button size="sm" variant="outline" onClick={onOpenArchitect} className="shrink-0 min-h-[40px]">
               <Sparkles className="w-3.5 h-3.5" />
-              Personalise my FORMA
+              Open Architect
             </Button>
           )}
         </div>

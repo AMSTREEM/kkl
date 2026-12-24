@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
@@ -6,36 +6,30 @@ import {
   BookOpen,
   CheckSquare,
   Feather,
-  Grid2x2,
   HelpCircle,
+  Inbox,
   LayoutGrid,
   Menu,
   Moon,
   MoreHorizontal,
-  Play,
   Plus,
   Search,
   Settings,
   SlidersHorizontal,
   Sparkles,
   Sun,
+  Users,
   X,
 } from 'lucide-react';
 import {
   EnvironmentConfig,
-  PrimaryDestination,
   ReadingWidthPreference,
   SaveState,
   UserLifeProfile,
   WorkspaceView,
 } from '../../types/os';
-import {
-  isCapabilityEnabled,
-  PRIMARY_DESTINATIONS,
-  resolveDefaultViewForDestination,
-  viewToDestination,
-} from '../../core/environment';
-import { ALL_MODULES_CATALOG, getAreaMeta } from '../../core/lifeProfile';
+import { isCapabilityEnabled } from '../../core/environment';
+import { getAreaMeta } from '../../core/lifeProfile';
 import { FormaMark } from '../FormaMark';
 import { MOTION_SPRING, ScrollProgressRail } from '../MotionPrimitives';
 import { SaveStateBadge } from './SaveStateBadge';
@@ -65,19 +59,59 @@ interface OsShellProps {
   children: React.ReactNode;
 }
 
+interface NavTabItem {
+  id: string;
+  label: string;
+  view: WorkspaceView;
+  icon: React.ComponentType<{ className?: string }>;
+  matchViews: WorkspaceView[];
+}
+
 const WIDTH_CLASS: Record<ReadingWidthPreference, string> = {
   narrow: 'max-w-[960px]',
   standard: 'max-w-[1280px]',
   wide: 'max-w-[1440px]',
 };
 
-const DEST_ICON: Record<PrimaryDestination, React.ComponentType<{ className?: string }>> = {
-  overview: LayoutGrid,
-  organise: CheckSquare,
-  knowledge: BookOpen,
-  create: Feather,
-  growth: Activity,
-};
+function iconForView(view: WorkspaceView): React.ComponentType<{ className?: string }> {
+  switch (view) {
+    case 'command':
+      return LayoutGrid;
+    case 'tasks':
+    case 'projects':
+    case 'calendar':
+      return CheckSquare;
+    case 'habits':
+    case 'health':
+    case 'reset':
+      return Activity;
+    case 'inbox':
+      return Inbox;
+    case 'vault':
+    case 'student':
+      return BookOpen;
+    case 'contacts':
+    case 'agency':
+      return Users;
+    case 'create':
+      return Feather;
+    default:
+      return LayoutGrid;
+  }
+}
+
+function matchViewsForTab(view: WorkspaceView): WorkspaceView[] {
+  if (view === 'tasks' || view === 'projects' || view === 'calendar') {
+    return ['tasks', 'projects', 'calendar'];
+  }
+  if (view === 'habits' || view === 'health') {
+    return ['habits', 'health'];
+  }
+  if (view === 'vault' || view === 'contacts') {
+    return ['vault', 'contacts'];
+  }
+  return [view];
+}
 
 export function OsShell({
   activeView,
@@ -92,8 +126,6 @@ export function OsShell({
   onOpenAi,
   onOpenArchitect,
   onOpenGuide,
-  showResumeTour = false,
-  onResumeTour,
   onOpenSync,
   onGoLanding,
   saveState,
@@ -104,46 +136,101 @@ export function OsShell({
 }: OsShellProps) {
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const [allModulesOpen, setAllModulesOpen] = useState(false);
   const [showTopBtn, setShowTopBtn] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
-  const allModulesRef = useRef<HTMLDivElement>(null);
-  const activeDest = viewToDestination(activeView);
   const effectiveLifeProfile = userLifeProfile ?? environmentConfig.userLifeProfile;
-  const hasPinnedAreas = Boolean(
-    effectiveLifeProfile &&
-    Array.isArray(effectiveLifeProfile.primaryAreas) &&
-    effectiveLifeProfile.primaryAreas.length > 0
-  );
-  const pinnedNavItems = hasPinnedAreas
-    ? [
-        { id: 'overview', label: 'Overview', shortLabel: 'Overview', view: 'command' as WorkspaceView, dest: 'overview' as PrimaryDestination },
-        ...(effectiveLifeProfile?.primaryAreas ?? []).map((areaId) => {
-          const meta = getAreaMeta(areaId);
-          let resolvedView = meta.defaultView;
-          if (resolvedView === 'habits' && !isCapabilityEnabled(environmentConfig, 'habits')) {
-            resolvedView = isCapabilityEnabled(environmentConfig, 'health') ? 'health' : 'reset';
-          } else if (resolvedView === 'health' && !isCapabilityEnabled(environmentConfig, 'health')) {
-            resolvedView = isCapabilityEnabled(environmentConfig, 'habits') ? 'habits' : 'reset';
-          } else if (resolvedView === 'contacts' && !isCapabilityEnabled(environmentConfig, 'contacts')) {
-            resolvedView = 'vault';
-          } else if (resolvedView === 'student' && !isCapabilityEnabled(environmentConfig, 'academics')) {
-            resolvedView = 'vault';
-          } else if (resolvedView === 'agency' && !isCapabilityEnabled(environmentConfig, 'agency')) {
-            resolvedView = 'tasks';
-          } else if (resolvedView === 'finance' && !isCapabilityEnabled(environmentConfig, 'finance')) {
-            resolvedView = 'tasks';
-          }
-          return {
-            id: areaId,
-            label: meta.label,
-            shortLabel: meta.shortLabel,
-            view: resolvedView,
-            dest: viewToDestination(resolvedView),
-          };
-        }),
-      ]
-    : [];
+
+  // Build calm primary nav: Today + up to 3 tabs matching selected Focus Areas
+  const primaryNavItems = useMemo<NavTabItem[]>(() => {
+    const todayTab: NavTabItem = {
+      id: 'today',
+      label: 'Today',
+      view: 'command',
+      icon: LayoutGrid,
+      matchViews: ['command'],
+    };
+
+    const primaryAreas =
+      effectiveLifeProfile && Array.isArray(effectiveLifeProfile.primaryAreas)
+        ? effectiveLifeProfile.primaryAreas
+        : [];
+
+    const dynamicTabs: NavTabItem[] = [];
+    const seenViews = new Set<WorkspaceView>(['command']);
+
+    for (const areaId of primaryAreas) {
+      if (dynamicTabs.length >= 3) break;
+      const meta = getAreaMeta(areaId);
+      let resolvedView: WorkspaceView = meta.defaultView;
+
+      if (resolvedView === 'habits' && !isCapabilityEnabled(environmentConfig, 'habits')) {
+        resolvedView = isCapabilityEnabled(environmentConfig, 'health') ? 'health' : 'reset';
+      } else if (resolvedView === 'health' && !isCapabilityEnabled(environmentConfig, 'health')) {
+        resolvedView = isCapabilityEnabled(environmentConfig, 'habits') ? 'habits' : 'reset';
+      } else if (resolvedView === 'contacts' && !isCapabilityEnabled(environmentConfig, 'contacts')) {
+        resolvedView = 'vault';
+      }
+
+      if (seenViews.has(resolvedView)) continue;
+      seenViews.add(resolvedView);
+
+      dynamicTabs.push({
+        id: areaId,
+        label: meta.shortLabel,
+        view: resolvedView,
+        icon: iconForView(resolvedView),
+        matchViews: matchViewsForTab(resolvedView),
+      });
+    }
+
+    // Calm default if user hasn't picked focus areas yet: Today + Work + Habits
+    if (dynamicTabs.length === 0) {
+      dynamicTabs.push({
+        id: 'default-work',
+        label: 'Work',
+        view: 'tasks',
+        icon: CheckSquare,
+        matchViews: ['tasks', 'projects', 'calendar'],
+      });
+      if (isCapabilityEnabled(environmentConfig, 'habits')) {
+        dynamicTabs.push({
+          id: 'default-habits',
+          label: 'Habits',
+          view: 'habits',
+          icon: Activity,
+          matchViews: ['habits', 'health'],
+        });
+      }
+    }
+
+    return [todayTab, ...dynamicTabs];
+  }, [effectiveLifeProfile, environmentConfig]);
+
+  // Extra enabled modules accessible quietly inside the compact More menu
+  const extraEnabledLinks = useMemo<Array<{ view: WorkspaceView; label: string }>>(() => {
+    const coveredViews = new Set<WorkspaceView>();
+    for (const tab of primaryNavItems) {
+      for (const mv of tab.matchViews) coveredViews.add(mv);
+    }
+
+    const candidates: Array<{ view: WorkspaceView; label: string; enabled: boolean }> = [
+      { view: 'inbox', label: 'Inbox', enabled: true },
+      { view: 'tasks', label: 'Work & Tasks', enabled: true },
+      { view: 'habits', label: 'Habits', enabled: isCapabilityEnabled(environmentConfig, 'habits') },
+      { view: 'health', label: 'Health', enabled: isCapabilityEnabled(environmentConfig, 'health') },
+      { view: 'vault', label: 'Notes Vault', enabled: true },
+      { view: 'contacts', label: 'CRM & People', enabled: isCapabilityEnabled(environmentConfig, 'contacts') },
+      { view: 'create', label: 'Create Studio', enabled: true },
+      { view: 'reset', label: 'Weekly Review', enabled: true },
+      { view: 'student', label: 'Academics', enabled: isCapabilityEnabled(environmentConfig, 'academics') },
+      { view: 'agency', label: 'Agency', enabled: isCapabilityEnabled(environmentConfig, 'agency') },
+      { view: 'finance', label: 'Finance', enabled: isCapabilityEnabled(environmentConfig, 'finance') },
+    ];
+
+    return candidates
+      .filter((item) => item.enabled && !coveredViews.has(item.view))
+      .map(({ view, label }) => ({ view, label }));
+  }, [primaryNavItems, environmentConfig]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -156,12 +243,11 @@ export function OsShell({
   }, []);
 
   useEffect(() => {
-    if (!mobileSheetOpen && !moreMenuOpen && !allModulesOpen) return;
+    if (!mobileSheetOpen && !moreMenuOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setMobileSheetOpen(false);
         setMoreMenuOpen(false);
-        setAllModulesOpen(false);
       }
     };
     const onPointerDown = (e: MouseEvent) => {
@@ -173,14 +259,6 @@ export function OsShell({
       ) {
         setMoreMenuOpen(false);
       }
-      if (
-        allModulesOpen &&
-        allModulesRef.current &&
-        e.target instanceof Node &&
-        !allModulesRef.current.contains(e.target)
-      ) {
-        setAllModulesOpen(false);
-      }
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('mousedown', onPointerDown);
@@ -188,16 +266,20 @@ export function OsShell({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('mousedown', onPointerDown);
     };
-  }, [mobileSheetOpen, moreMenuOpen, allModulesOpen]);
+  }, [mobileSheetOpen, moreMenuOpen]);
 
-  const defaultViewForDest = (dest: PrimaryDestination): WorkspaceView =>
-    resolveDefaultViewForDestination(environmentConfig, dest);
+  const mobileColsClass =
+    primaryNavItems.length === 2
+      ? 'grid-cols-3'
+      : primaryNavItems.length === 3
+      ? 'grid-cols-4'
+      : 'grid-cols-5';
 
   return (
     <div className="min-h-screen forma-dot-canvas text-ink overflow-x-clip flex flex-col">
       <ScrollProgressRail />
 
-      {/* Calm 3-Zone Top Header */}
+      {/* Calm Top Header: Brand · Today + 2–3 Tabs · Search / Capture / More */}
       <header className="sticky top-0 z-30 px-2.5 sm:px-5 pt-2 sm:pt-3 pointer-events-none">
         <div className={cn('mx-auto flex items-center justify-between gap-2', WIDTH_CLASS[readingWidth])}>
           {/* Left: Brand + Sync Status */}
@@ -233,142 +315,44 @@ export function OsShell({
             )}
           </div>
 
-          {/* Center: Pinned Primary Areas (when personalized) or Five Primary Destinations + All Modules Switcher */}
+          {/* Center: Progressive Disclosure Tabs (Today + 2–3 Focus Areas) */}
           <nav
             data-tour="top-nav"
             aria-label="Primary workspace navigation"
             className="pointer-events-auto hidden lg:flex items-center gap-0.5 p-1.5 rounded-full bg-surface/96 border border-rule forma-float-shadow text-xs font-medium"
           >
-            {hasPinnedAreas
-              ? pinnedNavItems.map((item) => {
-                  const active =
-                    item.view === 'command'
-                      ? activeView === 'command'
-                      : activeView === item.view;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => onSelectView(item.view)}
-                      className={cn(
-                        'px-4 py-1.5 rounded-full transition-[color,background-color] duration-150 whitespace-nowrap cursor-pointer flex items-center gap-1.5',
-                        active ? 'bg-accent text-accent-ink' : 'text-ink-secondary hover:text-ink hover:bg-canvas'
-                      )}
-                    >
-                      <span>{item.shortLabel}</span>
-                      {item.view === 'inbox' && inboxCount > 0 && (
-                        <span
-                          className={cn(
-                            'px-1.5 py-0.5 rounded-full font-mono text-[10px] leading-none tabular-nums',
-                            active ? 'bg-invert-chip text-accent-ink' : 'bg-surface-muted text-ink'
-                          )}
-                        >
-                          {inboxCount}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })
-              : PRIMARY_DESTINATIONS.map((dest) => {
-                  const active = activeView !== 'settings' && activeDest === dest.id;
-                  return (
-                    <button
-                      key={dest.id}
-                      type="button"
-                      onClick={() => onSelectView(defaultViewForDest(dest.id))}
-                      className={cn(
-                        'px-4 py-1.5 rounded-full transition-[color,background-color] duration-150 whitespace-nowrap cursor-pointer flex items-center gap-1.5',
-                        active ? 'bg-accent text-accent-ink' : 'text-ink-secondary hover:text-ink hover:bg-canvas'
-                      )}
-                    >
-                      <span>{dest.label}</span>
-                      {dest.id === 'knowledge' && inboxCount > 0 && (
-                        <span
-                          className={cn(
-                            'px-1.5 py-0.5 rounded-full font-mono text-[10px] leading-none tabular-nums',
-                            active ? 'bg-invert-chip text-accent-ink' : 'bg-surface-muted text-ink'
-                          )}
-                        >
-                          {inboxCount}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-
-            <div ref={allModulesRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setAllModulesOpen((v) => !v)}
-                aria-expanded={allModulesOpen}
-                aria-haspopup="menu"
-                aria-label="All Modules"
-                className={cn(
-                  'px-3.5 py-1.5 rounded-full transition-[color,background-color] duration-150 whitespace-nowrap cursor-pointer flex items-center gap-1.5',
-                  allModulesOpen
-                    ? 'bg-canvas text-ink border border-rule-strong'
-                    : 'text-ink-secondary hover:text-ink hover:bg-canvas'
-                )}
-              >
-                <Grid2x2 className="w-3.5 h-3.5" />
-                <span>All Modules</span>
-              </button>
-
-              {allModulesOpen && (
-                <div
-                  role="menu"
-                  aria-label="All workspace modules"
-                  className="forma-page-enter absolute right-0 mt-2.5 w-[420px] rounded-[24px] border border-rule-strong bg-surface p-4 forma-float-shadow z-50 space-y-3"
+            {primaryNavItems.map((item) => {
+              const active = item.matchViews.includes(activeView);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectView(item.view)}
+                  aria-current={active ? 'page' : undefined}
+                  className={cn(
+                    'min-h-[34px] px-4 py-1.5 rounded-full transition-[color,background-color] duration-150 whitespace-nowrap cursor-pointer flex items-center gap-1.5',
+                    active
+                      ? 'bg-accent text-accent-ink'
+                      : 'text-ink-secondary hover:text-ink hover:bg-canvas'
+                  )}
                 >
-                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-rule">
-                    <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                      All Modules
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAllModulesOpen(false);
-                        onOpenArchitect();
-                      }}
-                      className="text-[11px] font-medium text-ink hover:underline underline-offset-4 inline-flex items-center gap-1 cursor-pointer"
+                  <span>{item.label}</span>
+                  {item.view === 'inbox' && inboxCount > 0 && (
+                    <span
+                      className={cn(
+                        'px-1.5 py-0.5 rounded-full font-mono text-[10px] leading-none tabular-nums',
+                        active ? 'bg-invert-chip text-accent-ink' : 'bg-surface-muted text-ink'
+                      )}
                     >
-                      <SlidersHorizontal className="w-3 h-3" />
-                      Customize Environment
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5 max-h-[60svh] overflow-y-auto forma-scroll">
-                    {ALL_MODULES_CATALOG.map((mod) => {
-                      const active = activeView === mod.view;
-                      return (
-                        <button
-                          key={mod.view}
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setAllModulesOpen(false);
-                            onSelectView(mod.view);
-                          }}
-                          className={cn(
-                            'rounded-xl px-3 py-2 text-left transition-colors cursor-pointer flex flex-col gap-0.5',
-                            active
-                              ? 'bg-accent text-accent-ink'
-                              : 'hover:bg-canvas text-ink'
-                          )}
-                        >
-                          <span className="text-xs font-medium">{mod.label}</span>
-                          <span className={cn('text-[10px] leading-tight truncate', active ? 'opacity-80' : 'text-ink-muted')}>
-                            {mod.description}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
+                      {inboxCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </nav>
 
-          {/* Right: 4 Focused Global Actions (Search, AI, Capture, More Menu) */}
+          {/* Right: Search, Capture & Compact More Menu */}
           <div data-tour="top-actions" className="pointer-events-auto flex items-center gap-1.5 shrink-0">
             <button
               type="button"
@@ -385,17 +369,6 @@ export function OsShell({
 
             <button
               type="button"
-              onClick={onOpenAi}
-              aria-label="Open FORMA AI"
-              title="FORMA AI (⌘J)"
-              className="h-11 w-11 sm:w-auto sm:px-3.5 rounded-full bg-surface/96 border border-rule forma-float-shadow text-ink hover:bg-surface inline-flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer"
-            >
-              <Sparkles className="w-4 h-4 shrink-0" />
-              <span className="hidden sm:inline">AI</span>
-            </button>
-
-            <button
-              type="button"
               data-tour="capture-btn"
               onClick={onOpenCapture}
               aria-label="Quick capture"
@@ -406,7 +379,7 @@ export function OsShell({
               <span className="hidden sm:inline">Capture</span>
             </button>
 
-            {/* Desktop Consolidated More Menu */}
+            {/* Desktop Compact More Menu */}
             <div ref={moreMenuRef} className="relative hidden lg:block">
               <button
                 type="button"
@@ -414,7 +387,7 @@ export function OsShell({
                 onClick={() => setMoreMenuOpen((v) => !v)}
                 aria-expanded={moreMenuOpen}
                 aria-haspopup="menu"
-                aria-label="Workspace options, theme, guide, and settings"
+                aria-label="More views, settings, and modules"
                 className={cn(
                   'h-11 w-11 rounded-full border forma-float-shadow inline-flex items-center justify-center transition-colors cursor-pointer',
                   activeView === 'settings' || moreMenuOpen
@@ -428,87 +401,124 @@ export function OsShell({
               {moreMenuOpen && (
                 <div
                   role="menu"
+                  aria-label="More menu"
                   className="forma-page-enter absolute right-0 mt-2 w-60 rounded-2xl border border-rule-strong bg-surface p-2 forma-float-shadow z-50 space-y-1"
                 >
-                    {showResumeTour && onResumeTour && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setMoreMenuOpen(false);
-                          onResumeTour();
-                        }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-canvas border border-rule text-xs font-medium text-ink hover:border-rule-strong transition-colors cursor-pointer"
-                      >
-                        <Play className="w-3.5 h-3.5 shrink-0" />
-                        <span>Resume walkthrough</span>
-                      </button>
-                    )}
+                  {extraEnabledLinks.length > 0 && (
+                    <>
+                      <p className="px-3 pt-1.5 pb-1 font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+                        More Views
+                      </p>
+                      <div className="max-h-[42svh] overflow-y-auto forma-scroll space-y-0.5">
+                        {extraEnabledLinks.map((mod) => {
+                          const active = activeView === mod.view;
+                          return (
+                            <button
+                              key={mod.view}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setMoreMenuOpen(false);
+                                onSelectView(mod.view);
+                              }}
+                              className={cn(
+                                'w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer',
+                                active
+                                  ? 'bg-accent text-accent-ink'
+                                  : 'text-ink hover:bg-canvas'
+                              )}
+                            >
+                              <span>{mod.label}</span>
+                              {mod.view === 'inbox' && inboxCount > 0 && (
+                                <span className="font-mono text-[10px] tabular-nums opacity-75">
+                                  {inboxCount}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="my-1 border-t border-rule" />
+                    </>
+                  )}
 
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        onOpenArchitect();
-                      }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
-                    >
-                      <SlidersHorizontal className="w-3.5 h-3.5 text-ink-muted shrink-0" />
-                      <span>Personalise my FORMA</span>
-                    </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onSelectView('settings');
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
+                  >
+                    <Settings className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                    <span>Settings &amp; Modules</span>
+                  </button>
 
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        onSelectView('settings');
-                      }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
-                    >
-                      <Settings className="w-3.5 h-3.5 text-ink-muted shrink-0" />
-                      <span>Settings &amp; Modules</span>
-                    </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onOpenArchitect();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                    <span>Environment Architect</span>
+                  </button>
 
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-tour="guide-btn"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        onOpenGuide();
-                      }}
-                      className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <HelpCircle className="w-3.5 h-3.5 text-ink-muted shrink-0" />
-                        <span>Guide &amp; Shortcuts</span>
-                      </span>
-                      <kbd className="font-mono text-[10px] text-ink-muted">?</kbd>
-                    </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onOpenAi();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                    <span>FORMA AI</span>
+                  </button>
 
-                    <div className="my-1 border-t border-rule" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-tour="guide-btn"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onOpenGuide();
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <HelpCircle className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                      <span>Shortcuts &amp; Guide</span>
+                    </span>
+                    <kbd className="font-mono text-[10px] text-ink-muted">?</kbd>
+                  </button>
 
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        onToggleTheme();
-                        setMoreMenuOpen(false);
-                      }}
-                      className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2.5">
-                        {isDark ? (
-                          <Sun className="w-3.5 h-3.5 text-ink-muted shrink-0" />
-                        ) : (
-                          <Moon className="w-3.5 h-3.5 text-ink-muted shrink-0" />
-                        )}
-                        <span>{isDark ? 'Light appearance' : 'Dark appearance'}</span>
-                      </span>
-                      <kbd className="font-mono text-[10px] text-ink-muted">D</kbd>
-                    </button>
+                  <div className="my-1 border-t border-rule" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onToggleTheme();
+                      setMoreMenuOpen(false);
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      {isDark ? (
+                        <Sun className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                      ) : (
+                        <Moon className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                      )}
+                      <span>{isDark ? 'Light mode' : 'Dark mode'}</span>
+                    </span>
+                    <kbd className="font-mono text-[10px] text-ink-muted">D</kbd>
+                  </button>
                 </div>
               )}
             </div>
@@ -547,20 +557,20 @@ export function OsShell({
         </button>
       )}
 
-      {/* Mobile-First Bottom Navigation for the 5 Primary Destinations */}
+      {/* Mobile Bottom Navigation mirroring Today + 2–3 Focus Areas + More */}
       <nav
         aria-label="Mobile primary navigation"
         className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface/96 border-t border-rule pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="grid grid-cols-5 h-14 max-w-lg mx-auto px-0.5">
-          {PRIMARY_DESTINATIONS.map((dest) => {
-            const Icon = DEST_ICON[dest.id];
-            const active = activeView !== 'settings' && activeDest === dest.id;
+        <div className={cn('grid h-14 max-w-lg mx-auto px-0.5', mobileColsClass)}>
+          {primaryNavItems.map((item) => {
+            const Icon = item.icon;
+            const active = item.matchViews.includes(activeView);
             return (
               <button
-                key={dest.id}
+                key={item.id}
                 type="button"
-                onClick={() => onSelectView(defaultViewForDest(dest.id))}
+                onClick={() => onSelectView(item.view)}
                 className={cn(
                   'relative flex flex-col items-center justify-center gap-1 min-h-[48px] rounded-2xl mx-0.5 my-1 transition-colors cursor-pointer',
                   active ? 'text-ink' : 'text-ink-muted hover:text-ink-secondary'
@@ -570,23 +580,37 @@ export function OsShell({
                 {active && (
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-2 top-0.5 h-0.5 rounded-full bg-accent"
+                    className="absolute inset-x-3 top-0.5 h-0.5 rounded-full bg-accent"
                   />
                 )}
                 <span className="relative">
                   <Icon className="w-[18px] h-[18px]" />
-                  {dest.id === 'knowledge' && inboxCount > 0 && (
+                  {item.view === 'inbox' && inboxCount > 0 && (
                     <span className="absolute -top-1 -right-2 min-w-[14px] h-[14px] px-0.5 rounded-full bg-accent text-accent-ink font-mono text-[9px] leading-[14px] text-center tabular-nums">
                       {inboxCount > 9 ? '9+' : inboxCount}
                     </span>
                   )}
                 </span>
                 <span className={cn('text-[10px] leading-none', active ? 'font-semibold' : 'font-medium')}>
-                  {dest.shortLabel}
+                  {item.label}
                 </span>
               </button>
             );
           })}
+
+          <button
+            type="button"
+            onClick={() => setMobileSheetOpen(true)}
+            className={cn(
+              'relative flex flex-col items-center justify-center gap-1 min-h-[48px] rounded-2xl mx-0.5 my-1 transition-colors cursor-pointer',
+              mobileSheetOpen || activeView === 'settings'
+                ? 'text-ink'
+                : 'text-ink-muted hover:text-ink-secondary'
+            )}
+          >
+            <MoreHorizontal className="w-[18px] h-[18px]" />
+            <span className="text-[10px] leading-none font-medium">More</span>
+          </button>
         </div>
       </nav>
 
@@ -609,12 +633,12 @@ export function OsShell({
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
               transition={MOTION_SPRING}
-              className="lg:hidden fixed inset-x-0 bottom-0 z-50 rounded-t-[28px] bg-surface border-t border-rule-strong p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4 max-h-[82svh] overflow-y-auto forma-scroll"
+              className="lg:hidden fixed inset-x-0 bottom-0 z-50 rounded-t-[24px] bg-surface border-t border-rule-strong p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4 max-h-[82svh] overflow-y-auto forma-scroll"
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <FormaMark className="w-4 h-4 text-ink" />
-                  <span className="font-display text-sm font-semibold">Workspace Menu</span>
+                  <span className="font-display text-sm font-semibold">More</span>
                 </div>
                 <button
                   type="button"
@@ -639,7 +663,7 @@ export function OsShell({
                 <button
                   type="button"
                   onClick={onToggleTheme}
-                  className="min-h-[44px] px-3.5 rounded-full bg-canvas border border-rule text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[44px] px-3.5 rounded-xl bg-canvas border border-rule text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                   {isDark ? 'Light mode' : 'Dark mode'}
@@ -647,20 +671,36 @@ export function OsShell({
               </div>
 
               <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileSheetOpen(false);
-                    onOpenArchitect();
-                  }}
-                  className="w-full flex items-center justify-between gap-3 px-4 py-3.5 rounded-2xl bg-invert text-invert-ink text-xs font-medium min-h-[48px] cursor-pointer"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <SlidersHorizontal className="w-4 h-4 shrink-0" />
-                    <span>Personalise my FORMA</span>
-                  </span>
-                  <span className="font-mono text-[10px] opacity-75">Tailor layout</span>
-                </button>
+                {extraEnabledLinks.length > 0 && (
+                  <div className="space-y-1.5 pb-2 border-b border-rule">
+                    <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+                      More Views
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {extraEnabledLinks.map((mod) => {
+                        const active = activeView === mod.view;
+                        return (
+                          <button
+                            key={mod.view}
+                            type="button"
+                            onClick={() => {
+                              setMobileSheetOpen(false);
+                              onSelectView(mod.view);
+                            }}
+                            className={cn(
+                              'min-h-[44px] px-3 py-2 rounded-xl border text-left text-xs font-medium transition-colors cursor-pointer truncate',
+                              active
+                                ? 'bg-accent text-accent-ink border-accent'
+                                : 'bg-canvas text-ink border-rule hover:border-rule-strong'
+                            )}
+                          >
+                            {mod.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 <button
                   type="button"
@@ -668,11 +708,25 @@ export function OsShell({
                     setMobileSheetOpen(false);
                     onSelectView('settings');
                   }}
-                  className="w-full flex items-center justify-between gap-3 px-4 py-3.5 rounded-2xl bg-canvas border border-rule text-xs font-medium text-ink min-h-[48px] cursor-pointer"
+                  className="w-full flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl bg-canvas border border-rule text-xs font-medium text-ink min-h-[48px] cursor-pointer"
                 >
                   <span className="flex items-center gap-2.5">
                     <Settings className="w-4 h-4 text-ink-muted shrink-0" />
                     <span>Settings &amp; Modules</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileSheetOpen(false);
+                    onOpenArchitect();
+                  }}
+                  className="w-full flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl bg-canvas border border-rule text-xs font-medium text-ink min-h-[48px] cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <SlidersHorizontal className="w-4 h-4 text-ink-muted shrink-0" />
+                    <span>Environment Architect</span>
                   </span>
                 </button>
 
@@ -683,10 +737,10 @@ export function OsShell({
                       setMobileSheetOpen(false);
                       onOpenAi();
                     }}
-                    className="min-h-[46px] px-3.5 rounded-2xl bg-canvas border border-rule text-xs font-medium text-ink inline-flex items-center justify-center gap-2 cursor-pointer"
+                    className="min-h-[46px] px-3.5 rounded-xl bg-canvas border border-rule text-xs font-medium text-ink inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Sparkles className="w-4 h-4" />
-                    Ask FORMA AI
+                    FORMA AI
                   </button>
                   <button
                     type="button"
@@ -694,55 +748,12 @@ export function OsShell({
                       setMobileSheetOpen(false);
                       onOpenGuide();
                     }}
-                    className="min-h-[46px] px-3.5 rounded-2xl bg-canvas border border-rule text-xs font-medium text-ink-secondary inline-flex items-center justify-center gap-2 cursor-pointer"
+                    className="min-h-[46px] px-3.5 rounded-xl bg-canvas border border-rule text-xs font-medium text-ink-secondary inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <HelpCircle className="w-4 h-4" />
-                    Guide
+                    Shortcuts
                   </button>
                 </div>
-
-                <div className="pt-2 border-t border-rule space-y-2">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                    All Modules
-                  </p>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {ALL_MODULES_CATALOG.filter((m) => m.view !== 'settings').map((mod) => {
-                      const active = activeView === mod.view;
-                      return (
-                        <button
-                          key={mod.view}
-                          type="button"
-                          onClick={() => {
-                            setMobileSheetOpen(false);
-                            onSelectView(mod.view);
-                          }}
-                          className={cn(
-                            'min-h-[44px] px-3 py-2 rounded-xl border text-left text-xs font-medium transition-colors cursor-pointer truncate',
-                            active
-                              ? 'bg-accent text-accent-ink border-accent'
-                              : 'bg-canvas text-ink border-rule hover:border-rule-strong'
-                          )}
-                        >
-                          {mod.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {showResumeTour && onResumeTour && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileSheetOpen(false);
-                      onResumeTour();
-                    }}
-                    className="w-full min-h-[46px] px-4 rounded-2xl border border-rule-strong bg-canvas text-xs font-medium text-ink inline-flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    Resume walkthrough
-                  </button>
-                )}
               </div>
             </motion.div>
           </>
