@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
   ArrowUpRight,
+  CalendarDays,
   Check,
   ChevronDown,
   ChevronUp,
@@ -35,6 +36,7 @@ import {
 } from '../../types/os';
 import { isCapabilityEnabled } from '../../core/environment';
 import {
+  calculateWeeklyTrainingAdherence,
   formatSessionLabel,
   getScheduledSessionForDate,
   getWeekDatesMonToSun,
@@ -869,6 +871,17 @@ export const OverviewView = memo(function OverviewView({
     [savedThirtyDayGoal, projects, momentum.displayDayCount]
   );
 
+  const gymAdherence = useMemo(
+    () => calculateWeeklyTrainingAdherence(gymState, todayIso),
+    [gymState, todayIso]
+  );
+
+  const weeklyRhythmPct = useMemo(() => {
+    const last7 = momentum.points.slice(-7).filter((p) => p.hasActivePillar);
+    if (last7.length === 0) return 0;
+    return Math.round(last7.reduce((sum, p) => sum + p.score, 0) / last7.length);
+  }, [momentum.points]);
+
   const handleCompleteOneThing = useCallback(
     (task: TaskItem) => {
       setLastCompletedTitle(task.title);
@@ -923,11 +936,11 @@ export const OverviewView = memo(function OverviewView({
   const safeDisplayName = displayName?.trim() || 'there';
 
   return (
-    <div className="mx-auto max-w-[780px] space-y-5 sm:space-y-6 pb-10">
-      {/* 1. Atmospheric Identity & Momentum Hero */}
+    <div className="mx-auto max-w-[1160px] space-y-6 pb-10">
+      {/* 1. Full-Width Atmospheric Identity & Momentum Hero */}
       <section
         aria-label="Daily identity and momentum"
-        className="forma-sanctuary-hero rounded-[28px] border border-rule p-6 sm:p-8"
+        className="col-span-full forma-sanctuary-hero rounded-[28px] border border-rule p-6 sm:p-8"
       >
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
@@ -971,11 +984,15 @@ export const OverviewView = memo(function OverviewView({
         <PendingSyncBanner syncing={retryingSync} onRetry={() => void onRetrySync()} />
       )}
 
-      {/* 2. Centerpiece Today's One Thing (with emerald completion glow & collapsible Focus Timer) */}
-      <div data-tour="hero-today">
-        <div data-tour="next-actions">
-          <section
-            aria-label="Today's One Thing"
+      {/* 2. Asymmetric 2-Column Executive Grid (7 / 5 on desktop, clean stack on mobile) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Primary Column (lg:col-span-7): Today's One Thing + Daily Tiny Habits */}
+        <div className="lg:col-span-7 space-y-6 min-w-0">
+          {/* Centerpiece Today's One Thing (with emerald completion glow & collapsible Focus Timer) */}
+          <div data-tour="hero-today">
+            <div data-tour="next-actions">
+              <section
+                aria-label="Today's One Thing"
             className={cn(
               'rounded-[26px] border p-6 sm:p-7 transition-[border-color,box-shadow,background-color] duration-200',
               oneThingDoneState
@@ -1325,12 +1342,16 @@ export const OverviewView = memo(function OverviewView({
         </div>
       )}
 
-      {/* 4. 7-Day Gym Split Visual Strip (when Gym is enabled) */}
-      {healthEnabled && (
-        <section
-          aria-label="Weekly Gym split timeline"
-          className="rounded-[26px] border border-rule bg-surface p-5 sm:p-6 space-y-4"
-        >
+        </div>
+
+        {/* Right Companion Column (lg:col-span-5): Gym Split + Quick Capture + Consistency Summary */}
+        <div className="lg:col-span-5 space-y-6 min-w-0">
+          {/* 4. 7-Day Gym Split Visual Strip (when Gym is enabled) */}
+          {healthEnabled && (
+            <section
+              aria-label="Weekly Gym split timeline"
+              className="rounded-[26px] border border-rule bg-surface p-5 sm:p-6 space-y-4"
+            >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <span
@@ -1490,57 +1511,135 @@ export const OverviewView = memo(function OverviewView({
         </section>
       )}
 
-      {/* 5. Floating-Feel Zero-Friction Quick Capture Command Bar */}
-      <form
-        onSubmit={(e) => void handleQuickCapture(e)}
-        aria-label="Quick capture"
-        className="forma-float-shadow forma-command-halo rounded-2xl border border-rule bg-surface px-3.5 sm:px-4 py-2.5 transition-[border-color,box-shadow] duration-150"
-      >
-        <div className="flex items-center gap-2.5">
-          <input
-            id="today-quick-capture"
-            value={captureDraft}
-            onChange={(e) => setCaptureDraft(e.target.value)}
-            placeholder="Capture a thought, task, or note…"
+          {/* 5. Floating-Feel Zero-Friction Quick Capture Command Bar */}
+          <form
+            onSubmit={(e) => void handleQuickCapture(e)}
             aria-label="Quick capture"
-            className="h-11 bg-transparent text-sm text-ink placeholder:text-ink-muted flex-1 min-w-0 focus:outline-none"
-          />
-
-          <AnimatePresence>
-            {captureSavedMsg ? (
-              <motion.span
-                key="saved"
-                initial={{ opacity: 0, y: 2 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                className="text-xs font-medium whitespace-nowrap shrink-0"
-                style={{ color: 'var(--forma-emerald)' }}
-              >
-                {captureSavedMsg}
-              </motion.span>
-            ) : (
-              <span
-                key="hint"
-                aria-hidden="true"
-                className="hidden sm:inline-flex items-center gap-1 font-mono text-[10px] text-ink-muted whitespace-nowrap shrink-0 px-1.5"
-              >
-                <CornerDownLeft className="w-3 h-3" />
-                Enter
-              </span>
-            )}
-          </AnimatePresence>
-
-          <Button
-            type="submit"
-            disabled={!captureDraft.trim() || captureSaving}
-            aria-label="Save to Inbox"
-            className="min-h-[42px] px-4 rounded-xl shrink-0 whitespace-nowrap"
+            className="forma-float-shadow forma-command-halo rounded-2xl border border-rule bg-surface px-3.5 sm:px-4 py-2.5 transition-[border-color,box-shadow] duration-150"
           >
-            <ArrowRight className="w-4 h-4" />
-            Save
-          </Button>
+            <div className="flex items-center gap-2.5">
+              <input
+                id="today-quick-capture"
+                value={captureDraft}
+                onChange={(e) => setCaptureDraft(e.target.value)}
+                placeholder="Capture a thought, task, or note…"
+                aria-label="Quick capture"
+                className="h-11 bg-transparent text-sm text-ink placeholder:text-ink-muted flex-1 min-w-0 focus:outline-none"
+              />
+
+              <AnimatePresence>
+                {captureSavedMsg ? (
+                  <motion.span
+                    key="saved"
+                    initial={{ opacity: 0, y: 2 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
+                    className="text-xs font-medium whitespace-nowrap shrink-0"
+                    style={{ color: 'var(--forma-emerald)' }}
+                  >
+                    {captureSavedMsg}
+                  </motion.span>
+                ) : (
+                  <span
+                    key="hint"
+                    aria-hidden="true"
+                    className="hidden sm:inline-flex items-center gap-1 font-mono text-[10px] text-ink-muted whitespace-nowrap shrink-0 px-1"
+                  >
+                    <CornerDownLeft className="w-3 h-3" />
+                    Enter
+                  </span>
+                )}
+              </AnimatePresence>
+
+              <Button
+                type="submit"
+                disabled={!captureDraft.trim() || captureSaving}
+                aria-label="Save to Inbox"
+                className="min-h-[42px] px-4 rounded-xl shrink-0 whitespace-nowrap"
+              >
+                <ArrowRight className="w-4 h-4" />
+                Save
+              </Button>
+            </div>
+          </form>
+
+          {/* 6. Daily Momentum & Consistency Summary */}
+          <section
+            aria-label="Daily momentum and consistency summary"
+            className="rounded-[26px] border border-rule bg-surface p-5 sm:p-6 space-y-5"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-medium text-ink-muted">Consistency Summary</p>
+                <p className="text-sm font-medium text-ink mt-0.5">
+                  {momentum.streakDays > 0
+                    ? `Day ${momentum.displayDayCount} of showing up`
+                    : 'Ready to start your rhythm'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('reset')}
+                className="min-h-[34px] inline-flex items-center gap-1 text-xs font-medium text-ink-muted hover:text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Review
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 divide-x divide-rule border-y border-rule py-3.5">
+              <div className="pr-3">
+                <p className="text-[11px] text-ink-muted">Streak</p>
+                <p className="mt-1 font-display text-2xl font-semibold tracking-[-0.03em] text-ink tabular-nums">
+                  <AnimatedCounter value={momentum.streakDays} suffix="d" />
+                </p>
+              </div>
+              <div className="px-3">
+                <p className="text-[11px] text-ink-muted">Weekly</p>
+                <p className="mt-1 font-display text-2xl font-semibold tracking-[-0.03em] text-ink tabular-nums">
+                  <AnimatedCounter value={weeklyRhythmPct} suffix="%" />
+                </p>
+              </div>
+              <div className="pl-3">
+                {healthEnabled ? (
+                  <>
+                    <p className="text-[11px] text-ink-muted">Training</p>
+                    <p className="mt-1 font-display text-2xl font-semibold tracking-[-0.03em] text-ink tabular-nums">
+                      {gymAdherence.completed}
+                      <span className="text-sm font-sans font-normal text-ink-muted">
+                        /{gymAdherence.scheduled}
+                      </span>
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-[11px] text-ink-muted">14-day</p>
+                    <p className="mt-1 font-display text-2xl font-semibold tracking-[-0.03em] text-ink tabular-nums">
+                      <AnimatedCounter value={momentum.average14d} suffix="%" />
+                    </p>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-ink-muted tabular-nums">
+                {momentum.average14d}% 14-day avg
+                <span aria-hidden="true"> · </span>
+                {momentum.todayPillarNote}
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('reset')}
+                className="min-h-[34px] inline-flex items-center gap-1.5 font-medium text-ink hover:text-[var(--forma-cobalt)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <CalendarDays className="w-3.5 h-3.5" />
+                Open Weekly Review
+              </button>
+            </div>
+          </section>
         </div>
-      </form>
+      </div>
     </div>
   );
 });

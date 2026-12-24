@@ -222,7 +222,7 @@ export function ReviewView({
   ].filter((v) => v.trim().length > 0).length;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <SectionHeading
         eyebrow="Weekly Calibration"
         title="Weekly Review"
@@ -335,10 +335,10 @@ export function ReviewView({
         )}
       </AnimatePresence>
 
-      {/* 2x2 Visual Momentum & Balance Analytics Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      {/* 2x2 Visual Momentum & Balance Bento Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
         {/* 1. 8-Domain Life Balance Radar */}
-        <RoomCard>
+        <RoomCard className="h-full flex flex-col">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
               <h2 className="font-display text-lg font-semibold text-ink">Life Balance</h2>
@@ -434,7 +434,7 @@ export function ReviewView({
         </RoomCard>
 
         {/* 2. Weekly Focus Hours Bar Chart */}
-        <RoomCard>
+        <RoomCard className="h-full flex flex-col">
           <div className="flex items-start justify-between gap-2 mb-4">
             <div>
               <h2 className="font-display text-lg font-semibold text-ink">Weekly Focus Hours</h2>
@@ -448,7 +448,7 @@ export function ReviewView({
         </RoomCard>
 
         {/* 3. 30-Day Habit & Gym Consistency Heatmap */}
-        <RoomCard>
+        <RoomCard className="h-full flex flex-col">
           <div className="flex flex-wrap items-start justify-between gap-2 mb-4">
             <div>
               <h2 className="font-display text-lg font-semibold text-ink">
@@ -536,7 +536,7 @@ export function ReviewView({
         </RoomCard>
 
         {/* 4. Goal Completion Rings */}
-        <RoomCard>
+        <RoomCard className="h-full flex flex-col">
           <div className="flex items-start justify-between gap-2 mb-4">
             <div>
               <h2 className="font-display text-lg font-semibold text-ink">Goal Completion</h2>
@@ -575,7 +575,7 @@ export function ReviewView({
       </div>
 
       {/* Bottom Ritual Row: Reset Checklist + 3-Prompt Guided Sunday Reflection */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         <div data-tour="review-checklist" className="lg:col-span-5">
           <RoomCard className="h-full">
             <div className="flex items-center justify-between mb-5">
