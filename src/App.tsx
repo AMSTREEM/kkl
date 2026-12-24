@@ -1952,6 +1952,7 @@ function FormaOrynApp() {
                   onDeleteVault={os.deleteVaultEntry}
                   onPromoteToTask={os.createTask}
                   onPromoteToProject={os.createProject}
+                  onPromoteToHabit={os.createHabit}
                 />
               )}
 
@@ -2102,6 +2103,7 @@ function FormaOrynApp() {
                   userLifeProfile={environmentConfig.userLifeProfile}
                   gymEnabled={isCapabilityEnabled(environmentConfig, 'health')}
                   onOpenArchitect={() => handleOpenArchitect('customise')}
+                  onNavigate={handleSelectView}
                 />
               )}
 

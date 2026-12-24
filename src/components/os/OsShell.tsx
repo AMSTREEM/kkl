@@ -71,8 +71,8 @@ interface NavTabItem {
 
 const WIDTH_CLASS: Record<ReadingWidthPreference, string> = {
   narrow: 'max-w-[960px]',
-  standard: 'max-w-[1280px]',
-  wide: 'max-w-[1440px]',
+  standard: 'max-w-[1200px]',
+  wide: 'max-w-[1360px]',
 };
 
 function iconForView(view: WorkspaceView): React.ComponentType<{ className?: string }> {
@@ -444,8 +444,8 @@ export function OsShell({
                 >
                   {extraEnabledLinks.length > 0 && (
                     <>
-                      <p className="px-3 pt-1.5 pb-1 font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
-                        More Views
+                      <p className="px-3 pt-1.5 pb-1 text-xs font-medium text-ink-muted">
+                        More views
                       </p>
                       <div className="max-h-[42svh] overflow-y-auto forma-scroll space-y-0.5">
                         {extraEnabledLinks.map((mod) => {
@@ -460,7 +460,7 @@ export function OsShell({
                                 onSelectView(mod.view);
                               }}
                               className={cn(
-                                'w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer',
+                                'w-full min-h-[40px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer',
                                 active
                                   ? 'bg-accent text-accent-ink'
                                   : 'text-ink hover:bg-canvas'
@@ -588,7 +588,7 @@ export function OsShell({
       {/* Main Content with Mobile Safe-Area Bottom Clearance */}
       <main
         className={cn(
-          'w-full mx-auto px-3 sm:px-5 pt-4 sm:pt-6 pb-28 lg:pb-16 flex-1 min-w-0',
+          'w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-28 lg:pb-16 flex-1 min-w-0',
           WIDTH_CLASS[readingWidth]
         )}
       >
@@ -731,8 +731,8 @@ export function OsShell({
               <div className="space-y-2">
                 {extraEnabledLinks.length > 0 && (
                   <div className="space-y-1.5 pb-2 border-b border-rule">
-                    <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
-                      More Views
+                    <p className="text-xs font-medium text-ink-muted">
+                      More views
                     </p>
                     <div className="grid grid-cols-2 gap-1.5">
                       {extraEnabledLinks.map((mod) => {

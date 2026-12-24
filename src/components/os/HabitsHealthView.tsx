@@ -34,7 +34,7 @@ import {
   toLocalIsoDate,
 } from '../../core/osEngine';
 import { buildRoomStarterAction } from '../../core/lifeProfile';
-import { SlidingPillTabs, SpotlightCard } from '../MotionPrimitives';
+import { AnimatedCheck, SlidingPillTabs, SpotlightCard } from '../MotionPrimitives';
 import { ConfirmActionDialog, EmptyState, LightDaySwitch, LoadMoreBar, RoomCard, RoomMetaLine, SectionHeading } from './OsPrimitives';
 import { GymTrainingPanel } from './GymTrainingPanel';
 import { Button } from '../ui/button';
@@ -374,7 +374,7 @@ export function HabitsHealthView({
         description={
           activeTab === 'habits'
             ? 'One calm tap a day. Rest days stay neutral — never miss twice.'
-            : 'Build your weekly split, log sessions in one tap, and protect recovery days.'
+            : 'Build your custom weekly split, check off exercises, and protect recovery days.'
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -397,9 +397,9 @@ export function HabitsHealthView({
       />
 
       {activeTab === 'habits' && (
-        <div className="space-y-5">
+        <div className="space-y-6">
           {/* Quick add habit */}
-          <SpotlightCard className="p-4 sm:p-5">
+          <SpotlightCard className="rounded-[26px] p-4 sm:p-5">
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
               <Input
                 value={title}
@@ -560,7 +560,7 @@ export function HabitsHealthView({
                                   : 'border-rule-strong'
                               )}
                             >
-                              {recovery.doneToday && <Check className="w-3.5 h-3.5" />}
+                              <AnimatedCheck checked={recovery.doneToday} className="w-3.5 h-3.5" />
                             </span>
                             <span className="min-w-0">
                               <span className="block text-sm font-medium truncate">{h.title}</span>
@@ -640,19 +640,19 @@ export function HabitsHealthView({
 
                       <div className="pt-3 border-t border-invert-rule grid grid-cols-3 gap-3">
                         <div>
-                          <p className="font-mono text-[10px] uppercase text-invert-muted">Today</p>
+                          <p className="text-xs text-invert-muted">Today</p>
                           <p className="mt-0.5 font-display text-lg font-semibold text-invert-ink tabular-nums">
                             {dailySummary.completedToday}/{dailySummary.total}
                           </p>
                         </div>
                         <div>
-                          <p className="font-mono text-[10px] uppercase text-invert-muted">Active (7d)</p>
+                          <p className="text-xs text-invert-muted">Active (7d)</p>
                           <p className="mt-0.5 font-display text-lg font-semibold text-invert-ink tabular-nums">
                             {dailySummary.activeDaysLast7}/7 days
                           </p>
                         </div>
                         <div>
-                          <p className="font-mono text-[10px] uppercase text-invert-muted">
+                          <p className="text-xs text-invert-muted">
                             {dailySummary.recoveredTodayCount > 0 ? 'Recovered' : 'Check-ins (7d)'}
                           </p>
                           <p className="mt-0.5 font-display text-lg font-semibold text-invert-ink tabular-nums">
@@ -696,13 +696,13 @@ export function HabitsHealthView({
                       animate={{ opacity: 1, height: 'auto' }}
                       exit={{ opacity: 0, height: 0 }}
                       transition={DRAWER_TRANSITION}
-                      className="overflow-hidden space-y-5"
+                      className="overflow-hidden space-y-6"
                     >
                       {/* Rolling Matrix */}
-                      <SpotlightCard className="p-5 space-y-4">
+                      <SpotlightCard className="p-5 sm:p-6 space-y-4">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                            {matrixRange}-Day Rolling Matrix
+                          <p className="text-xs font-medium text-ink-muted tabular-nums">
+                            {matrixRange}-day rolling matrix
                           </p>
                           <SlidingPillTabs
                             layoutId="forma-habit-range-pill"
@@ -720,7 +720,7 @@ export function HabitsHealthView({
                           <table className={cn('w-full border-separate border-spacing-y-2', matrixRange === '28' ? 'min-w-[1080px]' : 'min-w-[700px]')}>
                             <thead>
                               <tr>
-                                <th className="text-left font-mono text-[10px] uppercase text-ink-muted pb-1 pr-4">Habit</th>
+                                <th className="text-left text-xs font-medium text-ink-muted pb-1 pr-4">Habit</th>
                                 {recentDays.map((iso) => {
                                   const isToday = iso === todayIso;
                                   return (
@@ -735,7 +735,7 @@ export function HabitsHealthView({
                                     </th>
                                   );
                                 })}
-                                <th className="font-mono text-[10px] uppercase text-ink-muted pb-1 text-right pl-3">Rhythm</th>
+                                <th className="text-xs font-medium text-ink-muted pb-1 text-right pl-3">Rhythm</th>
                                 <th className="w-8" />
                               </tr>
                             </thead>
@@ -824,7 +824,7 @@ export function HabitsHealthView({
                               {/* Daily Completion Sparkbar Row */}
                               {goodHabitsCount > 0 && (
                                 <tr>
-                                  <td className="pr-4 pt-2 font-mono text-[9px] uppercase text-ink-muted">Daily %</td>
+                                  <td className="pr-4 pt-2 text-[11px] font-medium text-ink-muted">Daily %</td>
                                   {recentDays.map((iso) => {
                                     const doneCount = habits.filter(
                                       (h) => h.polarity === 'good' && (h.completedDates ?? []).includes(iso)
@@ -867,7 +867,7 @@ export function HabitsHealthView({
 
                       {/* 10-Week Activity Heatmap */}
                       {goodHabitsCount > 0 && (
-                        <SpotlightCard className="p-6 space-y-3">
+                        <SpotlightCard className="p-5 sm:p-6 space-y-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
                               <h2 className="font-display text-lg font-semibold text-ink">10-Week Activity Heatmap</h2>
@@ -900,8 +900,8 @@ export function HabitsHealthView({
 
                       {/* 28-Day Classification + Supportive Behavior Signals */}
                       {insights && insights.records.length > 0 && (
-                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                          <SpotlightCard className="lg:col-span-7 p-6">
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+                          <SpotlightCard className="lg:col-span-7 p-5 sm:p-6 h-full">
                             <h2 className="font-display text-lg font-semibold text-ink mb-1">28-Day Rhythm Breakdown</h2>
                             <p className="text-xs text-ink-muted mb-4">
                               Rest days and unlogged dates stay neutral instead of penalizing your progress.
@@ -931,19 +931,19 @@ export function HabitsHealthView({
                             </div>
                           </SpotlightCard>
 
-                          <SpotlightCard className="lg:col-span-5 p-6 space-y-3">
+                          <SpotlightCard className="lg:col-span-5 p-5 sm:p-6 space-y-3 h-full">
                             <h2 className="font-display text-lg font-semibold text-ink">Rhythm Signals</h2>
                             <div className="rounded-xl bg-canvas border border-rule p-4">
-                              <p className="font-mono text-[10px] uppercase text-ink-muted">Most Consistent</p>
-                              <p className="mt-1 text-sm font-semibold text-ink">
+                              <p className="text-xs font-medium text-ink-muted">Most consistent</p>
+                              <p className="mt-1 text-sm font-semibold text-ink tabular-nums">
                                 {insights.mostConsistent
                                   ? `${insights.mostConsistent.title} (${insights.mostConsistent.completionRate}%)`
                                   : 'Need ≥3 logged days'}
                               </p>
                             </div>
                             <div className="rounded-xl bg-canvas border border-rule p-4">
-                              <p className="font-mono text-[10px] uppercase text-ink-muted">Gentle Recovery Focus</p>
-                              <p className="mt-1 text-sm font-semibold text-ink">
+                              <p className="text-xs font-medium text-ink-muted">Gentle recovery focus</p>
+                              <p className="mt-1 text-sm font-semibold text-ink tabular-nums">
                                 {insights.needsAttention
                                   ? `${insights.needsAttention.title} — try a smaller cue`
                                   : insights.mostConsistent
@@ -952,8 +952,8 @@ export function HabitsHealthView({
                               </p>
                             </div>
                             <div className="rounded-xl bg-canvas border border-rule p-4">
-                              <p className="font-mono text-[10px] uppercase text-ink-muted">Weekly Shift</p>
-                              <p className="mt-1 text-sm font-semibold text-ink">
+                              <p className="text-xs font-medium text-ink-muted">Weekly shift</p>
+                              <p className="mt-1 text-sm font-semibold text-ink tabular-nums">
                                 {insights.improving
                                   ? `${insights.improving.title} (+${insights.improving.trendDelta}% this week)`
                                   : insights.declining

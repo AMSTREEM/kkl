@@ -220,7 +220,7 @@ export function OsSettingsView({
   const staleCount = pendingCleanup.reduce((s, g) => s + g.ids.length, 0);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <SectionHeading
         eyebrow="Workspace Controls"
         title="Settings"
@@ -228,9 +228,9 @@ export function OsSettingsView({
       />
 
       {/* Account & Mode */}
-      <SpotlightCard className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <SpotlightCard className="rounded-[26px] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <p className="font-mono text-[10px] uppercase text-ink-muted">Account &amp; Sync</p>
+          <p className="text-xs font-medium text-ink-muted">Account &amp; Sync</p>
           <p className="mt-1 font-display text-lg font-semibold text-ink">
             {mode === 'cloud' ? userEmail || 'Signed in with Google' : 'Local Preview Mode'}
           </p>
@@ -264,10 +264,10 @@ export function OsSettingsView({
       {/* Workspace Experience & Guided Tutorial */}
       {(onSetSimpleMode || onOpenTour) && (
         <div data-tour="settings-experience">
-        <SpotlightCard className="p-6 space-y-5">
+        <SpotlightCard className="rounded-[26px] p-5 sm:p-6 space-y-5">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="space-y-1">
-              <p className="font-mono text-[10px] uppercase text-ink-muted">Setup &amp; Guidance</p>
+              <p className="text-xs font-medium text-ink-muted">Setup &amp; Guidance</p>
               <h2 className="font-display text-lg font-semibold text-ink">Quick Setup &amp; Architect</h2>
               <p className="text-xs text-ink-secondary">
                 Re-run the 4-step setup anytime, or open the full Environment Architect for deeper customization.
@@ -332,8 +332,8 @@ export function OsSettingsView({
       )}
 
       {/* Appearance & Regional Preferences */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <SpotlightCard className="p-6 space-y-5">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+        <SpotlightCard className="rounded-[26px] p-5 sm:p-6 space-y-5 h-full">
           <h2 className="font-display text-lg font-semibold text-ink">Appearance</h2>
           <div>
             <p className="text-xs text-ink-muted mb-2">Theme Polarity</p>
@@ -384,7 +384,7 @@ export function OsSettingsView({
           </div>
         </SpotlightCard>
 
-        <SpotlightCard className="p-6 space-y-5">
+        <SpotlightCard className="rounded-[26px] p-5 sm:p-6 space-y-5 h-full">
           <h2 className="font-display text-lg font-semibold text-ink">Currency &amp; Grading</h2>
           <div>
             <label htmlFor="currency-select" className="text-xs text-ink-muted block mb-2">
@@ -420,10 +420,10 @@ export function OsSettingsView({
       </div>
 
       {/* Personal Environment: Capabilities, Overview Sections & AI Architect (Never deletes records!) */}
-      <SpotlightCard className="p-6 space-y-6">
+      <SpotlightCard className="rounded-[26px] p-5 sm:p-6 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
           <div>
-            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
+            <p className="text-xs font-medium text-ink-muted">
               Modules
             </p>
             <h2 className="mt-0.5 font-display text-lg font-semibold text-ink">
@@ -460,11 +460,11 @@ export function OsSettingsView({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-semibold">{cap.label}</span>
-                      <span className="font-mono text-[10px] uppercase shrink-0">
+                      <span className="text-[11px] font-medium shrink-0 opacity-85">
                         {enabled ? 'On' : 'Hidden'}
                       </span>
                     </div>
-                    <p className={cn('text-[10px] font-mono uppercase mt-1', enabled ? 'opacity-70' : 'text-ink-muted')}>
+                    <p className={cn('text-[11px] mt-1', enabled ? 'opacity-70' : 'text-ink-muted')}>
                       Inside {cap.destination}
                     </p>
                     <p className={cn('text-xs mt-1.5 leading-relaxed', enabled ? 'opacity-85' : 'text-ink-muted')}>
@@ -582,7 +582,7 @@ export function OsSettingsView({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-semibold">{mod.label}</span>
-                    <span className="font-mono text-[10px] uppercase">{enabled ? 'On' : 'Hidden'}</span>
+                    <span className="text-[11px] font-medium opacity-85">{enabled ? 'On' : 'Hidden'}</span>
                   </div>
                   <p className={cn('text-xs mt-1', enabled ? 'opacity-80' : 'text-ink-muted')}>{mod.desc}</p>
                 </button>
@@ -593,7 +593,7 @@ export function OsSettingsView({
       </SpotlightCard>
 
       {/* Safe Data Portability (Merge & Stage-Verify-Prune Replace) */}
-      <SpotlightCard className="p-6 space-y-5">
+      <SpotlightCard className="rounded-[26px] p-5 sm:p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-lg font-semibold text-ink">Data Portability &amp; Recovery</h2>
@@ -654,12 +654,12 @@ export function OsSettingsView({
             ) : (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-semibold text-ink flex items-center gap-1.5">
+                  <p className="text-xs font-semibold text-ink flex items-center gap-1.5 tabular-nums">
                     <CheckCircle2 className="w-4 h-4" />
                     Validated {validation.totalRecords} record(s)
                   </p>
                   {conflictReport && (
-                    <span className="font-mono text-[11px] text-ink-muted">
+                    <span className="font-mono text-[11px] text-ink-muted tabular-nums">
                       {conflictReport.totalNew} new · {conflictReport.totalConflicts} ID conflict(s) remotely
                     </span>
                   )}
@@ -717,8 +717,8 @@ export function OsSettingsView({
 
                 {progress.phase !== 'idle' && (
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] font-mono text-ink-muted">
-                      <span className="uppercase">{progress.phase}</span>
+                    <div className="flex items-center justify-between text-xs text-ink-muted tabular-nums">
+                      <span className="capitalize">{progress.phase}</span>
                       <span>{progress.message}</span>
                     </div>
                     <SpringProgressBar

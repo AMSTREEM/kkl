@@ -146,7 +146,7 @@ export function SpotlightCard({
       onMouseMove={handleMove}
       onMouseLeave={handleLeave}
       className={cn(
-        'relative overflow-hidden rounded-[32px] forma-card-shadow transition-[transform,colors] duration-150 [&>*:not([data-spotlight])]:relative [&>*:not([data-spotlight])]:z-[1]',
+        'relative overflow-hidden rounded-[26px] forma-card-shadow transition-[transform,colors] duration-150 [&>*:not([data-spotlight])]:relative [&>*:not([data-spotlight])]:z-[1]',
         baseClasses,
         hoverLift && 'hover:-translate-y-[3px]',
         onClick && 'cursor-pointer active:scale-[0.985]',

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CalendarDays, Dumbbell, SlidersHorizontal, Sparkles } from 'lucide-react';
-import { HabitItem, OsCalendarEvent, ProjectOrGoal, TaskItem, UserLifeProfile } from '../../types/os';
+import { HabitItem, OsCalendarEvent, ProjectOrGoal, TaskItem, UserLifeProfile, WorkspaceView } from '../../types/os';
 import {
   build30DayGymHeatmap,
   calculateWeeklyTrainingAdherence,
@@ -53,6 +53,7 @@ interface ReviewViewProps {
   userLifeProfile?: UserLifeProfile;
   gymEnabled?: boolean;
   onOpenArchitect?: () => void;
+  onNavigate?: (view: WorkspaceView) => void;
 }
 
 const QUIET_TRANSITION = { duration: 0.18, ease: [0.16, 1, 0.3, 1] as const };
@@ -100,6 +101,7 @@ export function ReviewView({
   userLifeProfile,
   gymEnabled = true,
   onOpenArchitect,
+  onNavigate,
 }: ReviewViewProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [balanceView, setBalanceView] = useState<'radar' | 'bars'>('radar');
@@ -373,6 +375,13 @@ export function ReviewView({
                 variant="review"
                 title="Map your 8 life domains"
                 description="Add tasks, projects, or events across your focus areas to visualize balance here."
+                action={
+                  onNavigate ? (
+                    <Button variant="outline" size="sm" className="min-h-[40px] rounded-full px-5" onClick={() => onNavigate('tasks')}>
+                      Open Work
+                    </Button>
+                  ) : undefined
+                }
               />
             )
           ) : (
@@ -531,6 +540,13 @@ export function ReviewView({
               variant="habits"
               title="No habits tracked yet"
               description="Add a tiny daily habit to illuminate your 30-day consistency grid."
+              action={
+                onNavigate ? (
+                  <Button variant="outline" size="sm" className="min-h-[40px] rounded-full px-5" onClick={() => onNavigate('habits')}>
+                    Add a habit
+                  </Button>
+                ) : undefined
+              }
             />
           )}
         </RoomCard>
@@ -551,6 +567,13 @@ export function ReviewView({
               variant="projects"
               title="No active goals yet"
               description="Create a project or quarterly goal in Work to track completion rings here."
+              action={
+                onNavigate ? (
+                  <Button variant="outline" size="sm" className="min-h-[40px] rounded-full px-5" onClick={() => onNavigate('projects')}>
+                    Create a project
+                  </Button>
+                ) : undefined
+              }
             />
           ) : (
             <ul className="space-y-2.5">
@@ -561,7 +584,7 @@ export function ReviewView({
                 >
                   <div className="min-w-0 flex-1">
                     <p className="text-xs sm:text-sm font-medium text-ink truncate">{proj.title}</p>
-                    <p className="font-mono text-[10px] uppercase text-ink-muted mt-0.5 truncate">
+                    <p className="text-xs text-ink-muted tabular-nums mt-0.5 truncate">
                       {proj.quarter}
                       {proj.dueDate ? ` · Due ${proj.dueDate}` : ''}
                     </p>

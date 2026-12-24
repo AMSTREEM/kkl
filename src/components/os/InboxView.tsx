@@ -1,7 +1,18 @@
 import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, BookOpen, ChevronDown, ChevronUp, FolderKanban, Plus, Trash2 } from 'lucide-react';
-import { CollectionPageState, ProjectOrGoal, TaskItem, UserLifeProfile, VaultEntry } from '../../types/os';
+import {
+  Activity,
+  ArrowRight,
+  BookOpen,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  FolderKanban,
+  Plus,
+  Sun,
+  Trash2,
+} from 'lucide-react';
+import { CollectionPageState, HabitItem, ProjectOrGoal, TaskItem, UserLifeProfile, VaultEntry } from '../../types/os';
 import { toLocalIsoDate } from '../../core/osEngine';
 import { buildRoomStarterAction } from '../../core/lifeProfile';
 import { ConfirmActionDialog, EmptyState, LoadMoreBar, RoomCard, RoomMetaLine, SectionHeading } from './OsPrimitives';
@@ -20,6 +31,7 @@ interface InboxViewProps {
   onDeleteVault: (id: string) => Promise<boolean>;
   onPromoteToTask: (input: Omit<TaskItem, 'id' | 'ownerId'>) => Promise<boolean>;
   onPromoteToProject: (input: Omit<ProjectOrGoal, 'id' | 'ownerId'>) => Promise<boolean>;
+  onPromoteToHabit?: (input: Omit<HabitItem, 'id' | 'ownerId'>) => Promise<boolean>;
 }
 
 const QUIET_TRANSITION = { duration: 0.16, ease: [0.16, 1, 0.3, 1] as const };
@@ -35,6 +47,7 @@ export function InboxView({
   onDeleteVault,
   onPromoteToTask,
   onPromoteToProject,
+  onPromoteToHabit,
 }: InboxViewProps) {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
@@ -43,7 +56,16 @@ export function InboxView({
   const [quickAdding, setQuickAdding] = useState(false);
   const [deletingBusy, setDeletingBusy] = useState(false);
   const [optimisticItems, setOptimisticItems] = useState<VaultEntry[]>([]);
+  const [triagedIds, setTriagedIds] = useState<Set<string>>(() => new Set());
+  const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
+
+  const showFeedback = (msg: string) => {
+    setFeedbackMsg(msg);
+    window.setTimeout(() => {
+      setFeedbackMsg((curr) => (curr === msg ? null : curr));
+    }, 2400);
+  };
 
   const starterAction = useMemo(
     () => buildRoomStarterAction('inbox', userLifeProfile),
@@ -57,8 +79,10 @@ export function InboxView({
 
   const items = useMemo(() => {
     const existingIds = new Set(persistedItems.map((i) => i.id));
-    return [...optimisticItems.filter((o) => !existingIds.has(o.id)), ...persistedItems];
-  }, [optimisticItems, persistedItems]);
+    return [...optimisticItems.filter((o) => !existingIds.has(o.id)), ...persistedItems].filter(
+      (i) => !triagedIds.has(i.id)
+    );
+  }, [optimisticItems, persistedItems, triagedIds]);
 
   const handleQuickAdd = async (presetTitle?: string) => {
     const clean = (presetTitle ?? title).trim();
@@ -80,7 +104,6 @@ export function InboxView({
       createdDate: todayIso,
     };
 
-    // Instant optimistic update on very first tap
     setOptimisticItems((prev) => [draftEntry, ...prev]);
     if (!presetTitle) {
       setTitle('');
@@ -110,17 +133,73 @@ export function InboxView({
     }
   };
 
+  const runInstantTriage = async (
+    item: VaultEntry,
+    action: () => Promise<boolean>,
+    archiveKind: 'note' | 'keep',
+    successLabel: string
+  ) => {
+    if (busyId === item.id || item.id.startsWith('temp-inbox-')) return;
+    setBusyId(item.id);
+    setTriagedIds((prev) => {
+      const next = new Set(prev);
+      next.add(item.id);
+      return next;
+    });
+
+    try {
+      const ok = await action();
+      if (!ok) {
+        setTriagedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(item.id);
+          return next;
+        });
+        return;
+      }
+      if (archiveKind === 'note') {
+        await onUpdateVault({ ...item, status: 'archived', kind: 'note' });
+      }
+      showFeedback(successLabel);
+    } catch {
+      setTriagedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <SectionHeading
         eyebrow="Capture & Triage"
         title="Inbox"
-        description="Give passing thoughts a calm landing spot, then promote them into tasks, projects, or notes whenever you are ready."
+        description="Drop passing thoughts here, then send them to Today, Work, Habits, or Vault in one click."
         actions={
-          <RoomMetaLine
-            items={[`${items.length} awaiting triage`]}
-            className="text-sm"
-          />
+          <div className="flex items-center gap-3">
+            <AnimatePresence>
+              {feedbackMsg && (
+                <motion.span
+                  initial={{ opacity: 0, y: 2 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -2 }}
+                  transition={QUIET_TRANSITION}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium"
+                  style={{ color: 'var(--forma-emerald)' }}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {feedbackMsg}
+                </motion.span>
+              )}
+            </AnimatePresence>
+            <RoomMetaLine
+              items={[`${items.length} awaiting triage`]}
+              className="text-sm tabular-nums"
+            />
+          </div>
         }
       />
 
@@ -132,7 +211,7 @@ export function InboxView({
               onChange={(e) => setTitle(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && void handleQuickAdd()}
               placeholder="Drop anything on your mind & press Enter…"
-              className="flex-1 min-h-[44px]"
+              className="flex-1 min-h-[44px] bg-canvas"
               aria-label="New inbox item title"
             />
             <Button
@@ -148,26 +227,37 @@ export function InboxView({
             <button
               type="button"
               onClick={() => setContextOpen((v) => !v)}
-              className="min-h-[36px] inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink cursor-pointer"
+              className="min-h-[36px] inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink cursor-pointer transition-colors"
             >
               {contextOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
               {contextOpen ? 'Hide note or link' : 'Add note or link (optional)'}
             </button>
-            {contextOpen && (
-              <Input
-                value={body}
-                onChange={(e) => setBody(e.target.value)}
-                placeholder="Optional note or URL…"
-                className="mt-2 text-xs min-h-[44px]"
-                aria-label="New inbox item context"
-              />
-            )}
+            <AnimatePresence initial={false}>
+              {contextOpen && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={QUIET_TRANSITION}
+                  className="overflow-hidden"
+                >
+                  <Input
+                    value={body}
+                    onChange={(e) => setBody(e.target.value)}
+                    placeholder="Optional note or URL…"
+                    className="mt-2 text-xs min-h-[44px] bg-canvas"
+                    aria-label="New inbox item context"
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </RoomCard>
       </div>
 
       {items.length === 0 ? (
         <EmptyState
+          variant="inbox"
           title={starterAction.title}
           description={starterAction.description}
           action={
@@ -188,22 +278,30 @@ export function InboxView({
           <AnimatePresence initial={false}>
             {items.map((item) => {
               const isOptimistic = item.id.startsWith('temp-inbox-');
+              const isBusy = busyId === item.id || isOptimistic;
+              const resolvedDomain =
+                item.areaId === 'business_agency'
+                  ? 'agency'
+                  : item.areaId === 'studies'
+                  ? 'student'
+                  : 'life';
               return (
                 <motion.div
                   key={item.id}
+                  layout
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.99 }}
                   transition={QUIET_TRANSITION}
                 >
                   <RoomCard
                     className={cn(
-                      'p-5',
-                      focusedRecordId === item.id && 'ring-2 ring-accent',
+                      'p-5 sm:p-6',
+                      focusedRecordId === item.id && 'ring-2 ring-[var(--forma-cobalt)]',
                       isOptimistic && 'opacity-80'
                     )}
                   >
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
                       <div className="min-w-0">
                         <RoomMetaLine
                           items={[
@@ -212,7 +310,9 @@ export function InboxView({
                             item.topic || undefined,
                           ]}
                         />
-                        <h2 className="mt-1 font-display text-base font-semibold text-ink">{item.title}</h2>
+                        <h2 className="mt-1 font-display text-base font-semibold text-ink">
+                          {item.title}
+                        </h2>
                         {item.body && (
                           <p className="mt-1 text-xs text-ink-secondary line-clamp-2 leading-relaxed">
                             {item.body}
@@ -222,87 +322,147 @@ export function InboxView({
 
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <Button
+                          variant="default"
+                          size="sm"
+                          className="min-h-[40px] px-3.5 rounded-xl whitespace-nowrap"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void runInstantTriage(
+                              item,
+                              () =>
+                                onPromoteToTask({
+                                  title: item.title,
+                                  domain: resolvedDomain,
+                                  status: 'todo',
+                                  priority: 'high',
+                                  dueDate: toLocalIsoDate(),
+                                  areaId: item.areaId || 'personal_dev',
+                                  isExam: false,
+                                  notes: item.body,
+                                }),
+                              'note',
+                              'Added to Today priorities'
+                            )
+                          }
+                        >
+                          <Sun className="w-3.5 h-3.5" />
+                          Today
+                        </Button>
+
+                        <Button
                           variant="outline"
                           size="sm"
-                          className="min-h-[44px] px-3.5"
-                          disabled={busyId === item.id || isOptimistic}
-                          onClick={async () => {
-                            if (busyId === item.id || isOptimistic) return;
-                            setBusyId(item.id);
-                            try {
-                              const ok = await onPromoteToTask({
-                                title: item.title,
-                                domain: item.areaId === 'business_agency' ? 'agency' : item.areaId === 'studies' ? 'student' : 'life',
-                                status: 'todo',
-                                priority: 'normal',
-                                dueDate: '',
-                                areaId: item.areaId || 'personal_dev',
-                                isExam: false,
-                                notes: item.body,
-                              });
-                              if (!ok) return;
-                              await onUpdateVault({ ...item, status: 'archived', kind: 'note' });
-                            } finally {
-                              setBusyId(null);
-                            }
-                          }}
+                          className="min-h-[40px] px-3.5 rounded-xl whitespace-nowrap"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void runInstantTriage(
+                              item,
+                              () =>
+                                onPromoteToTask({
+                                  title: item.title,
+                                  domain: resolvedDomain,
+                                  status: 'todo',
+                                  priority: 'normal',
+                                  dueDate: '',
+                                  areaId: item.areaId || 'personal_dev',
+                                  isExam: false,
+                                  notes: item.body,
+                                }),
+                              'note',
+                              'Added to Work tasks'
+                            )
+                          }
                         >
                           <ArrowRight className="w-3.5 h-3.5" />
-                          To Task
+                          Task
                         </Button>
+
+                        {onPromoteToHabit && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="min-h-[40px] px-3.5 rounded-xl whitespace-nowrap"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void runInstantTriage(
+                                item,
+                                () =>
+                                  onPromoteToHabit({
+                                    title: item.title,
+                                    category: item.topic || 'Personal',
+                                    polarity: 'good',
+                                    targetDaysPerMonth: 20,
+                                    completedDates: [],
+                                    missedDates: [],
+                                    scheduleDays: [1, 2, 3, 4, 5],
+                                    trackingStartDate: toLocalIsoDate(),
+                                    cue: item.body?.slice(0, 80) || '',
+                                  }),
+                                'note',
+                                'Added to Daily Habits'
+                              )
+                            }
+                          >
+                            <Activity className="w-3.5 h-3.5" />
+                            Habit
+                          </Button>
+                        )}
+
                         <Button
                           variant="outline"
                           size="sm"
-                          className="min-h-[44px] px-3.5"
-                          disabled={busyId === item.id || isOptimistic}
-                          onClick={async () => {
-                            if (busyId === item.id || isOptimistic) return;
-                            setBusyId(item.id);
-                            try {
-                              const ok = await onPromoteToProject({
-                                kind: 'project',
-                                title: item.title,
-                                purpose: item.body,
-                                successCriteria: '',
-                                domain: item.areaId === 'business_agency' ? 'agency' : item.areaId === 'studies' ? 'student' : 'life',
-                                areaId: item.areaId || 'personal_dev',
-                                quarter: 'Q1',
-                                status: 'in_progress',
-                                actionSteps: ['Define scope'],
-                                dueDate: '',
-                              });
-                              if (!ok) return;
-                              await onUpdateVault({ ...item, status: 'archived', kind: 'note' });
-                            } finally {
-                              setBusyId(null);
-                            }
-                          }}
+                          className="min-h-[40px] px-3.5 rounded-xl whitespace-nowrap"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void runInstantTriage(
+                              item,
+                              () =>
+                                onPromoteToProject({
+                                  kind: 'project',
+                                  title: item.title,
+                                  purpose: item.body,
+                                  successCriteria: '',
+                                  domain: resolvedDomain,
+                                  areaId: item.areaId || 'personal_dev',
+                                  quarter: 'Q1',
+                                  status: 'in_progress',
+                                  actionSteps: ['Define scope'],
+                                  dueDate: '',
+                                }),
+                              'note',
+                              'Added to Projects'
+                            )
+                          }
                         >
                           <FolderKanban className="w-3.5 h-3.5" />
-                          To Project
+                          Project
                         </Button>
+
                         <Button
                           variant="outline"
                           size="sm"
-                          className="min-h-[44px] px-3.5"
-                          disabled={busyId === item.id || isOptimistic}
-                          onClick={async () => {
-                            if (busyId === item.id || isOptimistic) return;
-                            setBusyId(item.id);
-                            try {
-                              await onUpdateVault({ ...item, kind: 'note', status: 'active' });
-                            } finally {
-                              setBusyId(null);
-                            }
-                          }}
+                          className="min-h-[40px] px-3.5 rounded-xl whitespace-nowrap"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void runInstantTriage(
+                              item,
+                              async () => {
+                                await onUpdateVault({ ...item, kind: 'note', status: 'active' });
+                                return true;
+                              },
+                              'keep',
+                              'Saved to Vault'
+                            )
+                          }
                         >
                           <BookOpen className="w-3.5 h-3.5" />
-                          To Vault
+                          Vault
                         </Button>
+
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-11 w-11 text-ink-muted hover:text-danger"
+                          className="h-10 w-10 text-ink-muted hover:text-danger"
                           disabled={isOptimistic}
                           aria-label={`Delete ${item.title}`}
                           onClick={() => setDeleteTarget({ id: item.id, title: item.title })}

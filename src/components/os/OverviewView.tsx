@@ -38,12 +38,14 @@ import { isCapabilityEnabled } from '../../core/environment';
 import {
   calculateWeeklyTrainingAdherence,
   formatSessionLabel,
+  getExerciseProgressForDate,
   getScheduledSessionForDate,
   getWeekDatesMonToSun,
   GYM_STATE_UPDATED_EVENT,
   GymTrainingState,
   readGymState,
   setWorkoutLogForDate,
+  toggleExerciseCompletion,
   WorkoutDayStatus,
   writeGymState,
 } from '../../core/gymTraining';
@@ -778,15 +780,46 @@ export const OverviewView = memo(function OverviewView({
     [gymState, todayIso]
   );
   const todayWorkoutStatus = gymState.logs[todayIso]?.status;
+  const todayExercises = todayWorkoutSchedule.isRest ? [] : todayWorkoutSchedule.exercises ?? [];
+  const todayDoneExerciseIds = gymState.logs[todayIso]?.completedExerciseIds ?? [];
+  const todayExerciseProgress = useMemo(
+    () => getExerciseProgressForDate(gymState, todayIso),
+    [gymState, todayIso]
+  );
+  const activeSplitName = gymState.splitName?.trim() || '';
 
   const handleToggleTodayWorkout = useCallback(
     (nextStatus: WorkoutDayStatus) => {
-      const target = todayWorkoutStatus === nextStatus ? null : { status: nextStatus };
+      const existing = gymState.logs[todayIso];
+      const clearing = todayWorkoutStatus === nextStatus;
+      const hasExtras =
+        Boolean(existing?.completedExerciseIds?.length) ||
+        Boolean(existing?.exerciseWeights && Object.keys(existing.exerciseWeights).length > 0) ||
+        Boolean(existing?.notes?.trim());
+      const target =
+        clearing && !hasExtras
+          ? null
+          : {
+              status: clearing ? undefined : nextStatus,
+              notes: existing?.notes,
+              energy: existing?.energy,
+              completedExerciseIds: existing?.completedExerciseIds,
+              exerciseWeights: existing?.exerciseWeights,
+            };
       const updated = setWorkoutLogForDate(gymState, todayIso, target);
       setGymBundle({ owner: safeOwnerId, state: updated });
       writeGymState(safeOwnerId, updated);
     },
     [gymState, safeOwnerId, todayIso, todayWorkoutStatus]
+  );
+
+  const handleToggleTodayExercise = useCallback(
+    (exerciseId: string) => {
+      const updated = toggleExerciseCompletion(gymState, todayIso, exerciseId);
+      setGymBundle({ owner: safeOwnerId, state: updated });
+      writeGymState(safeOwnerId, updated);
+    },
+    [gymState, safeOwnerId, todayIso]
   );
 
   const sortedOpenTasks = useMemo(() => {
@@ -936,11 +969,11 @@ export const OverviewView = memo(function OverviewView({
   const safeDisplayName = displayName?.trim() || 'there';
 
   return (
-    <div className="mx-auto max-w-[1160px] space-y-6 pb-10">
+    <div className="space-y-6 pb-8">
       {/* 1. Full-Width Atmospheric Identity & Momentum Hero */}
       <section
         aria-label="Daily identity and momentum"
-        className="col-span-full forma-sanctuary-hero rounded-[28px] border border-rule p-6 sm:p-8"
+        className="col-span-full forma-sanctuary-hero rounded-[26px] border border-rule p-5 sm:p-6"
       >
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
@@ -994,7 +1027,7 @@ export const OverviewView = memo(function OverviewView({
               <section
                 aria-label="Today's One Thing"
             className={cn(
-              'rounded-[26px] border p-6 sm:p-7 transition-[border-color,box-shadow,background-color] duration-200',
+              'rounded-[26px] border p-5 sm:p-6 transition-[border-color,box-shadow,background-color] duration-200',
               oneThingDoneState
                 ? 'forma-one-thing-done'
                 : 'bg-surface border-rule forma-card-shadow'
@@ -1150,7 +1183,7 @@ export const OverviewView = memo(function OverviewView({
                             <span className="truncate font-medium">{task.title}</span>
                             <span
                               className={cn(
-                                'font-mono text-[10px] shrink-0 uppercase',
+                                'text-xs capitalize shrink-0',
                                 active ? 'opacity-80' : 'text-ink-muted'
                               )}
                             >
@@ -1193,7 +1226,7 @@ export const OverviewView = memo(function OverviewView({
         <div data-tour="overview-habits">
           <section
             aria-label="Daily Tiny Habits"
-            className="rounded-[26px] border border-rule bg-surface p-6 sm:p-7 space-y-4"
+            className="rounded-[26px] border border-rule bg-surface p-5 sm:p-6 space-y-4"
           >
             <div className="flex items-center justify-between gap-3">
               <div className="space-y-0.5">
@@ -1352,55 +1385,70 @@ export const OverviewView = memo(function OverviewView({
               aria-label="Weekly Gym split timeline"
               className="rounded-[26px] border border-rule bg-surface p-5 sm:p-6 space-y-4"
             >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <span
-                className={cn(
-                  'w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 transition-colors duration-150',
-                  todayWorkoutStatus === 'done'
-                    ? 'text-white border-transparent'
-                    : todayWorkoutStatus === 'rest' || todayWorkoutSchedule.isRest
-                    ? 'bg-canvas text-ink-secondary border-rule'
-                    : 'bg-[var(--forma-cobalt-soft)] text-[var(--forma-cobalt)] border-[var(--forma-cobalt-border)]'
-                )}
-                style={
-                  todayWorkoutStatus === 'done'
-                    ? { backgroundColor: 'var(--forma-emerald)' }
-                    : undefined
-                }
-              >
-                {todayWorkoutStatus === 'done' ? (
-                  <AnimatedCheck checked className="w-4 h-4" />
-                ) : todayWorkoutStatus === 'rest' || todayWorkoutSchedule.isRest ? (
-                  <Shield className="w-4 h-4" />
-                ) : (
-                  <Dumbbell className="w-4 h-4" />
-                )}
-              </span>
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-ink truncate">
-                  Today: {formatSessionLabel(todayWorkoutSchedule)}
-                </p>
-                <p className="text-xs text-ink-muted leading-tight mt-0.5">
-                  {todayWorkoutStatus === 'done'
-                    ? 'Session locked in.'
-                    : todayWorkoutStatus === 'rest'
-                    ? 'Rest protected.'
-                    : todayWorkoutStatus === 'missed'
-                    ? 'Missed — shift split in Gym.'
-                    : todayWorkoutSchedule.isRest
-                    ? 'Recovery keeps your streak intact.'
-                    : 'One tap to log today.'}
-                </p>
+          <div className="space-y-3">
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="flex items-center gap-3 min-w-0">
+                <span
+                  className={cn(
+                    'w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 transition-colors duration-150',
+                    todayWorkoutStatus === 'done'
+                      ? 'text-white border-transparent'
+                      : todayWorkoutStatus === 'rest' || todayWorkoutSchedule.isRest
+                      ? 'bg-canvas text-ink-secondary border-rule'
+                      : 'bg-[var(--forma-cobalt-soft)] text-[var(--forma-cobalt)] border-[var(--forma-cobalt-border)]'
+                  )}
+                  style={
+                    todayWorkoutStatus === 'done'
+                      ? { backgroundColor: 'var(--forma-emerald)' }
+                      : undefined
+                  }
+                >
+                  {todayWorkoutStatus === 'done' ? (
+                    <AnimatedCheck checked className="w-4 h-4" />
+                  ) : todayWorkoutStatus === 'rest' || todayWorkoutSchedule.isRest ? (
+                    <Shield className="w-4 h-4" />
+                  ) : (
+                    <Dumbbell className="w-4 h-4" />
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-ink truncate">
+                    Today: {formatSessionLabel(todayWorkoutSchedule)}
+                  </p>
+                  <p className="text-xs text-ink-muted leading-tight mt-0.5 truncate">
+                    {todayWorkoutStatus === 'done'
+                      ? 'Session locked in.'
+                      : todayWorkoutStatus === 'rest'
+                      ? 'Rest protected.'
+                      : todayWorkoutStatus === 'missed'
+                      ? 'Missed — shift split in Gym.'
+                      : todayWorkoutSchedule.isRest
+                      ? 'Recovery keeps your streak intact.'
+                      : todayExerciseProgress.total > 0
+                      ? `${todayExerciseProgress.done}/${todayExerciseProgress.total} exercises checked`
+                      : 'One tap to log today.'}
+                    {activeSplitName && gymState.presetId === 'custom' ? ` · ${activeSplitName}` : ''}
+                  </p>
+                </div>
               </div>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('health')}
+                aria-label="Open Gym & Training"
+                className="min-h-[34px] px-2 rounded-xl text-xs font-medium text-ink-muted hover:text-ink hover:bg-canvas inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              >
+                Gym
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => handleToggleTodayWorkout('done')}
                 className={cn(
-                  'min-h-[38px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-[transform,colors,background-color,border-color] duration-150 active:scale-[0.97] cursor-pointer',
+                  'min-h-[38px] px-3.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-[transform,colors,background-color,border-color] duration-150 active:scale-[0.97] cursor-pointer',
                   todayWorkoutStatus === 'done'
                     ? 'text-white border-transparent'
                     : 'bg-canvas text-ink border-rule hover:border-rule-strong'
@@ -1412,7 +1460,7 @@ export const OverviewView = memo(function OverviewView({
                 }
               >
                 <Check className="w-3.5 h-3.5" />
-                Done
+                {todayWorkoutStatus === 'done' ? 'Workout Done' : 'Mark Workout Done'}
               </button>
               <button
                 type="button"
@@ -1427,17 +1475,80 @@ export const OverviewView = memo(function OverviewView({
                 <Shield className="w-3.5 h-3.5" />
                 Rest
               </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('health')}
-                aria-label="Open Gym & Training"
-                className="min-h-[38px] px-2.5 rounded-xl text-xs font-medium text-ink-muted hover:text-ink hover:bg-canvas inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-              >
-                Gym
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
             </div>
           </div>
+
+          {/* Pre-loaded Daily Exercise Checklist */}
+          {!todayWorkoutSchedule.isRest && todayExercises.length > 0 && (
+            <div className="pt-3 border-t border-rule space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-ink-muted">
+                  Today&apos;s exercises
+                </span>
+                <span className="font-mono text-[11px] tabular-nums text-ink-secondary">
+                  {todayExerciseProgress.done}/{todayExerciseProgress.total} · {todayExerciseProgress.pct}%
+                </span>
+              </div>
+
+              <div className="h-1 rounded-full bg-canvas overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-[width,background-color] duration-200 ease-out"
+                  style={{
+                    width: `${todayExerciseProgress.pct}%`,
+                    backgroundColor:
+                      todayExerciseProgress.pct === 100 || todayWorkoutStatus === 'done'
+                        ? 'var(--forma-emerald)'
+                        : 'var(--forma-cobalt)',
+                  }}
+                />
+              </div>
+
+              <ul className="space-y-1">
+                {todayExercises.map((exercise) => {
+                  const checked = todayDoneExerciseIds.includes(exercise.id);
+                  return (
+                    <li key={exercise.id}>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleTodayExercise(exercise.id)}
+                        className={cn(
+                          'w-full min-h-[38px] px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2.5 text-left transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--forma-cobalt)]',
+                          checked ? 'bg-[var(--forma-emerald-soft)]/60' : 'hover:bg-canvas'
+                        )}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={cn(
+                              'w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors duration-150',
+                              checked
+                                ? 'border-transparent text-white'
+                                : 'border-rule-strong bg-surface'
+                            )}
+                            style={checked ? { backgroundColor: 'var(--forma-emerald)' } : undefined}
+                          >
+                            <AnimatedCheck checked={checked} className="w-3 h-3" />
+                          </span>
+                          <span
+                            className={cn(
+                              'text-xs sm:text-[13px] truncate transition-colors',
+                              checked ? 'line-through text-ink-muted' : 'text-ink'
+                            )}
+                          >
+                            {exercise.name}
+                          </span>
+                        </span>
+                        {exercise.target && (
+                          <span className="font-mono text-[10px] tabular-nums text-ink-muted shrink-0">
+                            {exercise.target}
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
 
           {/* Mon–Sun Split Pill Timeline */}
           <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
@@ -1448,7 +1559,7 @@ export const OverviewView = memo(function OverviewView({
               const isDone = log?.status === 'done';
               const isRestState = log?.status === 'rest' || (!log && plan.isRest);
               const isMissed = log?.status === 'missed';
-              const shortLabel = plan.isRest ? 'Rest' : plan.label.split(' ')[0];
+              const shortLabel = plan.isRest ? 'Rest' : plan.label.trim().split(/\s+/)[0] || 'Gym';
 
               const handlePillClick = () => {
                 if (isToday) {
@@ -1482,7 +1593,7 @@ export const OverviewView = memo(function OverviewView({
                       : 'bg-surface border-rule text-ink-secondary hover:border-rule-strong'
                   )}
                 >
-                  <span className="font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-ink-muted">
+                  <span className="text-[11px] font-medium text-ink-muted">
                     {slot.shortDay.slice(0, 1)}
                   </span>
                   <span className="flex items-center justify-center h-4">

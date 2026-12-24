@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
@@ -99,6 +99,8 @@ interface WorkViewProps {
 }
 
 
+const DRAWER_TRANSITION = { duration: 0.16, ease: [0.16, 1, 0.3, 1] as const };
+
 const KANBAN_COLUMNS: { id: TaskStatus; label: string }[] = [
   { id: 'todo', label: 'To Do' },
   { id: 'doing', label: 'In Progress' },
@@ -154,6 +156,7 @@ export function WorkView({
   onDeleteEvent,
 }: WorkViewProps) {
   const todayIso = toLocalIsoDate();
+  const quickTaskInputRef = useRef<HTMLInputElement>(null);
 
   // Projects state
   const [quarterFilter, setQuarterFilter] = useState<ProjectQuarter | 'all'>('all');
@@ -574,7 +577,7 @@ export function WorkView({
                 action={<Button onClick={() => setProjectModalOpen(true)}>Create Project</Button>}
               />
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
                 {filteredProjects.map((proj) => {
                   const progress = calculateProjectProgress(proj, tasks) ?? 0;
                   const stepIds = getProjectActionStepIds(proj);
@@ -585,14 +588,14 @@ export function WorkView({
                       <SpotlightCard
                         hoverLift
                         className={cn(
-                          'p-6 h-full flex flex-col justify-between gap-4',
-                          focusedRecordId === proj.id && 'ring-2 ring-accent'
+                          'rounded-[26px] p-5 sm:p-6 h-full flex flex-col justify-between gap-4',
+                          focusedRecordId === proj.id && 'ring-2 ring-[var(--forma-cobalt)]'
                         )}
                       >
                         <div>
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0 flex-1">
-                              <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+                              <p className="text-xs text-ink-muted tabular-nums">
                                 {proj.kind} · {proj.domain} · {proj.quarter}
                               </p>
                               <h2 className="mt-1 font-display text-xl font-semibold text-ink">{proj.title}</h2>
@@ -615,15 +618,15 @@ export function WorkView({
                             <p className="mt-2 text-xs text-ink-secondary leading-relaxed">{proj.purpose}</p>
                           )}
                           {proj.successCriteria && (
-                            <p className="mt-1.5 text-[11px] font-mono text-ink-muted">
+                            <p className="mt-1.5 text-xs text-ink-muted">
                               Success: {proj.successCriteria}
                             </p>
                           )}
 
                           <div className="mt-4">
-                            <div className="flex items-center justify-between text-[11px] font-mono text-ink-muted mb-1.5">
+                            <div className="flex items-center justify-between text-xs text-ink-muted mb-1.5">
                               <span>Execution Progress</span>
-                              <span className="tabular-nums text-ink">{progress}%</span>
+                              <span className="tabular-nums font-medium text-ink">{progress}%</span>
                             </div>
                             <SpringProgressBar percent={progress} heightClass="h-2" />
                           </div>
@@ -694,7 +697,7 @@ export function WorkView({
                         </div>
 
                         <div className="pt-3 border-t border-rule flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-mono text-[10px] text-ink-muted">
+                          <span className="text-xs text-ink-muted tabular-nums">
                             {linkedTasksCount} linked task{linkedTasksCount === 1 ? '' : 's'}
                             {proj.dueDate ? ` · Due ${proj.dueDate}` : ''}
                             {dLeft !== null && proj.status !== 'completed' && (
@@ -737,16 +740,18 @@ export function WorkView({
 
         {/* TASKS TAB */}
         {activeTab === 'tasks' && (
-          <div className="space-y-4">
+          <div className="space-y-6">
             <div data-tour="work-tasks">
-            <SpotlightCard className="p-4 sm:p-5">
+            <SpotlightCard className="rounded-[26px] p-5 sm:p-6">
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 <Input
+                  ref={quickTaskInputRef}
+                  id="work-quick-task-input"
                   value={quickTaskTitle}
                   onChange={(e) => setQuickTaskTitle(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && void handleAddTask()}
                   placeholder="Add a task & press Enter…"
-                  className="flex-1"
+                  className="flex-1 bg-canvas"
                   aria-label="New task title"
                 />
                 <div className="flex items-center gap-2 shrink-0">
@@ -754,6 +759,7 @@ export function WorkView({
                     type="button"
                     variant="outline"
                     onClick={() => setTaskOptionsOpen((v) => !v)}
+                    aria-expanded={taskOptionsOpen}
                     className="h-10 px-3.5"
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -766,54 +772,77 @@ export function WorkView({
                 </div>
               </div>
 
-              {taskOptionsOpen && (
-                <div className="mt-3 pt-3 border-t border-rule grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  <TactileSelect
-                    value={quickTaskPriority}
-                    onValueChange={(next) => setQuickTaskPriority(next as TaskPriority)}
-                    ariaLabel="Task priority"
-                    options={[
-                      { value: 'now', label: 'Now' },
-                      { value: 'high', label: 'High' },
-                      { value: 'normal', label: 'Normal' },
-                      { value: 'quick', label: 'Quick' },
-                    ]}
-                  />
-                  <TactileSelect
-                    value={quickTaskDomain}
-                    onValueChange={(next) => setQuickTaskDomain(next as DomainType)}
-                    ariaLabel="Task domain"
-                    options={[
-                      { value: 'life', label: 'Life' },
-                      { value: 'student', label: 'Academics' },
-                      { value: 'agency', label: 'Agency' },
-                    ]}
-                  />
-                  <Input
-                    type="date"
-                    value={quickTaskDue}
-                    onChange={(e) => setQuickTaskDue(e.target.value)}
-                    aria-label="Task due date"
-                  />
-                  <TactileSelect
-                    value={quickTaskProject}
-                    onValueChange={setQuickTaskProject}
-                    ariaLabel="Link task to project"
-                    options={[
-                      { value: '', label: 'No project' },
-                      ...projects.map((p) => ({ value: p.id, label: p.title })),
-                    ]}
-                  />
-                  <label className="col-span-2 sm:col-span-4 inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer pt-0.5">
-                    <input
-                      type="checkbox"
-                      checked={quickTaskExam}
-                      onChange={(e) => setQuickTaskExam(e.target.checked)}
-                    />
-                    Mark as Exam
-                  </label>
-                </div>
-              )}
+              <AnimatePresence initial={false}>
+                {taskOptionsOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={DRAWER_TRANSITION}
+                    className="overflow-hidden"
+                  >
+                    <div className="mt-3 pt-3 border-t border-rule grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      <TactileSelect
+                        value={quickTaskPriority}
+                        onValueChange={(next) => setQuickTaskPriority(next as TaskPriority)}
+                        ariaLabel="Task priority"
+                        options={[
+                          { value: 'now', label: 'Now' },
+                          { value: 'high', label: 'High' },
+                          { value: 'normal', label: 'Normal' },
+                          { value: 'quick', label: 'Quick' },
+                        ]}
+                      />
+                      <TactileSelect
+                        value={quickTaskDomain}
+                        onValueChange={(next) => setQuickTaskDomain(next as DomainType)}
+                        ariaLabel="Task domain"
+                        options={[
+                          { value: 'life', label: 'Life' },
+                          { value: 'student', label: 'Academics' },
+                          { value: 'agency', label: 'Agency' },
+                        ]}
+                      />
+                      <Input
+                        type="date"
+                        value={quickTaskDue}
+                        onChange={(e) => setQuickTaskDue(e.target.value)}
+                        aria-label="Task due date"
+                      />
+                      <TactileSelect
+                        value={quickTaskProject}
+                        onValueChange={setQuickTaskProject}
+                        ariaLabel="Link task to project"
+                        options={[
+                          { value: '', label: 'No project' },
+                          ...projects.map((p) => ({ value: p.id, label: p.title })),
+                        ]}
+                      />
+                      <div className="col-span-2 sm:col-span-4 pt-0.5">
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={quickTaskExam}
+                          onClick={() => setQuickTaskExam((v) => !v)}
+                          className="inline-flex items-center gap-2.5 min-h-[36px] text-xs font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+                        >
+                          <span
+                            className={cn(
+                              'w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors',
+                              quickTaskExam
+                                ? 'bg-accent border-accent text-accent-ink'
+                                : 'bg-canvas border-rule-strong'
+                            )}
+                          >
+                            <AnimatedCheck checked={quickTaskExam} className="w-2.5 h-2.5" />
+                          </span>
+                          Mark as Exam
+                        </button>
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </SpotlightCard>
             </div>
 
@@ -870,50 +899,60 @@ export function WorkView({
                 />
               </div>
 
-              {taskFiltersOpen && (
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  {taskLayout === 'list' && (
-                    <TactileSelect
-                      size="sm"
-                      className="w-auto min-w-[136px]"
-                      value={taskStatusFilter}
-                      onValueChange={(next) => setTaskStatusFilter(next as TaskStatus | 'open' | 'all')}
-                      ariaLabel="Filter by task status"
-                      options={[
-                        { value: 'all', label: 'All Statuses' },
-                        { value: 'open', label: 'Open Only' },
-                        { value: 'todo', label: 'To Do' },
-                        { value: 'doing', label: 'In Progress' },
-                        { value: 'done', label: 'Completed' },
-                      ]}
-                    />
-                  )}
-                  <TactileSelect
-                    size="sm"
-                    className="w-auto min-w-[132px]"
-                    value={taskDomainFilter}
-                    onValueChange={(next) => setTaskDomainFilter(next as DomainType | 'all')}
-                    ariaLabel="Filter by task domain"
-                    options={[
-                      { value: 'all', label: 'All Domains' },
-                      { value: 'life', label: 'Life' },
-                      { value: 'student', label: 'Academics' },
-                      { value: 'agency', label: 'Agency' },
-                    ]}
-                  />
-                  <TactileSelect
-                    size="sm"
-                    className="w-auto min-w-[144px]"
-                    value={taskProjectFilter}
-                    onValueChange={setTaskProjectFilter}
-                    ariaLabel="Filter by project"
-                    options={[
-                      { value: 'all', label: 'All Projects' },
-                      ...projects.map((p) => ({ value: p.id, label: p.title })),
-                    ]}
-                  />
-                </div>
-              )}
+              <AnimatePresence initial={false}>
+                {taskFiltersOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={DRAWER_TRANSITION}
+                    className="overflow-hidden"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {taskLayout === 'list' && (
+                        <TactileSelect
+                          size="sm"
+                          className="w-auto min-w-[136px]"
+                          value={taskStatusFilter}
+                          onValueChange={(next) => setTaskStatusFilter(next as TaskStatus | 'open' | 'all')}
+                          ariaLabel="Filter by task status"
+                          options={[
+                            { value: 'all', label: 'All Statuses' },
+                            { value: 'open', label: 'Open Only' },
+                            { value: 'todo', label: 'To Do' },
+                            { value: 'doing', label: 'In Progress' },
+                            { value: 'done', label: 'Completed' },
+                          ]}
+                        />
+                      )}
+                      <TactileSelect
+                        size="sm"
+                        className="w-auto min-w-[132px]"
+                        value={taskDomainFilter}
+                        onValueChange={(next) => setTaskDomainFilter(next as DomainType | 'all')}
+                        ariaLabel="Filter by task domain"
+                        options={[
+                          { value: 'all', label: 'All Domains' },
+                          { value: 'life', label: 'Life' },
+                          { value: 'student', label: 'Academics' },
+                          { value: 'agency', label: 'Agency' },
+                        ]}
+                      />
+                      <TactileSelect
+                        size="sm"
+                        className="w-auto min-w-[144px]"
+                        value={taskProjectFilter}
+                        onValueChange={setTaskProjectFilter}
+                        ariaLabel="Filter by project"
+                        options={[
+                          { value: 'all', label: 'All Projects' },
+                          ...projects.map((p) => ({ value: p.id, label: p.title })),
+                        ]}
+                      />
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
 
               {taskLayout === 'list' ? (
@@ -921,11 +960,43 @@ export function WorkView({
                   {filteredTasks.length === 0 ? (
                     <EmptyState
                       variant="tasks"
-                      title="No matching tasks"
+                      title={
+                        activeAdvancedFilterCount > 0 || taskQuickFilter !== 'all' || taskSearch.trim()
+                          ? 'No matching tasks'
+                          : 'No tasks yet'
+                      }
                       description="Tasks are concrete next actions you can finish or schedule. Clear your filters or add a task above to give your work a clear next step."
+                      action={
+                        activeAdvancedFilterCount > 0 || taskQuickFilter !== 'all' || taskSearch.trim() ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="min-h-[40px] rounded-full px-5"
+                            onClick={() => {
+                              setTaskQuickFilter('all');
+                              setTaskSearch('');
+                              setTaskStatusFilter('all');
+                              setTaskDomainFilter('all');
+                              setTaskProjectFilter('all');
+                            }}
+                          >
+                            Reset filters
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="min-h-[40px] rounded-full px-5"
+                            onClick={() => quickTaskInputRef.current?.focus()}
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Add a task
+                          </Button>
+                        )
+                      }
                     />
                   ) : (
-                    <SpotlightCard className="divide-y divide-rule overflow-hidden">
+                    <SpotlightCard className="rounded-[26px] divide-y divide-rule overflow-hidden">
                       {filteredTasks.map((t) => {
                         const projName = t.projectId ? projectTitleById.get(t.projectId) ?? null : null;
                         const courseName = t.courseId ? courseCodeById.get(t.courseId) ?? null : null;
@@ -996,10 +1067,10 @@ export function WorkView({
                                     <Pencil className="w-3 h-3 text-ink-muted opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
                                   </button>
                                 )}
-                                <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px] uppercase text-ink-muted">
-                                  <span>{t.priority}</span>
-                                  <span>·</span>
-                                  <span>{t.domain}</span>
+                                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-ink-muted tabular-nums">
+                                  <span className="capitalize">{t.priority}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="capitalize">{t.domain}</span>
                                   {t.isExam && (
                                     <>
                                       <span>·</span>
@@ -1047,7 +1118,7 @@ export function WorkView({
                                   )
                                 }
                                 className={cn(
-                                  'px-2.5 py-1 rounded-full font-mono text-[10px] uppercase border cursor-pointer transition-colors',
+                                  'min-h-[34px] px-3 rounded-xl text-xs font-medium whitespace-nowrap border cursor-pointer transition-[transform,colors] active:scale-[0.96]',
                                   t.status === 'done'
                                     ? 'bg-accent text-accent-ink border-accent'
                                     : t.status === 'doing'
@@ -1074,7 +1145,7 @@ export function WorkView({
                   )}
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                   {KANBAN_COLUMNS.map((col, colIdx) => {
                     const colTasks = filteredTasks.filter((t) => t.status === col.id);
                     const isOver = dragOverCol === col.id;
@@ -1094,19 +1165,19 @@ export function WorkView({
                           if (taskId) void onSetTaskStatus(taskId, col.id);
                         }}
                         className={cn(
-                          'rounded-[28px] border p-4 min-h-[260px] transition-colors flex flex-col gap-3',
+                          'rounded-[26px] border p-5 min-h-[260px] transition-colors flex flex-col gap-3',
                           isOver ? 'bg-surface border-accent' : 'bg-surface-elevated border-rule'
                         )}
                       >
                         <div className="flex items-center justify-between px-1">
                           <h3 className="font-display text-sm font-semibold text-ink">{col.label}</h3>
-                          <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-surface border border-rule text-ink-muted tabular-nums">
+                          <span className="text-xs font-medium text-ink-muted tabular-nums">
                             {colTasks.length}
                           </span>
                         </div>
 
                         {colTasks.length === 0 ? (
-                          <p className="text-[11px] font-mono text-ink-muted text-center py-8 border border-dashed border-rule rounded-2xl">
+                          <p className="text-xs text-ink-muted text-center py-8 border border-dashed border-rule rounded-xl">
                             Drop task here
                           </p>
                         ) : (
@@ -1129,7 +1200,7 @@ export function WorkView({
                                     setDraggedTaskId(null);
                                     setDragOverCol(null);
                                   }}
-                                  className="rounded-2xl border border-rule bg-surface p-3.5 forma-card-shadow cursor-grab active:cursor-grabbing space-y-2.5"
+                                  className="rounded-xl border border-rule bg-surface p-3.5 forma-card-shadow cursor-grab active:cursor-grabbing space-y-2.5"
                                 >
                                   <div className="flex items-start justify-between gap-2">
                                     <p className={cn('text-xs font-medium leading-snug', t.status === 'done' ? 'line-through text-ink-muted' : 'text-ink')}>
@@ -1145,7 +1216,7 @@ export function WorkView({
                                     </button>
                                   </div>
                                   <div className="flex items-center justify-between gap-2">
-                                    <p className="font-mono text-[9px] uppercase text-ink-muted truncate">
+                                    <p className="text-[11px] text-ink-muted capitalize truncate tabular-nums">
                                       {t.priority} · {t.domain}
                                       {t.dueDate && (
                                         <span className={cn(isOverdue && 'text-danger font-semibold')}>
@@ -1193,13 +1264,13 @@ export function WorkView({
 
         {/* CALENDAR TAB */}
         {activeTab === 'calendar' && (
-          <div className="space-y-4">
+          <div className="space-y-6">
             <div data-tour="work-calendar" className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <Button variant="outline" size="icon" onClick={() => shiftAnchor(-1)} aria-label="Previous period">
                   <ChevronLeft className="w-4 h-4" />
                 </Button>
-                <h2 className="font-display text-lg font-semibold text-ink min-w-[180px] text-center">
+                <h2 className="font-display text-lg font-semibold text-ink min-w-[180px] text-center tabular-nums">
                   {headerTitle}
                 </h2>
                 <Button variant="outline" size="icon" onClick={() => shiftAnchor(1)} aria-label="Next period">
@@ -1232,11 +1303,11 @@ export function WorkView({
 
               <div>
                 {calMode === 'month' && (
-                  <div className="space-y-4">
-                    <SpotlightCard className="p-3 sm:p-5 overflow-x-auto">
+                  <div className="space-y-6">
+                    <SpotlightCard className="rounded-[26px] p-4 sm:p-6 overflow-x-auto">
                       <div className="grid grid-cols-7 gap-1 min-w-[600px]">
                         {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
-                          <div key={d} className="pb-2 text-center font-mono text-[10px] uppercase text-ink-muted">
+                          <div key={d} className="pb-2 text-center text-xs font-medium text-ink-muted">
                             {d}
                           </div>
                         ))}
@@ -1321,10 +1392,10 @@ export function WorkView({
                             exit={{ opacity: 0, y: 6 }}
                             transition={{ duration: 0.18 }}
                           >
-                            <SpotlightCard className="p-5 space-y-3">
+                            <SpotlightCard className="rounded-[26px] p-5 sm:p-6 space-y-3">
                               <div className="flex items-center justify-between gap-2">
                                 <div>
-                                  <p className="font-mono text-[10px] uppercase text-ink-muted">Day Detail</p>
+                                  <p className="text-xs font-medium text-ink-muted">Day Detail</p>
                                   <h3 className="font-display text-lg font-semibold text-ink">
                                     {new Date(`${selectedDayIso}T12:00:00`).toLocaleDateString('en-US', {
                                       weekday: 'long',
@@ -1354,8 +1425,8 @@ export function WorkView({
                                 <p className="text-xs text-ink-muted">No events, tasks, or habits logged on this date.</p>
                               ) : (
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                                  <div className="rounded-2xl bg-canvas border border-rule p-3 space-y-1.5">
-                                    <p className="font-mono text-[10px] uppercase text-ink-muted">Events ({dayEvts.length})</p>
+                                  <div className="rounded-xl bg-canvas border border-rule p-3.5 space-y-1.5">
+                                    <p className="text-xs font-medium text-ink-muted tabular-nums">Events ({dayEvts.length})</p>
                                     {dayEvts.map((ev) => (
                                       <button
                                         key={ev.id}
@@ -1367,8 +1438,8 @@ export function WorkView({
                                       </button>
                                     ))}
                                   </div>
-                                  <div className="rounded-2xl bg-canvas border border-rule p-3 space-y-1.5">
-                                    <p className="font-mono text-[10px] uppercase text-ink-muted">Tasks ({dayTasks.length})</p>
+                                  <div className="rounded-xl bg-canvas border border-rule p-3.5 space-y-1.5">
+                                    <p className="text-xs font-medium text-ink-muted tabular-nums">Tasks ({dayTasks.length})</p>
                                     {dayTasks.map((tk) => (
                                       <p key={tk.id} className={cn('truncate', tk.status === 'done' && 'line-through text-ink-muted')}>
                                         {tk.isExam ? 'Exam: ' : ''}
@@ -1376,8 +1447,8 @@ export function WorkView({
                                       </p>
                                     ))}
                                   </div>
-                                  <div className="rounded-2xl bg-canvas border border-rule p-3 space-y-1.5">
-                                    <p className="font-mono text-[10px] uppercase text-ink-muted">Habits ({dayHabits.length})</p>
+                                  <div className="rounded-xl bg-canvas border border-rule p-3.5 space-y-1.5">
+                                    <p className="text-xs font-medium text-ink-muted tabular-nums">Habits ({dayHabits.length})</p>
                                     {dayHabits.map((hb) => (
                                       <p key={hb.id} className="truncate text-ink">{hb.title}</p>
                                     ))}
@@ -1397,9 +1468,9 @@ export function WorkView({
                     {weekDays.map((iso) => {
                       const { dayEvts, dayTasks, dayHabits } = itemsForDate(iso);
                       return (
-                        <SpotlightCard key={iso} className="p-4 flex flex-col gap-2">
+                        <SpotlightCard key={iso} className="rounded-[26px] p-4 flex flex-col gap-2">
                           <div className="flex items-center justify-between border-b border-rule pb-2">
-                            <span className="font-mono text-[11px] font-medium text-ink">
+                            <span className="text-xs font-medium text-ink tabular-nums">
                               {new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' })}
                             </span>
                             <button
@@ -1419,17 +1490,17 @@ export function WorkView({
                               className="text-left rounded-xl bg-accent text-accent-ink p-2 text-[11px] cursor-pointer"
                             >
                               <p className="font-medium truncate">{e.title}</p>
-                              <p className="font-mono text-[9px] opacity-80">{e.allDay ? 'All day' : `${e.startTime}–${e.endTime || ''}`}</p>
+                              <p className="text-[10px] opacity-80 tabular-nums">{e.allDay ? 'All day' : `${e.startTime}–${e.endTime || ''}`}</p>
                             </button>
                           ))}
                           {dayTasks.map((t) => (
                             <div key={t.id} className="rounded-xl bg-canvas border border-rule p-2 text-[11px]">
                               <p className="text-ink truncate">{t.title}</p>
-                              <p className="font-mono text-[9px] text-ink-muted">{t.isExam ? 'EXAM' : t.priority}</p>
+                              <p className="text-[10px] text-ink-muted capitalize">{t.isExam ? 'Exam' : t.priority}</p>
                             </div>
                           ))}
                           {dayHabits.length > 0 && (
-                            <p className="font-mono text-[10px] text-ink-muted mt-auto">{dayHabits.length} habit(s) logged</p>
+                            <p className="text-[11px] text-ink-muted mt-auto tabular-nums">{dayHabits.length} habit{dayHabits.length === 1 ? '' : 's'} logged</p>
                           )}
                         </SpotlightCard>
                       );
@@ -1438,11 +1509,28 @@ export function WorkView({
                 )}
 
                 {calMode === 'day' && (
-                  <SpotlightCard className="p-6 space-y-4">
+                  <SpotlightCard className="rounded-[26px] p-5 sm:p-6 space-y-4">
                     {(() => {
                       const { dayEvts, dayTasks, dayHabits } = itemsForDate(calAnchor);
                       if (dayEvts.length === 0 && dayTasks.length === 0 && dayHabits.length === 0) {
-                        return <EmptyState title="Clear day" description="No events, tasks, or habits logged for this date." />;
+                        return (
+                          <EmptyState
+                            variant="tasks"
+                            title="Clear day"
+                            description="No events, tasks, or habits logged for this date."
+                            action={
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="min-h-[40px] rounded-full px-5"
+                                onClick={() => openNewEventModal(calAnchor)}
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                Schedule event
+                              </Button>
+                            }
+                          />
+                        );
                       }
                       return (
                         <div className="space-y-3">
@@ -1465,14 +1553,14 @@ export function WorkView({
                             </button>
                           ))}
                           {dayTasks.map((t) => (
-                            <div key={t.id} className="flex items-center justify-between gap-3 rounded-2xl bg-canvas border border-rule px-4 py-3">
+                            <div key={t.id} className="flex items-center justify-between gap-3 rounded-xl bg-canvas border border-rule px-4 py-3">
                               <div>
                                 <p className="text-sm font-medium text-ink">{t.title}</p>
-                                <p className="font-mono text-[10px] uppercase text-ink-muted">
+                                <p className="text-xs text-ink-muted capitalize">
                                   {t.isExam ? 'Exam' : 'Task'} · {t.priority}
                                 </p>
                               </div>
-                              <span className="font-mono text-xs text-ink-muted">{t.dueTime || t.status}</span>
+                              <span className="text-xs text-ink-muted tabular-nums capitalize">{t.dueTime || t.status}</span>
                             </div>
                           ))}
                         </div>
@@ -1482,11 +1570,26 @@ export function WorkView({
                 )}
 
                 {calMode === 'agenda' && (
-                  <SpotlightCard className="divide-y divide-rule">
-                    {events.length === 0 && tasks.filter((t) => t.dueDate).length === 0 ? (
-                      <div className="p-8 text-center text-xs text-ink-muted">No scheduled items yet.</div>
-                    ) : (
-                      [...events]
+                  events.length === 0 && tasks.filter((t) => t.dueDate).length === 0 ? (
+                    <EmptyState
+                      variant="tasks"
+                      title="No scheduled items yet"
+                      description="Schedule deep work blocks, deadlines, or reviews to see your upcoming agenda here."
+                      action={
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="min-h-[40px] rounded-full px-5"
+                          onClick={() => openNewEventModal(calAnchor)}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Schedule event
+                        </Button>
+                      }
+                    />
+                  ) : (
+                    <SpotlightCard className="rounded-[26px] divide-y divide-rule overflow-hidden">
+                      {[...events]
                         .sort((a, b) => a.date.localeCompare(b.date) || (a.startTime || '').localeCompare(b.startTime || ''))
                         .map((e) => (
                           <button
@@ -1497,17 +1600,17 @@ export function WorkView({
                           >
                             <div>
                               <p className="text-sm font-medium text-ink">{e.title}</p>
-                              <p className="font-mono text-[10px] uppercase text-ink-muted">
+                              <p className="text-xs text-ink-muted capitalize">
                                 {e.kind} · {e.domain}
                               </p>
                             </div>
-                            <span className="font-mono text-xs text-ink-secondary shrink-0">
+                            <span className="text-xs text-ink-secondary tabular-nums shrink-0">
                               {e.date} · {e.allDay ? 'All day' : e.startTime || 'Timed'}
                             </span>
                           </button>
-                        ))
-                    )}
-                  </SpotlightCard>
+                        ))}
+                    </SpotlightCard>
+                  )
                 )}
               </div>
 
@@ -1530,7 +1633,13 @@ export function WorkView({
           <div className="space-y-3 mt-3">
             <div>
               <Label htmlFor="proj-title">Title</Label>
-              <Input id="proj-title" value={pTitle} onChange={(e) => setPTitle(e.target.value)} className="mt-1" />
+              <Input
+                id="proj-title"
+                value={pTitle}
+                onChange={(e) => setPTitle(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && void handleAddProject()}
+                className="mt-1"
+              />
             </div>
             <div className="grid grid-cols-3 gap-2">
               <TactileSelect
@@ -1618,6 +1727,7 @@ export function WorkView({
                 id="evt-title"
                 value={eTitle}
                 onChange={(e) => setETitle(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && void handleSaveEvent()}
                 placeholder="Deep work block, seminar, client call…"
                 className="mt-1"
               />
@@ -1653,10 +1763,27 @@ export function WorkView({
               </div>
             </div>
 
-            <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer">
-              <input type="checkbox" checked={eAllDay} onChange={(e) => setEAllDay(e.target.checked)} />
-              All-day event
-            </label>
+            <div>
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={eAllDay}
+                onClick={() => setEAllDay((v) => !v)}
+                className="inline-flex items-center gap-2.5 min-h-[36px] text-xs font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+              >
+                <span
+                  className={cn(
+                    'w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors',
+                    eAllDay
+                      ? 'bg-accent border-accent text-accent-ink'
+                      : 'bg-canvas border-rule-strong'
+                  )}
+                >
+                  <AnimatedCheck checked={eAllDay} className="w-2.5 h-2.5" />
+                </span>
+                All-day event
+              </button>
+            </div>
 
             {!eAllDay && (
               <div className="grid grid-cols-2 gap-2.5">

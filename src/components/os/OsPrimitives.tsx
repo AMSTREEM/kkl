@@ -191,7 +191,7 @@ export function MiniRing({
   );
 }
 
-export type EmptyStateVariant = 'default' | 'tasks' | 'habits' | 'projects' | 'inbox' | 'search' | 'review';
+export type EmptyStateVariant = 'default' | 'tasks' | 'habits' | 'projects' | 'inbox' | 'search' | 'review' | 'gym';
 
 function EmptyStateIllustration({ variant }: { variant: EmptyStateVariant }) {
   return (
@@ -234,6 +234,13 @@ function EmptyStateIllustration({ variant }: { variant: EmptyStateVariant }) {
         <>
           <path d="M12 30l8-9 7 5 9-12 8 7" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
           <circle cx="36" cy="14" r="2.2" fill="currentColor" />
+        </>
+      ) : variant === 'gym' ? (
+        <>
+          <path d="M18 22h20" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          <rect x="13" y="14" width="5" height="16" rx="1.8" stroke="currentColor" strokeWidth="1.3" />
+          <rect x="38" y="14" width="5" height="16" rx="1.8" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M9 17.5v9M47 17.5v9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
         </>
       ) : (
         <>
@@ -280,7 +287,7 @@ export function LoadMoreBar({
   if (!pageState.hasMore && !pageState.error) return null;
   return (
     <div className="mt-4 flex flex-col sm:flex-row items-center justify-between gap-3 rounded-2xl border border-rule bg-surface px-4 py-3">
-      <p className="text-xs font-mono text-ink-muted">
+      <p className="text-xs text-ink-muted tabular-nums">
         Showing {loadedCount} {label}
         {pageState.error ? ` · ${pageState.error}` : ' · more available in cloud'}
       </p>
