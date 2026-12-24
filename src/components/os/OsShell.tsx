@@ -5,6 +5,7 @@ import {
   ArrowUp,
   BookOpen,
   CheckSquare,
+  Dumbbell,
   Feather,
   HelpCircle,
   Inbox,
@@ -30,6 +31,7 @@ import {
 } from '../../types/os';
 import { isCapabilityEnabled } from '../../core/environment';
 import { getAreaMeta } from '../../core/lifeProfile';
+import { isWeekendDate } from '../../core/reviewAnalytics';
 import { FormaMark } from '../FormaMark';
 import { MOTION_SPRING, ScrollProgressRail } from '../MotionPrimitives';
 import { SaveStateBadge } from './SaveStateBadge';
@@ -82,9 +84,10 @@ function iconForView(view: WorkspaceView): React.ComponentType<{ className?: str
     case 'calendar':
       return CheckSquare;
     case 'habits':
-    case 'health':
     case 'reset':
       return Activity;
+    case 'health':
+      return Dumbbell;
     case 'inbox':
       return Inbox;
     case 'vault':
@@ -104,8 +107,11 @@ function matchViewsForTab(view: WorkspaceView): WorkspaceView[] {
   if (view === 'tasks' || view === 'projects' || view === 'calendar') {
     return ['tasks', 'projects', 'calendar'];
   }
-  if (view === 'habits' || view === 'health') {
-    return ['habits', 'health'];
+  if (view === 'habits') {
+    return ['habits'];
+  }
+  if (view === 'health') {
+    return ['health'];
   }
   if (view === 'vault' || view === 'contacts') {
     return ['vault', 'contacts'];
@@ -139,6 +145,7 @@ export function OsShell({
   const [showTopBtn, setShowTopBtn] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const effectiveLifeProfile = userLifeProfile ?? environmentConfig.userLifeProfile;
+  const isWeekend = useMemo(() => isWeekendDate(), []);
 
   // Build calm primary nav: Today + up to 3 tabs matching selected Focus Areas
   const primaryNavItems = useMemo<NavTabItem[]>(() => {
@@ -183,6 +190,22 @@ export function OsShell({
       });
     }
 
+    // Surface dedicated Gym tab when Gym & Training is enabled and there is room in the calm 3-tab cap
+    if (
+      isCapabilityEnabled(environmentConfig, 'health') &&
+      !seenViews.has('health') &&
+      dynamicTabs.length < 3
+    ) {
+      seenViews.add('health');
+      dynamicTabs.push({
+        id: 'gym',
+        label: 'Gym',
+        view: 'health',
+        icon: Dumbbell,
+        matchViews: ['health'],
+      });
+    }
+
     // Calm default if user hasn't picked focus areas yet: Today + Work + Habits
     if (dynamicTabs.length === 0) {
       dynamicTabs.push({
@@ -198,7 +221,16 @@ export function OsShell({
           label: 'Habits',
           view: 'habits',
           icon: Activity,
-          matchViews: ['habits', 'health'],
+          matchViews: ['habits'],
+        });
+      }
+      if (isCapabilityEnabled(environmentConfig, 'health')) {
+        dynamicTabs.push({
+          id: 'default-gym',
+          label: 'Gym',
+          view: 'health',
+          icon: Dumbbell,
+          matchViews: ['health'],
         });
       }
     }
@@ -217,7 +249,7 @@ export function OsShell({
       { view: 'inbox', label: 'Inbox', enabled: true },
       { view: 'tasks', label: 'Work & Tasks', enabled: true },
       { view: 'habits', label: 'Habits', enabled: isCapabilityEnabled(environmentConfig, 'habits') },
-      { view: 'health', label: 'Health', enabled: isCapabilityEnabled(environmentConfig, 'health') },
+      { view: 'health', label: 'Gym', enabled: isCapabilityEnabled(environmentConfig, 'health') },
       { view: 'vault', label: 'Notes Vault', enabled: true },
       { view: 'contacts', label: 'CRM & People', enabled: isCapabilityEnabled(environmentConfig, 'contacts') },
       { view: 'create', label: 'Create Studio', enabled: true },
@@ -389,13 +421,19 @@ export function OsShell({
                 aria-haspopup="menu"
                 aria-label="More views, settings, and modules"
                 className={cn(
-                  'h-11 w-11 rounded-full border forma-float-shadow inline-flex items-center justify-center transition-colors cursor-pointer',
+                  'relative h-11 w-11 rounded-full border forma-float-shadow inline-flex items-center justify-center transition-[transform,colors] active:scale-[0.96] cursor-pointer',
                   activeView === 'settings' || moreMenuOpen
                     ? 'bg-accent text-accent-ink border-accent'
                     : 'bg-surface/96 text-ink-secondary hover:text-ink border-rule'
                 )}
               >
                 <MoreHorizontal className="w-4 h-4" />
+                {isWeekend && activeView !== 'reset' && !moreMenuOpen && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-2 right-2 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-surface"
+                  />
+                )}
               </button>
 
               {moreMenuOpen && (
@@ -428,10 +466,22 @@ export function OsShell({
                                   : 'text-ink hover:bg-canvas'
                               )}
                             >
-                              <span>{mod.label}</span>
+                              <span className="truncate">{mod.label}</span>
                               {mod.view === 'inbox' && inboxCount > 0 && (
                                 <span className="font-mono text-[10px] tabular-nums opacity-75">
                                   {inboxCount}
+                                </span>
+                              )}
+                              {mod.view === 'reset' && isWeekend && (
+                                <span
+                                  className={cn(
+                                    'shrink-0 px-2 py-0.5 rounded-full font-mono text-[9px] uppercase tracking-wide',
+                                    active
+                                      ? 'bg-invert-chip text-accent-ink'
+                                      : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25'
+                                  )}
+                                >
+                                  Weekend
                                 </span>
                               )}
                             </button>
@@ -608,7 +658,15 @@ export function OsShell({
                 : 'text-ink-muted hover:text-ink-secondary'
             )}
           >
-            <MoreHorizontal className="w-[18px] h-[18px]" />
+            <span className="relative">
+              <MoreHorizontal className="w-[18px] h-[18px]" />
+              {isWeekend && activeView !== 'reset' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-surface"
+                />
+              )}
+            </span>
             <span className="text-[10px] leading-none font-medium">More</span>
           </button>
         </div>
@@ -688,13 +746,22 @@ export function OsShell({
                               onSelectView(mod.view);
                             }}
                             className={cn(
-                              'min-h-[44px] px-3 py-2 rounded-xl border text-left text-xs font-medium transition-colors cursor-pointer truncate',
+                              'min-h-[44px] px-3 py-2 rounded-xl border text-left text-xs font-medium transition-colors cursor-pointer flex items-center justify-between gap-1.5',
                               active
                                 ? 'bg-accent text-accent-ink border-accent'
                                 : 'bg-canvas text-ink border-rule hover:border-rule-strong'
                             )}
                           >
-                            {mod.label}
+                            <span className="truncate">{mod.label}</span>
+                            {mod.view === 'reset' && isWeekend && (
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  'w-2 h-2 rounded-full shrink-0',
+                                  active ? 'bg-accent-ink' : 'bg-amber-500'
+                                )}
+                              />
+                            )}
                           </button>
                         );
                       })}

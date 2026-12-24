@@ -752,11 +752,11 @@ export function buildFullTourSteps(params: {
       track: 'full',
       sectionKey: 'habits',
       sectionLabel: 'Habits',
-      eyebrow: simpleMode ? 'Habits · Monthly Matrix' : 'Habits · Matrix & Health',
+      eyebrow: simpleMode ? 'Habits · Monthly Matrix' : 'Habits · Matrix & Gym',
       title: 'Rolling Habits Matrix & Cues',
       description: simpleMode
         ? 'Cycle days Completed → Missed → Unlogged. Blank days stay neutral.'
-        : 'Cycle days Completed → Missed → Unlogged with trigger cues, plus switch to Health & Fitness for training logs.',
+        : 'Cycle days Completed → Missed → Unlogged with trigger cues, plus switch to Gym & Training for workout splits and logs.',
       tip: 'Log or create one small habit to see how consistency tracks.',
       interactiveHint: 'Log 1 habit',
       view: 'habits',
@@ -1269,7 +1269,7 @@ export interface QuickSetupAreaOption {
 export const QUICK_SETUP_AREA_OPTIONS: QuickSetupAreaOption[] = [
   { id: 'work_goals', label: 'Work & Goals', lifeArea: 'work_projects' },
   { id: 'daily_habits', label: 'Daily Habits', lifeArea: 'habits_health', capability: 'habits' },
-  { id: 'health_energy', label: 'Health & Energy', lifeArea: 'habits_health', capability: 'health' },
+  { id: 'health_energy', label: 'Gym & Training', lifeArea: 'habits_health', capability: 'health' },
   { id: 'notes_inbox', label: 'Notes & Inbox', lifeArea: 'quick_capture' },
   { id: 'crm_clients', label: 'CRM & Clients', lifeArea: 'people_contacts', capability: 'contacts' },
   { id: 'create_ideas', label: 'Create & Ideas', lifeArea: 'creative' },
@@ -1346,7 +1346,7 @@ export const VIEW_INLINE_TIPS: Partial<Record<WorkspaceView, string>> = {
   projects: 'Keep projects to clear outcomes; small steps live in Tasks.',
   calendar: 'Protect calm time blocks for what matters most.',
   habits: 'Tap once to check in. Blank days stay neutral and guilt-free.',
-  health: 'Log basics lightly — deeper trends stay tucked away until needed.',
+  health: 'Log today’s session in one tap — rest days protect your momentum.',
   inbox: 'Unload thoughts here first. Sort them whenever you are ready.',
   vault: 'Connect notes with [[links]] to keep ideas easy to revisit.',
   contacts: 'Keep light follow-up notes for the people who matter.',

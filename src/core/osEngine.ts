@@ -122,10 +122,10 @@ export const LIFE_AREAS: LifeArea[] = [
   },
   {
     id: 'health_fitness',
-    name: 'Health & Fitness',
+    name: 'Gym & Training',
     domain: 'life',
-    description: 'Training, running, sleep hygiene & nutrition',
-    subfolders: ['Workouts', 'Nutrition', 'Sleep Log', 'Recovery'],
+    description: 'Workout splits, strength training, cardio & recovery',
+    subfolders: ['Workouts', 'Splits', 'PRs & Lifts', 'Recovery'],
   },
   {
     id: 'finances',

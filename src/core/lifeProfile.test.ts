@@ -236,7 +236,7 @@ describe('lifeProfile engine', () => {
     assert.equal(eveningCard?.moment, 'evening');
 
     const aiCtx = buildLifeProfileAiContext(profile);
-    assert.ok(aiCtx.includes('Habits & Health'));
+    assert.ok(aiCtx.includes('Habits & Gym'));
     assert.ok(aiCtx.includes('Overwhelm from long lists'));
   });
 

@@ -7,6 +7,7 @@ import {
   BookOpen,
   Check,
   CheckSquare,
+  Dumbbell,
   Feather,
   Inbox,
   Plus,
@@ -81,7 +82,7 @@ interface OnboardingTourProps {
 const AREA_ICONS: Record<QuickSetupAreaCardId, React.ComponentType<{ className?: string }>> = {
   work_goals: CheckSquare,
   daily_habits: Sparkles,
-  health_energy: Activity,
+  health_energy: Dumbbell,
   notes_inbox: Inbox,
   crm_clients: Users,
   create_ideas: Feather,

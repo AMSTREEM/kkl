@@ -298,7 +298,7 @@ export function searchWorkspaceRecords(params: {
           v.kind === 'contact'
             ? `Person${v.contactOrganization ? ` · ${v.contactOrganization}` : ''}`
             : v.kind === 'health'
-            ? `Health · ${v.topic || v.createdDate}`
+            ? `Gym · ${v.topic || v.createdDate}`
             : targetView === 'inbox'
             ? `Inbox · ${v.createdDate}`
             : targetView === 'create'

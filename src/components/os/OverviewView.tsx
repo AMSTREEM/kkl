@@ -6,10 +6,13 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  CornerDownLeft,
+  Dumbbell,
   Pause,
   Play,
   Plus,
   RotateCcw,
+  Shield,
   Timer,
   Volume2,
   VolumeX,
@@ -31,14 +34,32 @@ import {
   WorkspaceView,
 } from '../../types/os';
 import { isCapabilityEnabled } from '../../core/environment';
+import {
+  formatSessionLabel,
+  getScheduledSessionForDate,
+  getWeekDatesMonToSun,
+  GYM_STATE_UPDATED_EVENT,
+  GymTrainingState,
+  readGymState,
+  setWorkoutLogForDate,
+  WorkoutDayStatus,
+  writeGymState,
+} from '../../core/gymTraining';
 import { resolveGreetingForRhythm } from '../../core/lifeProfile';
 import { addDaysIso, toLocalIsoDate } from '../../core/osEngine';
 import { getFocusSessionsStorageKey } from '../../core/onboarding';
-import { AnimatedCheck } from '../MotionPrimitives';
+import { recordFocusMinutesForDate } from '../../core/reviewAnalytics';
+import {
+  buildHabit7DayRhythm,
+  calculate14DayMomentum,
+  DailyMomentumPoint,
+  readSavedThirtyDayGoal,
+  resolveIdentityStatement,
+} from '../../core/todayMomentum';
+import { AnimatedCheck, AnimatedCounter } from '../MotionPrimitives';
 import { PendingSyncBanner } from './LoadingAndEmptyStates';
-import { LightDaySwitch, MiniRing, RoomCard } from './OsPrimitives';
+import { LightDaySwitch, MiniRing } from './OsPrimitives';
 import { Button } from '../ui/button';
-import { Input } from '../ui/input';
 import { cn } from '../../lib/utils';
 
 interface OverviewViewProps {
@@ -110,6 +131,8 @@ const PRIORITY_RANK: Record<TaskItem['priority'], number> = {
   quick: 3,
 };
 
+const DRAWER_TRANSITION = { duration: 0.2, ease: [0.22, 1, 0.36, 1] as const };
+
 interface FocusLogRecord {
   date: string;
   sessions: number;
@@ -161,21 +184,293 @@ function playGentleChime() {
   }
 }
 
-function countLast7Days(completedDates: string[], todayIso: string): number {
-  const set = new Set(completedDates);
-  let count = 0;
-  for (let i = 0; i < 7; i += 1) {
-    if (set.has(addDaysIso(todayIso, -i))) count += 1;
-  }
-  return count;
-}
-
 function formatReadableToday(todayIso: string): string {
   const parts = todayIso.split('-').map(Number);
   if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return todayIso;
   const d = new Date(parts[0], parts[1] - 1, parts[2]);
   return d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
 }
+
+function buildSmoothCurvePath(pts: Array<{ x: number; y: number }>): string {
+  if (pts.length === 0) return '';
+  if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const p0 = pts[i];
+    const p1 = pts[i + 1];
+    const midX = (p0.x + p1.x) / 2;
+    d += ` C ${midX.toFixed(1)} ${p0.y.toFixed(1)}, ${midX.toFixed(1)} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+  }
+  return d;
+}
+
+const SPARK_W = 420;
+const SPARK_H = 68;
+const SPARK_PAD_X = 10;
+const SPARK_PAD_TOP = 10;
+const SPARK_PAD_BOT = 8;
+
+const MomentumWave14 = memo(function MomentumWave14({
+  points,
+  average14d,
+  todayScore,
+}: {
+  points: DailyMomentumPoint[];
+  average14d: number;
+  todayScore: number;
+}) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const coords = useMemo(() => {
+    const innerW = SPARK_W - SPARK_PAD_X * 2;
+    const innerH = SPARK_H - SPARK_PAD_TOP - SPARK_PAD_BOT;
+    return points.map((pt, idx) => {
+      const x =
+        points.length > 1
+          ? SPARK_PAD_X + (idx / (points.length - 1)) * innerW
+          : SPARK_W / 2;
+      const clamped = Math.max(0, Math.min(100, pt.score));
+      const y = SPARK_PAD_TOP + innerH - (clamped / 100) * innerH;
+      return { x, y, pt };
+    });
+  }, [points]);
+
+  const linePath = useMemo(() => buildSmoothCurvePath(coords), [coords]);
+  const areaPath = useMemo(() => {
+    if (coords.length === 0) return '';
+    const baseline = SPARK_H - SPARK_PAD_BOT;
+    const first = coords[0];
+    const last = coords[coords.length - 1];
+    return `${linePath} L ${last.x.toFixed(1)} ${baseline.toFixed(1)} L ${first.x.toFixed(1)} ${baseline.toFixed(1)} Z`;
+  }, [coords, linePath]);
+
+  const lastCoord = coords[coords.length - 1];
+  const inspected = hoverIdx !== null ? coords[hoverIdx] : null;
+  const strokeColor = todayScore >= 100 ? 'var(--forma-emerald)' : 'var(--forma-cobalt)';
+
+  return (
+    <div className="min-w-0 flex-1 space-y-2">
+      <div className="flex items-baseline justify-between gap-3 text-xs tabular-nums min-h-[18px]">
+        <span className="text-ink-muted truncate">
+          {inspected ? (
+            <>
+              <span className="font-medium text-ink">{inspected.pt.shortLabel}</span>
+              <span aria-hidden="true"> · </span>
+              <span>{inspected.pt.score}%</span>
+              {inspected.pt.habitsTotal > 0 && (
+                <>
+                  <span aria-hidden="true"> · </span>
+                  <span>
+                    {inspected.pt.habitsDone}/{inspected.pt.habitsTotal} habits
+                  </span>
+                </>
+              )}
+              {inspected.pt.gymStatus === 'done' && ' · workout done'}
+              {inspected.pt.gymStatus === 'rest' && ' · rest day'}
+            </>
+          ) : (
+            <>
+              <span>14-day momentum</span>
+              <span aria-hidden="true"> · </span>
+              <span className="font-mono text-[11px]">{average14d}% avg</span>
+            </>
+          )}
+        </span>
+        <span className="font-mono text-[11px] text-ink-muted shrink-0 whitespace-nowrap">
+          {todayScore >= 100 ? 'Complete' : 'Live today'}
+        </span>
+      </div>
+
+      <div
+        className="relative w-full h-[68px]"
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        <svg
+          viewBox={`0 0 ${SPARK_W} ${SPARK_H}`}
+          className="w-full h-full overflow-visible"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label={`14-day consistency wave averaging ${average14d} percent`}
+        >
+          <defs>
+            <linearGradient id="formaMomentumFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={strokeColor} stopOpacity="0.24" />
+              <stop offset="100%" stopColor={strokeColor} stopOpacity="0.01" />
+            </linearGradient>
+          </defs>
+
+          {/* Subtle baseline and 100% guide hairlines */}
+          <line
+            x1={SPARK_PAD_X}
+            x2={SPARK_W - SPARK_PAD_X}
+            y1={SPARK_PAD_TOP}
+            y2={SPARK_PAD_TOP}
+            stroke="var(--forma-rule)"
+            strokeDasharray="2 5"
+            vectorEffect="non-scaling-stroke"
+          />
+          <line
+            x1={SPARK_PAD_X}
+            x2={SPARK_W - SPARK_PAD_X}
+            y1={SPARK_H - SPARK_PAD_BOT}
+            y2={SPARK_H - SPARK_PAD_BOT}
+            stroke="var(--forma-rule)"
+            vectorEffect="non-scaling-stroke"
+          />
+
+          {/* Translucent area gradient */}
+          {areaPath && <path d={areaPath} fill="url(#formaMomentumFill)" />}
+
+          {/* Smooth consistency line */}
+          {linePath && (
+            <path
+              d={linePath}
+              fill="none"
+              stroke={strokeColor}
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+              className="transition-[stroke] duration-200"
+            />
+          )}
+
+          {/* Hover vertical guide */}
+          {inspected && (
+            <line
+              x1={inspected.x}
+              x2={inspected.x}
+              y1={SPARK_PAD_TOP - 2}
+              y2={SPARK_H - SPARK_PAD_BOT}
+              stroke="var(--forma-rule-strong)"
+              strokeDasharray="2 3"
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+        </svg>
+
+        {/* Live endpoint dot & hover dot rendered as HTML circles so they stay perfectly round at any aspect ratio */}
+        {lastCoord && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute w-3 h-3 rounded-full -translate-x-1/2 -translate-y-1/2 transition-[transform,background-color,box-shadow] duration-200"
+            style={{
+              left: `${(lastCoord.x / SPARK_W) * 100}%`,
+              top: `${(lastCoord.y / SPARK_H) * 100}%`,
+              backgroundColor: strokeColor,
+              boxShadow:
+                todayScore > 0
+                  ? todayScore >= 100
+                    ? '0 0 0 4px var(--forma-emerald-soft), 0 0 12px var(--forma-emerald)'
+                    : '0 0 0 4px var(--forma-cobalt-soft), 0 0 10px var(--forma-cobalt-halo)'
+                  : '0 0 0 3px var(--forma-cobalt-soft)',
+            }}
+          />
+        )}
+
+        {inspected && !inspected.pt.isToday && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute w-2.5 h-2.5 rounded-full bg-surface border-2 -translate-x-1/2 -translate-y-1/2"
+            style={{
+              left: `${(inspected.x / SPARK_W) * 100}%`,
+              top: `${(inspected.y / SPARK_H) * 100}%`,
+              borderColor: strokeColor,
+            }}
+          />
+        )}
+
+        {/* Accessible hover / focus hit targets */}
+        <div className="absolute inset-0 flex">
+          {coords.map((c, idx) => (
+            <button
+              key={c.pt.isoDate}
+              type="button"
+              onMouseEnter={() => setHoverIdx(idx)}
+              onFocus={() => setHoverIdx(idx)}
+              onBlur={() => setHoverIdx((curr) => (curr === idx ? null : curr))}
+              aria-label={`${c.pt.shortLabel}: ${c.pt.score}% consistency`}
+              className="flex-1 h-full cursor-pointer bg-transparent focus:outline-none focus-visible:bg-accent/5 rounded-sm"
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+});
+
+const DualProgressHalo = memo(function DualProgressHalo({
+  percent,
+  subLabel,
+}: {
+  percent: number;
+  subLabel: string;
+}) {
+  const safe = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0));
+  const size = 82;
+  const outerR = 37;
+  const innerR = 30.5;
+  const innerCirc = 2 * Math.PI * innerR;
+  const offset = innerCirc - (safe / 100) * innerCirc;
+  const activeStroke = safe >= 100 ? 'var(--forma-emerald)' : 'var(--forma-cobalt)';
+
+  return (
+    <div className="flex items-center gap-3.5 shrink-0">
+      <div
+        className="relative flex items-center justify-center shrink-0"
+        style={{ width: size, height: size }}
+      >
+        <svg
+          width={size}
+          height={size}
+          viewBox={`0 0 ${size} ${size}`}
+          className="-rotate-90"
+          aria-hidden="true"
+        >
+          {/* Outer delicate ambient halo */}
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={outerR}
+            fill="none"
+            stroke="var(--forma-rule)"
+            strokeWidth={1.25}
+          />
+          {/* Inner base track */}
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={innerR}
+            fill="none"
+            stroke="var(--forma-surface-muted)"
+            strokeWidth={4}
+          />
+          {/* Active arc */}
+          <motion.circle
+            cx={size / 2}
+            cy={size / 2}
+            r={innerR}
+            fill="none"
+            stroke={activeStroke}
+            strokeWidth={4}
+            strokeLinecap="round"
+            strokeDasharray={innerCirc}
+            initial={false}
+            animate={{ strokeDashoffset: offset }}
+            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+          />
+        </svg>
+        <span className="absolute font-display text-lg font-semibold tracking-[-0.03em] text-ink tabular-nums">
+          <AnimatedCounter value={Math.round(safe)} suffix="%" />
+        </span>
+      </div>
+      <div className="hidden sm:block min-w-0 max-w-[140px]">
+        <p className="text-xs font-medium text-ink">Today</p>
+        <p className="text-[11px] text-ink-muted leading-snug mt-0.5">{subLabel}</p>
+      </div>
+    </div>
+  );
+});
 
 interface InlineFocusDrawerProps {
   ownerId: string;
@@ -184,8 +479,8 @@ interface InlineFocusDrawerProps {
   onFocusStarted?: () => void;
 }
 
-const RING_SIZE = 104;
-const RING_STROKE = 6;
+const RING_SIZE = 100;
+const RING_STROKE = 5.5;
 const RING_R = (RING_SIZE - RING_STROKE) / 2;
 const RING_CIRC = 2 * Math.PI * RING_R;
 
@@ -248,17 +543,18 @@ const InlineFocusDrawer = memo(function InlineFocusDrawer({
         if (chimeRef.current) playGentleChime();
         const curr = logRef.current;
         const base = curr.key === focusLogKey ? curr.record : readFocusLog(ownerId, todayIso);
+        const addedMinutes = Math.max(1, Math.round(durationSecs / 60));
         const nextRecord: FocusLogRecord = {
           date: todayIso,
           sessions: (base.date === todayIso ? base.sessions : 0) + 1,
-          minutes:
-            (base.date === todayIso ? base.minutes : 0) + Math.max(1, Math.round(durationSecs / 60)),
+          minutes: (base.date === todayIso ? base.minutes : 0) + addedMinutes,
         };
         try {
           window.localStorage.setItem(getFocusSessionsStorageKey(ownerId), JSON.stringify(nextRecord));
         } catch {
           // ignore storage quota errors
         }
+        recordFocusMinutesForDate(ownerId, todayIso, addedMinutes);
         setLogState({ key: focusLogKey, record: nextRecord });
         return;
       }
@@ -274,7 +570,7 @@ const InlineFocusDrawer = memo(function InlineFocusDrawer({
   const dashOffset = RING_CIRC - (Math.min(100, Math.max(0, pct)) / 100) * RING_CIRC;
 
   return (
-    <div className="pt-4 mt-4 border-t border-rule flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="pt-5 mt-5 border-t border-rule flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div className="flex items-center gap-4">
         <div
           className="relative flex items-center justify-center shrink-0"
@@ -300,12 +596,12 @@ const InlineFocusDrawer = memo(function InlineFocusDrawer({
               cy={RING_SIZE / 2}
               r={RING_R}
               fill="none"
-              stroke="var(--forma-accent)"
+              stroke="var(--forma-cobalt)"
               strokeWidth={RING_STROKE}
               strokeLinecap="round"
               strokeDasharray={RING_CIRC}
               strokeDashoffset={dashOffset}
-              className="transition-[stroke-dashoffset] duration-300 ease-out"
+              className="transition-[stroke-dashoffset] duration-200 ease-out"
             />
           </svg>
           <span className="absolute font-display text-2xl font-semibold tracking-[-0.03em] text-ink tabular-nums">
@@ -384,13 +680,12 @@ const InlineFocusDrawer = memo(function InlineFocusDrawer({
   );
 });
 
-const DRAWER_TRANSITION = { duration: 0.2, ease: [0.22, 1, 0.36, 1] as const };
-
 export const OverviewView = memo(function OverviewView({
   ownerId = 'preview',
   displayName,
   tasks,
   habits,
+  projects,
   onSetTaskStatus,
   onToggleHabitToday,
   onNavigate,
@@ -408,11 +703,23 @@ export const OverviewView = memo(function OverviewView({
   onToggleLightDay,
   currentHour,
 }: OverviewViewProps) {
-  const todayIso = toLocalIsoDate();
+  const [hourNow, setHourNow] = useState(() => new Date().getHours());
+  const [todayIso, setTodayIso] = useState(() => toLocalIsoDate());
+
+  useEffect(() => {
+    if (typeof currentHour === 'number') return;
+    const id = window.setInterval(() => {
+      setHourNow(new Date().getHours());
+      setTodayIso(toLocalIsoDate());
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, [currentHour]);
+
+  const effectiveHour = typeof currentHour === 'number' ? currentHour : hourNow;
   const yesterdayIso = useMemo(() => addDaysIso(todayIso, -1), [todayIso]);
   const readableDate = useMemo(() => formatReadableToday(todayIso), [todayIso]);
 
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(preferredFocusTaskId);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [lastCompletedTitle, setLastCompletedTitle] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [focusState, setFocusState] = useState<{ open: boolean; signal: number }>({
@@ -427,16 +734,6 @@ export const OverviewView = memo(function OverviewView({
   const [captureSaving, setCaptureSaving] = useState(false);
   const [captureSavedMsg, setCaptureSavedMsg] = useState<string | null>(null);
 
-  const [hourNow, setHourNow] = useState(() => new Date().getHours());
-
-  useEffect(() => {
-    if (typeof currentHour === 'number') return;
-    const id = window.setInterval(() => setHourNow(new Date().getHours()), 60_000);
-    return () => window.clearInterval(id);
-  }, [currentHour]);
-
-  const effectiveHour = typeof currentHour === 'number' ? currentHour : hourNow;
-
   const greeting = useMemo(
     () => resolveGreetingForRhythm(effectiveHour, userLifeProfile),
     [effectiveHour, userLifeProfile]
@@ -445,6 +742,50 @@ export const OverviewView = memo(function OverviewView({
   const habitsEnabled = environmentConfig
     ? isCapabilityEnabled(environmentConfig, 'habits')
     : true;
+
+  const healthEnabled = environmentConfig
+    ? isCapabilityEnabled(environmentConfig, 'health')
+    : true;
+
+  const safeOwnerId = ownerId || 'preview';
+  const [gymBundle, setGymBundle] = useState<{ owner: string; state: GymTrainingState }>(() => ({
+    owner: safeOwnerId,
+    state: readGymState(safeOwnerId),
+  }));
+
+  const gymState = useMemo(
+    () => (gymBundle.owner === safeOwnerId ? gymBundle.state : readGymState(safeOwnerId)),
+    [gymBundle, safeOwnerId]
+  );
+
+  useEffect(() => {
+    const sync = () => {
+      setGymBundle({ owner: safeOwnerId, state: readGymState(safeOwnerId) });
+    };
+    window.addEventListener(GYM_STATE_UPDATED_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(GYM_STATE_UPDATED_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, [safeOwnerId]);
+
+  const weekSlots = useMemo(() => getWeekDatesMonToSun(todayIso), [todayIso]);
+  const todayWorkoutSchedule = useMemo(
+    () => getScheduledSessionForDate(gymState, todayIso),
+    [gymState, todayIso]
+  );
+  const todayWorkoutStatus = gymState.logs[todayIso]?.status;
+
+  const handleToggleTodayWorkout = useCallback(
+    (nextStatus: WorkoutDayStatus) => {
+      const target = todayWorkoutStatus === nextStatus ? null : { status: nextStatus };
+      const updated = setWorkoutLogForDate(gymState, todayIso, target);
+      setGymBundle({ owner: safeOwnerId, state: updated });
+      writeGymState(safeOwnerId, updated);
+    },
+    [gymState, safeOwnerId, todayIso, todayWorkoutStatus]
+  );
 
   const sortedOpenTasks = useMemo(() => {
     return tasks
@@ -471,6 +812,8 @@ export const OverviewView = memo(function OverviewView({
     return sortedOpenTasks[0] ?? null;
   }, [sortedOpenTasks, selectedTaskId, preferredFocusTaskId]);
 
+  const oneThingDoneState = Boolean(lastCompletedTitle && !selectedTaskId);
+
   const goodHabits = useMemo(
     () => habits.filter((h) => h.polarity !== 'bad'),
     [habits]
@@ -490,6 +833,41 @@ export const OverviewView = memo(function OverviewView({
       : 0;
   const allHabitsDone =
     visibleHabits.length > 0 && habitsCompletedToday === visibleHabits.length;
+
+  // Live 14-day active-pillar momentum & identity statement
+  const momentum = useMemo(
+    () =>
+      calculate14DayMomentum({
+        todayIso,
+        habits: visibleHabits,
+        habitsEnabled,
+        gymState,
+        gymEnabled: healthEnabled,
+        tasks,
+        todayOneThingCompleted: oneThingDoneState,
+        todayHasOneThing: Boolean(oneThingTask) || oneThingDoneState,
+      }),
+    [
+      todayIso,
+      visibleHabits,
+      habitsEnabled,
+      gymState,
+      healthEnabled,
+      tasks,
+      oneThingDoneState,
+      oneThingTask,
+    ]
+  );
+
+  const savedThirtyDayGoal = useMemo(
+    () => readSavedThirtyDayGoal(safeOwnerId),
+    [safeOwnerId]
+  );
+
+  const identity = useMemo(
+    () => resolveIdentityStatement(savedThirtyDayGoal, projects, momentum.displayDayCount),
+    [savedThirtyDayGoal, projects, momentum.displayDayCount]
+  );
 
   const handleCompleteOneThing = useCallback(
     (task: TaskItem) => {
@@ -545,40 +923,76 @@ export const OverviewView = memo(function OverviewView({
   const safeDisplayName = displayName?.trim() || 'there';
 
   return (
-    <div className="mx-auto max-w-[760px] space-y-6 pb-8">
-      {/* Calm Header Line */}
-      <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
-        <div>
-          <p className="text-xs font-mono text-ink-muted">
-            {readableDate} · {greeting}
-          </p>
-          <h1 className="mt-1 font-display text-3xl sm:text-4xl font-semibold tracking-[-0.03em] text-ink leading-tight text-balance">
-            Today, {safeDisplayName}.
-          </h1>
+    <div className="mx-auto max-w-[780px] space-y-5 sm:space-y-6 pb-10">
+      {/* 1. Atmospheric Identity & Momentum Hero */}
+      <section
+        aria-label="Daily identity and momentum"
+        className="forma-sanctuary-hero rounded-[28px] border border-rule p-6 sm:p-8"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-xs text-ink-muted tabular-nums">
+              {readableDate}
+              <span aria-hidden="true"> · </span>
+              {greeting}
+            </p>
+            <h1 className="mt-1.5 font-display text-3xl sm:text-[2.35rem] font-semibold tracking-[-0.035em] text-ink leading-[1.08] text-balance">
+              Today, {safeDisplayName}.
+            </h1>
+            <p className="mt-2 text-sm text-ink-secondary max-w-[54ch] leading-relaxed">
+              {identity.headline}
+            </p>
+          </div>
+          {onToggleLightDay && (
+            <LightDaySwitch active={lightDayActive} onToggle={onToggleLightDay} />
+          )}
         </div>
-        {onToggleLightDay && (
-          <LightDaySwitch active={lightDayActive} onToggle={onToggleLightDay} />
-        )}
-      </div>
+
+        <div className="mt-6 pt-5 border-t border-rule flex flex-col sm:flex-row sm:items-center gap-6">
+          <MomentumWave14
+            points={momentum.points}
+            average14d={momentum.average14d}
+            todayScore={momentum.todayScore}
+          />
+          <div className="hidden sm:block w-px h-14 bg-rule shrink-0" aria-hidden="true" />
+          <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
+            <span className="sm:hidden text-xs text-ink-muted leading-snug">
+              {momentum.todayPillarNote}
+            </span>
+            <DualProgressHalo
+              percent={momentum.todayScore}
+              subLabel={momentum.todayPillarNote}
+            />
+          </div>
+        </div>
+      </section>
 
       {syncPending && onRetrySync && (
         <PendingSyncBanner syncing={retryingSync} onRetry={() => void onRetrySync()} />
       )}
 
-      {/* BLOCK 1: Today's One Thing (with collapsed Focus Timer drawer) */}
+      {/* 2. Centerpiece Today's One Thing (with emerald completion glow & collapsible Focus Timer) */}
       <div data-tour="hero-today">
         <div data-tour="next-actions">
-          <RoomCard className="p-6 sm:p-7">
+          <section
+            aria-label="Today's One Thing"
+            className={cn(
+              'rounded-[26px] border p-6 sm:p-7 transition-[border-color,box-shadow,background-color] duration-200',
+              oneThingDoneState
+                ? 'forma-one-thing-done'
+                : 'bg-surface border-rule forma-card-shadow'
+            )}
+          >
             <div className="flex items-center justify-between gap-3 mb-4">
-              <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-ink-muted">
+              <p className="text-xs font-medium text-ink-muted">
                 Today&apos;s One Thing
               </p>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 {sortedOpenTasks.length > 1 && (
                   <button
                     type="button"
                     onClick={() => setPickerOpen((v) => !v)}
-                    className="min-h-[34px] px-2.5 rounded-lg text-xs font-medium text-ink-secondary hover:text-ink hover:bg-canvas transition-colors cursor-pointer"
+                    className="min-h-[34px] px-2.5 rounded-lg text-xs font-medium text-ink-secondary hover:text-ink hover:bg-canvas transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {pickerOpen ? 'Close' : 'Change'}
                   </button>
@@ -589,7 +1003,7 @@ export const OverviewView = memo(function OverviewView({
                   onClick={() => setFocusState({ open: !focusOpen, signal: focusStartSignal })}
                   aria-expanded={focusOpen}
                   className={cn(
-                    'min-h-[34px] px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer',
+                    'min-h-[34px] px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer',
                     focusOpen
                       ? 'bg-accent text-accent-ink border-accent'
                       : 'bg-canvas text-ink-secondary border-rule hover:text-ink hover:border-rule-strong'
@@ -606,22 +1020,25 @@ export const OverviewView = memo(function OverviewView({
               </div>
             </div>
 
-            {lastCompletedTitle && !selectedTaskId ? (
+            {oneThingDoneState ? (
               <motion.div
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={DRAWER_TRANSITION}
                 className="space-y-3"
               >
-                <div className="flex items-start gap-3">
-                  <span className="mt-0.5 w-7 h-7 rounded-full bg-accent text-accent-ink flex items-center justify-center shrink-0">
-                    <Check className="w-4 h-4" />
+                <div className="flex items-start gap-3.5">
+                  <span
+                    className="mt-0.5 w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-white"
+                    style={{ backgroundColor: 'var(--forma-emerald)' }}
+                  >
+                    <AnimatedCheck checked className="w-4 h-4" />
                   </span>
                   <div className="min-w-0">
-                    <p className="font-display text-xl font-semibold text-ink">
+                    <p className="font-display text-xl font-semibold tracking-[-0.02em] text-ink">
                       One thing done.
                     </p>
-                    <p className="text-sm text-ink-secondary mt-0.5">
+                    <p className="text-sm text-ink-secondary mt-0.5 leading-relaxed">
                       “{lastCompletedTitle}” is complete. Anything else today is a bonus.
                     </p>
                   </div>
@@ -640,38 +1057,43 @@ export const OverviewView = memo(function OverviewView({
                 )}
               </motion.div>
             ) : oneThingTask ? (
-              <div className="flex items-center gap-3.5">
+              <div className="flex items-center gap-4">
                 <button
                   type="button"
                   onClick={() => handleCompleteOneThing(oneThingTask)}
                   aria-label={`Complete ${oneThingTask.title}`}
-                  className="w-8 h-8 rounded-full border-2 border-rule-strong flex items-center justify-center shrink-0 hover:bg-accent hover:text-accent-ink hover:border-accent transition-[transform,colors] active:scale-[0.88] cursor-pointer"
+                  className="w-9 h-9 rounded-full border-2 border-rule-strong flex items-center justify-center shrink-0 text-ink hover:border-[var(--forma-emerald)] hover:bg-[var(--forma-emerald-soft)] hover:text-[var(--forma-emerald)] transition-[transform,colors,border-color,background-color] duration-150 active:scale-[0.88] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--forma-cobalt)]"
                 >
-                  <AnimatedCheck checked={oneThingTask.status === 'done'} className="w-4 h-4" />
+                  <Check className="w-4 h-4 opacity-30 hover:opacity-100 transition-opacity" />
                 </button>
                 <div className="min-w-0 flex-1">
-                  <p className="font-display text-xl sm:text-2xl font-semibold tracking-[-0.02em] text-ink leading-snug">
+                  <p className="font-display text-xl sm:text-[1.6rem] font-semibold tracking-[-0.025em] text-ink leading-snug text-balance">
                     {oneThingTask.title}
                   </p>
-                  <p className="mt-1 text-xs text-ink-muted font-mono">
-                    {oneThingTask.priority}
-                    {oneThingTask.dueDate ? ` · Due ${oneThingTask.dueDate}` : ''}
+                  <p className="mt-1 text-xs text-ink-muted tabular-nums">
+                    <span>{oneThingTask.priority.charAt(0).toUpperCase() + oneThingTask.priority.slice(1)} priority</span>
+                    {oneThingTask.dueDate && (
+                      <>
+                        <span aria-hidden="true"> · </span>
+                        <span>Due {oneThingTask.dueDate}</span>
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
             ) : (
-              <form onSubmit={(e) => void handleAddOneThing(e)} className="flex items-center gap-2">
-                <Input
+              <form onSubmit={(e) => void handleAddOneThing(e)} className="flex items-center gap-2.5">
+                <input
                   value={oneThingDraft}
                   onChange={(e) => setOneThingDraft(e.target.value)}
                   placeholder="What is the one thing that matters today?"
                   aria-label="Today's one thing"
-                  className="h-12 text-sm sm:text-base rounded-xl bg-canvas flex-1"
+                  className="h-12 px-4 text-sm sm:text-base rounded-xl bg-canvas border border-rule text-ink placeholder:text-ink-muted flex-1 min-w-0 focus:outline-none focus:border-[var(--forma-cobalt-border)] focus:ring-2 focus:ring-[var(--forma-cobalt-halo)] transition-all"
                 />
                 <Button
                   type="submit"
                   disabled={!oneThingDraft.trim() || oneThingSaving}
-                  className="min-h-[48px] px-4 shrink-0"
+                  className="min-h-[48px] px-4 shrink-0 whitespace-nowrap"
                 >
                   <Plus className="w-4 h-4" />
                   Set
@@ -702,7 +1124,7 @@ export const OverviewView = memo(function OverviewView({
                               setPickerOpen(false);
                             }}
                             className={cn(
-                              'w-full min-h-[44px] px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2 text-sm transition-colors cursor-pointer',
+                              'w-full min-h-[44px] px-3.5 py-2 rounded-xl border text-left flex items-center justify-between gap-2 text-sm transition-colors cursor-pointer',
                               active
                                 ? 'bg-accent text-accent-ink border-accent'
                                 : 'bg-canvas text-ink border-rule hover:border-rule-strong'
@@ -737,7 +1159,7 @@ export const OverviewView = memo(function OverviewView({
                   className="overflow-hidden"
                 >
                   <InlineFocusDrawer
-                    ownerId={ownerId}
+                    ownerId={safeOwnerId}
                     todayIso={todayIso}
                     externalStartSignal={focusStartSignal}
                     onFocusStarted={handleFocusStartedCallback}
@@ -745,17 +1167,20 @@ export const OverviewView = memo(function OverviewView({
                 </motion.div>
               )}
             </AnimatePresence>
-          </RoomCard>
+          </section>
         </div>
       </div>
 
-      {/* BLOCK 2: Daily Tiny Habits */}
+      {/* 3. Daily Tiny Habits with 7-Day Rhythm Dot Trails */}
       {habitsEnabled && (
         <div data-tour="overview-habits">
-          <RoomCard className="p-6 sm:p-7 space-y-4">
+          <section
+            aria-label="Daily Tiny Habits"
+            className="rounded-[26px] border border-rule bg-surface p-6 sm:p-7 space-y-4"
+          >
             <div className="flex items-center justify-between gap-3">
               <div className="space-y-0.5">
-                <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-ink-muted">
+                <p className="text-xs font-medium text-ink-muted">
                   Daily Tiny Habits
                 </p>
                 <p className="text-sm text-ink-secondary tabular-nums">
@@ -766,12 +1191,12 @@ export const OverviewView = memo(function OverviewView({
               </div>
               <div className="flex items-center gap-3 shrink-0">
                 {visibleHabits.length > 0 && (
-                  <MiniRing percent={habitsPct} size={46} stroke={4.5} />
+                  <MiniRing percent={habitsPct} size={44} stroke={4} />
                 )}
                 <button
                   type="button"
                   onClick={() => onNavigate('habits')}
-                  className="min-h-[34px] inline-flex items-center gap-1 text-xs font-medium text-ink-muted hover:text-ink transition-colors cursor-pointer"
+                  className="min-h-[34px] inline-flex items-center gap-1 text-xs font-medium text-ink-muted hover:text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Habits <ArrowUpRight className="w-3.5 h-3.5" />
                 </button>
@@ -779,7 +1204,7 @@ export const OverviewView = memo(function OverviewView({
             </div>
 
             {visibleHabits.length === 0 ? (
-              <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-canvas border border-rule px-4">
+              <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-canvas/70 border border-rule px-4">
                 <p className="text-sm text-ink-secondary">
                   Add one tiny habit small enough for a tired day.
                 </p>
@@ -787,65 +1212,88 @@ export const OverviewView = memo(function OverviewView({
                   variant="outline"
                   size="sm"
                   onClick={() => onNavigate('habits')}
-                  className="min-h-[44px] px-4 shrink-0"
+                  className="min-h-[44px] px-4 shrink-0 whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Add habit
                 </Button>
               </div>
             ) : (
-              <ul className="space-y-2">
+              <ul className="divide-y divide-rule">
                 {visibleHabits.map((h) => {
                   const doneDates = h.completedDates ?? [];
                   const done = doneDates.includes(todayIso);
-                  const weekCount = countLast7Days(doneDates, todayIso);
+                  const rhythmDots = buildHabit7DayRhythm(h, todayIso);
+                  const done7 = rhythmDots.filter((d) => d.state === 'done').length;
                   const missedYesterday =
                     !done &&
                     !doneDates.includes(yesterdayIso) &&
                     doneDates.some((d) => d < yesterdayIso);
 
                   return (
-                    <li key={h.id}>
+                    <li key={h.id} className="first:pt-0 last:pb-0 py-1.5">
                       <button
                         type="button"
                         onClick={() => void onToggleHabitToday(h.id, todayIso)}
+                        aria-label={`${h.title}, ${done ? 'completed today' : 'not completed today'}, ${done7} of 7 days`}
                         className={cn(
-                          'w-full min-h-[56px] rounded-xl border px-4 py-3 flex items-center justify-between gap-3 text-left transition-[transform,colors] duration-150 active:scale-[0.985] cursor-pointer',
+                          'w-full min-h-[60px] rounded-2xl px-3.5 py-3 flex items-center justify-between gap-3 text-left transition-[transform,colors,background-color] duration-150 active:scale-[0.988] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--forma-cobalt)]',
                           done
-                            ? 'bg-accent text-accent-ink border-accent'
-                            : 'bg-canvas text-ink border-rule hover:border-rule-strong'
+                            ? 'bg-[var(--forma-emerald-soft)] hover:brightness-[0.98]'
+                            : 'hover:bg-canvas/80'
                         )}
                       >
-                        <span className="flex items-center gap-3 min-w-0">
+                        <span className="flex items-center gap-3.5 min-w-0">
                           <span
                             className={cn(
-                              'w-6 h-6 rounded-md border flex items-center justify-center shrink-0 transition-colors',
-                              done ? 'border-accent-ink/60 bg-accent-ink/15' : 'border-rule-strong'
+                              'w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 transition-[colors,background-color,border-color] duration-150',
+                              done
+                                ? 'text-white border-transparent'
+                                : 'border-rule-strong bg-surface'
                             )}
+                            style={done ? { backgroundColor: 'var(--forma-emerald)' } : undefined}
                           >
                             <AnimatedCheck checked={done} className="w-3.5 h-3.5" />
                           </span>
                           <span className="min-w-0">
-                            <span className="block text-sm font-medium truncate">{h.title}</span>
-                            {h.cue && (
-                              <span
-                                className={cn(
-                                  'block text-xs truncate mt-0.5',
-                                  done ? 'opacity-75' : 'text-ink-muted'
-                                )}
-                              >
-                                {h.cue}
-                              </span>
-                            )}
+                            <span className="block text-sm font-medium text-ink truncate">
+                              {h.title}
+                            </span>
+                            <span className="block text-xs text-ink-muted truncate mt-0.5">
+                              {missedYesterday ? 'Never miss twice' : h.cue || `${done7} of 7 days`}
+                            </span>
                           </span>
                         </span>
-                        <span
-                          className={cn(
-                            'shrink-0 font-mono text-[11px] tabular-nums',
-                            done ? 'opacity-85' : 'text-ink-muted'
-                          )}
-                        >
-                          {missedYesterday ? 'Never miss twice' : `${weekCount}/7 days`}
+
+                        {/* 7-Day Mini-Rhythm Dot Trail */}
+                        <span className="flex flex-col items-end gap-1 shrink-0">
+                          <span
+                            className="inline-flex items-center gap-1.5"
+                            aria-hidden="true"
+                          >
+                            {rhythmDots.map((dot) => (
+                              <span
+                                key={dot.isoDate}
+                                title={`${dot.shortDay}: ${dot.state === 'done' ? 'Done' : 'Open'}`}
+                                className={cn(
+                                  'w-2 h-2 rounded-full transition-[transform,background-color,border-color] duration-150',
+                                  dot.state === 'done'
+                                    ? 'scale-100'
+                                    : dot.isToday
+                                    ? 'bg-transparent border border-[var(--forma-cobalt)]'
+                                    : 'bg-surface-muted'
+                                )}
+                                style={
+                                  dot.state === 'done'
+                                    ? { backgroundColor: 'var(--forma-emerald)' }
+                                    : undefined
+                                }
+                              />
+                            ))}
+                          </span>
+                          <span className="font-mono text-[10px] text-ink-muted tabular-nums">
+                            {done7}/7
+                          </span>
                         </span>
                       </button>
                     </li>
@@ -856,16 +1304,15 @@ export const OverviewView = memo(function OverviewView({
 
             <AnimatePresence initial={false}>
               {allHabitsDone && (
-                <motion.div
-                  initial={{ opacity: 0, y: 4 }}
+                <motion.p
+                  initial={{ opacity: 0, y: 3 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
+                  exit={{ opacity: 0, y: -3 }}
                   transition={DRAWER_TRANSITION}
-                  className="rounded-xl bg-surface-muted/75 border border-rule px-4 py-3 text-sm text-ink-secondary"
+                  className="pt-3 border-t border-rule text-xs sm:text-sm text-ink-secondary"
                 >
-                  <span className="font-semibold text-ink">Day Complete.</span>{' '}
-                  Every habit logged today — rest well and see you tomorrow.
-                </motion.div>
+                  <span className="font-semibold text-ink">Day complete.</span> Every habit logged today — rest well and see you tomorrow.
+                </motion.p>
               )}
             </AnimatePresence>
 
@@ -874,53 +1321,226 @@ export const OverviewView = memo(function OverviewView({
                 {goodHabits.length - 1} other habit{goodHabits.length - 1 === 1 ? '' : 's'} resting quietly today.
               </p>
             )}
-          </RoomCard>
+          </section>
         </div>
       )}
 
-      {/* BLOCK 3: Zero-Friction Quick Capture */}
-      <RoomCard className="p-5 sm:p-6">
-        <form onSubmit={(e) => void handleQuickCapture(e)} className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <label
-              htmlFor="today-quick-capture"
-              className="font-mono text-[11px] uppercase tracking-[0.12em] text-ink-muted"
-            >
-              Quick Capture
-            </label>
-            <AnimatePresence>
-              {captureSavedMsg && (
-                <motion.span
-                  initial={{ opacity: 0, y: 2 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0 }}
-                  className="text-xs font-medium text-ink"
+      {/* 4. 7-Day Gym Split Visual Strip (when Gym is enabled) */}
+      {healthEnabled && (
+        <section
+          aria-label="Weekly Gym split timeline"
+          className="rounded-[26px] border border-rule bg-surface p-5 sm:p-6 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <span
+                className={cn(
+                  'w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 transition-colors duration-150',
+                  todayWorkoutStatus === 'done'
+                    ? 'text-white border-transparent'
+                    : todayWorkoutStatus === 'rest' || todayWorkoutSchedule.isRest
+                    ? 'bg-canvas text-ink-secondary border-rule'
+                    : 'bg-[var(--forma-cobalt-soft)] text-[var(--forma-cobalt)] border-[var(--forma-cobalt-border)]'
+                )}
+                style={
+                  todayWorkoutStatus === 'done'
+                    ? { backgroundColor: 'var(--forma-emerald)' }
+                    : undefined
+                }
+              >
+                {todayWorkoutStatus === 'done' ? (
+                  <AnimatedCheck checked className="w-4 h-4" />
+                ) : todayWorkoutStatus === 'rest' || todayWorkoutSchedule.isRest ? (
+                  <Shield className="w-4 h-4" />
+                ) : (
+                  <Dumbbell className="w-4 h-4" />
+                )}
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-ink truncate">
+                  Today: {formatSessionLabel(todayWorkoutSchedule)}
+                </p>
+                <p className="text-xs text-ink-muted leading-tight mt-0.5">
+                  {todayWorkoutStatus === 'done'
+                    ? 'Session locked in.'
+                    : todayWorkoutStatus === 'rest'
+                    ? 'Rest protected.'
+                    : todayWorkoutStatus === 'missed'
+                    ? 'Missed — shift split in Gym.'
+                    : todayWorkoutSchedule.isRest
+                    ? 'Recovery keeps your streak intact.'
+                    : 'One tap to log today.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleToggleTodayWorkout('done')}
+                className={cn(
+                  'min-h-[38px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-[transform,colors,background-color,border-color] duration-150 active:scale-[0.97] cursor-pointer',
+                  todayWorkoutStatus === 'done'
+                    ? 'text-white border-transparent'
+                    : 'bg-canvas text-ink border-rule hover:border-rule-strong'
+                )}
+                style={
+                  todayWorkoutStatus === 'done'
+                    ? { backgroundColor: 'var(--forma-emerald)' }
+                    : undefined
+                }
+              >
+                <Check className="w-3.5 h-3.5" />
+                Done
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleTodayWorkout('rest')}
+                className={cn(
+                  'min-h-[38px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-[transform,colors] duration-150 active:scale-[0.97] cursor-pointer',
+                  todayWorkoutStatus === 'rest'
+                    ? 'bg-accent text-accent-ink border-accent'
+                    : 'bg-canvas text-ink-secondary border-rule hover:text-ink hover:border-rule-strong'
+                )}
+              >
+                <Shield className="w-3.5 h-3.5" />
+                Rest
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('health')}
+                aria-label="Open Gym & Training"
+                className="min-h-[38px] px-2.5 rounded-xl text-xs font-medium text-ink-muted hover:text-ink hover:bg-canvas inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              >
+                Gym
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Mon–Sun Split Pill Timeline */}
+          <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+            {weekSlots.map((slot) => {
+              const plan = gymState.split[slot.weekday];
+              const log = gymState.logs[slot.isoDate];
+              const isToday = slot.isoDate === todayIso;
+              const isDone = log?.status === 'done';
+              const isRestState = log?.status === 'rest' || (!log && plan.isRest);
+              const isMissed = log?.status === 'missed';
+              const shortLabel = plan.isRest ? 'Rest' : plan.label.split(' ')[0];
+
+              const handlePillClick = () => {
+                if (isToday) {
+                  handleToggleTodayWorkout(plan.isRest ? 'rest' : 'done');
+                } else {
+                  onNavigate('health');
+                }
+              };
+
+              return (
+                <button
+                  key={slot.isoDate}
+                  type="button"
+                  onClick={handlePillClick}
+                  title={
+                    isToday
+                      ? `Log ${formatSessionLabel(plan)} for today`
+                      : `${slot.shortDay}: ${formatSessionLabel(plan)} — open Gym`
+                  }
+                  aria-label={`${slot.shortDay}: ${isDone ? 'completed' : isRestState ? 'rest day' : isMissed ? 'missed' : formatSessionLabel(plan)}${isToday ? ' (today)' : ''}`}
+                  className={cn(
+                    'min-h-[58px] rounded-2xl border px-1 py-2 flex flex-col items-center justify-center gap-1 text-center transition-[transform,border-color,background-color,box-shadow] duration-150 active:scale-[0.96] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--forma-cobalt)]',
+                    isDone
+                      ? 'border-[var(--forma-emerald-border)] bg-[var(--forma-emerald-soft)] text-ink'
+                      : isToday
+                      ? 'bg-[var(--forma-cobalt-soft)] border-[var(--forma-cobalt-border)] text-ink shadow-[0_0_0_1px_var(--forma-cobalt-border)]'
+                      : isRestState
+                      ? 'bg-canvas/60 border-rule text-ink-muted hover:border-rule-strong'
+                      : isMissed
+                      ? 'bg-surface-muted/70 border-rule text-ink-muted hover:border-rule-strong'
+                      : 'bg-surface border-rule text-ink-secondary hover:border-rule-strong'
+                  )}
                 >
-                  {captureSavedMsg}
-                </motion.span>
-              )}
-            </AnimatePresence>
+                  <span className="font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-ink-muted">
+                    {slot.shortDay.slice(0, 1)}
+                  </span>
+                  <span className="flex items-center justify-center h-4">
+                    {isDone ? (
+                      <Check
+                        className="w-3.5 h-3.5"
+                        style={{ color: 'var(--forma-emerald)' }}
+                      />
+                    ) : isRestState ? (
+                      <Shield className="w-3 h-3 opacity-70" />
+                    ) : (
+                      <span
+                        className={cn(
+                          'text-[10px] font-medium truncate max-w-[44px] sm:max-w-[68px]',
+                          isToday ? 'text-[var(--forma-cobalt)]' : 'text-ink-secondary'
+                        )}
+                      >
+                        {shortLabel}
+                      </span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
           </div>
-          <div className="flex items-center gap-2">
-            <Input
-              id="today-quick-capture"
-              value={captureDraft}
-              onChange={(e) => setCaptureDraft(e.target.value)}
-              placeholder="Dump a thought, task, or note…"
-              className="h-12 text-sm rounded-xl bg-canvas flex-1"
-            />
-            <Button
-              type="submit"
-              disabled={!captureDraft.trim() || captureSaving}
-              aria-label="Save to Inbox"
-              className="min-h-[48px] px-4 shrink-0"
-            >
-              <ArrowRight className="w-4 h-4" />
-              Save
-            </Button>
-          </div>
-        </form>
-      </RoomCard>
+        </section>
+      )}
+
+      {/* 5. Floating-Feel Zero-Friction Quick Capture Command Bar */}
+      <form
+        onSubmit={(e) => void handleQuickCapture(e)}
+        aria-label="Quick capture"
+        className="forma-float-shadow forma-command-halo rounded-2xl border border-rule bg-surface px-3.5 sm:px-4 py-2.5 transition-[border-color,box-shadow] duration-150"
+      >
+        <div className="flex items-center gap-2.5">
+          <input
+            id="today-quick-capture"
+            value={captureDraft}
+            onChange={(e) => setCaptureDraft(e.target.value)}
+            placeholder="Capture a thought, task, or note…"
+            aria-label="Quick capture"
+            className="h-11 bg-transparent text-sm text-ink placeholder:text-ink-muted flex-1 min-w-0 focus:outline-none"
+          />
+
+          <AnimatePresence>
+            {captureSavedMsg ? (
+              <motion.span
+                key="saved"
+                initial={{ opacity: 0, y: 2 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                className="text-xs font-medium whitespace-nowrap shrink-0"
+                style={{ color: 'var(--forma-emerald)' }}
+              >
+                {captureSavedMsg}
+              </motion.span>
+            ) : (
+              <span
+                key="hint"
+                aria-hidden="true"
+                className="hidden sm:inline-flex items-center gap-1 font-mono text-[10px] text-ink-muted whitespace-nowrap shrink-0 px-1.5"
+              >
+                <CornerDownLeft className="w-3 h-3" />
+                Enter
+              </span>
+            )}
+          </AnimatePresence>
+
+          <Button
+            type="submit"
+            disabled={!captureDraft.trim() || captureSaving}
+            aria-label="Save to Inbox"
+            className="min-h-[42px] px-4 rounded-xl shrink-0 whitespace-nowrap"
+          >
+            <ArrowRight className="w-4 h-4" />
+            Save
+          </Button>
+        </div>
+      </form>
     </div>
   );
 });

@@ -60,6 +60,7 @@ import {
   resolveEffectiveOnboardingState,
   writeLocalOnboardingState,
 } from './core/onboarding';
+import { writeSavedThirtyDayGoal } from './core/todayMomentum';
 import { isHabitMilestoneCount, pickFeedbackMessage } from './core/feedback';
 import { computeHabitStreak } from './core/osEngine';
 import { useOrynWorkspace } from './hooks/useOrynWorkspace';
@@ -1088,6 +1089,7 @@ function FormaOrynApp() {
         summary: '',
       });
       if (payload.focusGoal.trim()) {
+        writeSavedThirtyDayGoal(effectiveUid, payload.focusGoal.trim());
         await handleQuickCreateTask(payload.focusGoal.trim(), 'high');
       }
       for (const h of payload.tinyHabits) {
@@ -1100,7 +1102,7 @@ function FormaOrynApp() {
       setActiveView('command');
       pushToast(cleanName ? `Welcome, ${cleanName}. Your day is ready.` : 'Your day is ready.', 'positive');
     },
-    [os, persistEnvironmentPatch, handleQuickCreateTask, handleQuickCreateHabit, pushToast]
+    [os, effectiveUid, persistEnvironmentPatch, handleQuickCreateTask, handleQuickCreateHabit, pushToast]
   );
 
   const handleQuickCreateNote = useCallback(
@@ -1752,7 +1754,7 @@ function FormaOrynApp() {
   const growthSubnav = useMemo<SubnavItem[]>(() => {
     const items: SubnavItem[] = [];
     if (isCapabilityEnabled(environmentConfig, 'habits')) items.push({ id: 'habits', label: 'Habits' });
-    if (isCapabilityEnabled(environmentConfig, 'health')) items.push({ id: 'health', label: 'Health' });
+    if (isCapabilityEnabled(environmentConfig, 'health')) items.push({ id: 'health', label: 'Gym' });
     items.push({ id: 'reset', label: 'Weekly Review' });
     return items;
   }, [environmentConfig]);
@@ -1990,6 +1992,7 @@ function FormaOrynApp() {
 
               {(activeView === 'habits' || activeView === 'health') && (
                 <HabitsHealthView
+                  ownerId={effectiveUid}
                   activeTab={activeView}
                   onChangeTab={handleSelectView}
                   hideTabs
@@ -2097,6 +2100,7 @@ function FormaOrynApp() {
                   habits={os.habits}
                   events={os.events}
                   userLifeProfile={environmentConfig.userLifeProfile}
+                  gymEnabled={isCapabilityEnabled(environmentConfig, 'health')}
                   onOpenArchitect={() => handleOpenArchitect('customise')}
                 />
               )}

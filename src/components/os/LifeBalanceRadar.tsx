@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { motion } from 'framer-motion';
 
 export interface LifeBalanceDatum {
   area: string;
@@ -61,7 +62,7 @@ export function LifeBalanceRadar({ data }: { data: LifeBalanceDatum[] }) {
   const activePoint = hoveredIdx !== null ? points[hoveredIdx] ?? null : null;
 
   return (
-    <div className="relative w-full h-[220px] select-none" data-testid="overview-area-radar">
+    <div className="relative w-full h-[228px] select-none" data-testid="overview-area-radar">
       <svg
         viewBox="0 0 360 228"
         className="w-full h-full overflow-visible"
@@ -84,6 +85,7 @@ export function LifeBalanceRadar({ data }: { data: LifeBalanceDatum[] }) {
               stroke="var(--forma-rule-strong)"
               strokeDasharray="3 3"
               strokeWidth={1}
+              opacity={0.75}
             />
           );
         })}
@@ -96,8 +98,9 @@ export function LifeBalanceRadar({ data }: { data: LifeBalanceDatum[] }) {
               y1={CY}
               x2={p.ox.toFixed(1)}
               y2={p.oy.toFixed(1)}
-              stroke="var(--forma-rule)"
-              strokeWidth={1}
+              stroke={hoveredIdx === idx ? 'var(--forma-chart-1)' : 'var(--forma-rule)'}
+              strokeWidth={hoveredIdx === idx ? 1.4 : 1}
+              className="transition-[stroke,stroke-width] duration-150"
             />
             <text
               x={p.lx.toFixed(1)}
@@ -107,15 +110,19 @@ export function LifeBalanceRadar({ data }: { data: LifeBalanceDatum[] }) {
               fontSize="9.5"
               fontWeight={hoveredIdx === idx ? 600 : 400}
               style={{ fontFamily: 'var(--font-sans)' }}
+              className="transition-colors duration-150"
             >
               {shortAreaLabel(p.area)}
             </text>
           </g>
         ))}
 
-        {/* Score polygon */}
-        <polygon
-          points={polygonPoints}
+        {/* Smoothly animated score polygon */}
+        <motion.polygon
+          initial={{ opacity: 0, scale: 0.92 }}
+          animate={{ points: polygonPoints, opacity: 1, scale: 1 }}
+          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+          style={{ transformOrigin: `${CX}px ${CY}px` }}
           fill="var(--forma-chart-1)"
           fillOpacity={0.22}
           stroke="var(--forma-chart-1)"
@@ -138,14 +145,28 @@ export function LifeBalanceRadar({ data }: { data: LifeBalanceDatum[] }) {
               onFocus={() => setHoveredIdx(idx)}
               onBlur={() => setHoveredIdx((curr) => (curr === idx ? null : curr))}
             >
-              <circle cx={p.vx} cy={p.vy} r={12} fill="transparent" />
-              <circle
+              <circle cx={p.vx} cy={p.vy} r={14} fill="transparent" />
+              <motion.circle
                 cx={p.vx}
                 cy={p.vy}
-                r={isHovered ? 4.5 : 2.75}
+                initial={false}
+                animate={{ scale: isHovered ? 1 : 0, opacity: isHovered ? 0.35 : 0 }}
+                transition={{ duration: 0.16 }}
+                r={9}
+                fill="var(--forma-chart-1)"
+                style={{ transformOrigin: `${p.vx}px ${p.vy}px` }}
+              />
+              <motion.circle
+                cx={p.vx}
+                cy={p.vy}
+                initial={false}
+                animate={{ scale: isHovered ? 1.45 : 1 }}
+                transition={{ duration: 0.16 }}
+                r={3}
                 fill="var(--forma-chart-1)"
                 stroke="var(--forma-surface)"
                 strokeWidth={1.5}
+                style={{ transformOrigin: `${p.vx}px ${p.vy}px` }}
               />
             </g>
           );
@@ -153,9 +174,12 @@ export function LifeBalanceRadar({ data }: { data: LifeBalanceDatum[] }) {
       </svg>
 
       {activePoint && (
-        <div
+        <motion.div
           role="status"
-          className="pointer-events-none absolute top-2 right-2 rounded-[14px] border px-3 py-1.5 text-xs shadow-sm"
+          initial={{ opacity: 0, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.15 }}
+          className="pointer-events-none absolute top-1 right-1 rounded-xl border px-3 py-1.5 text-xs forma-float-shadow"
           style={{
             backgroundColor: 'var(--forma-invert-bg)',
             borderColor: 'var(--forma-invert-rule)',
@@ -163,8 +187,8 @@ export function LifeBalanceRadar({ data }: { data: LifeBalanceDatum[] }) {
           }}
         >
           <span className="font-medium">{activePoint.area}</span>
-          <span className="ml-2 font-mono tabular-nums">{activePoint.score}</span>
-        </div>
+          <span className="ml-2 font-mono tabular-nums">{activePoint.score}%</span>
+        </motion.div>
       )}
     </div>
   );

@@ -57,7 +57,7 @@ export const PRIMARY_DESTINATIONS: PrimaryDestinationMeta[] = [
     label: 'Growth',
     shortLabel: 'Growth',
     defaultView: 'habits',
-    summary: 'Habits, routines, health tracking, and calm weekly reflection.',
+    summary: 'Habits, gym training, and calm weekly reflection.',
   },
 ];
 
@@ -80,9 +80,9 @@ export const CAPABILITY_CATALOG: CapabilityMeta[] = [
   },
   {
     id: 'health',
-    label: 'Health & Training',
+    label: 'Gym & Training',
     destination: 'growth',
-    description: 'Log workouts, sleep, energy, and personal wellbeing entries inside Growth.',
+    description: '7-day workout split builder, 1-tap session logging, and training adherence inside Growth.',
     view: 'health',
   },
   {

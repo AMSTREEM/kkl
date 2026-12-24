@@ -27,6 +27,7 @@ import {
 } from '../../core/smartCapture';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
+import { TactileSelect } from '../ui/tactile-select';
 import {
   Dialog,
   DialogContent,
@@ -284,28 +285,28 @@ export function UnifiedCaptureDialog({
                 <div className="grid grid-cols-2 gap-2">
                   <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Date" />
                   {kind === 'task' ? (
-                    <select
+                    <TactileSelect
                       value={priority}
-                      onChange={(e) => setPriority(e.target.value as TaskPriority)}
-                      className="h-10 rounded-full border border-input bg-surface px-3 text-xs text-ink"
-                      aria-label="Priority"
-                    >
-                      <option value="now">Now</option>
-                      <option value="high">High</option>
-                      <option value="normal">Normal</option>
-                      <option value="quick">Quick</option>
-                    </select>
+                      onValueChange={(next) => setPriority(next as TaskPriority)}
+                      ariaLabel="Priority"
+                      options={[
+                        { value: 'now', label: 'Now' },
+                        { value: 'high', label: 'High' },
+                        { value: 'normal', label: 'Normal' },
+                        { value: 'quick', label: 'Quick' },
+                      ]}
+                    />
                   ) : (
-                    <select
+                    <TactileSelect
                       value={domain}
-                      onChange={(e) => setDomain(e.target.value as DomainType)}
-                      className="h-10 rounded-full border border-input bg-surface px-3 text-xs text-ink"
-                      aria-label="Domain"
-                    >
-                      <option value="life">Life</option>
-                      <option value="student">Academics</option>
-                      <option value="agency">Agency</option>
-                    </select>
+                      onValueChange={(next) => setDomain(next as DomainType)}
+                      ariaLabel="Domain"
+                      options={[
+                        { value: 'life', label: 'Life' },
+                        { value: 'student', label: 'Academics' },
+                        { value: 'agency', label: 'Agency' },
+                      ]}
+                    />
                   )}
                 </div>
               )}
@@ -319,13 +320,18 @@ export function UnifiedCaptureDialog({
           </p>
         )}
 
-        <DialogFooter className="mt-5">
-          <Button variant="ghost" onClick={onClose} disabled={saving}>
-            Cancel
-          </Button>
-          <Button onClick={() => void handleSave()} disabled={!title.trim() || saving}>
-            {saving ? 'Saving…' : `Save to ${getCaptureKindLabel(kind)}`}
-          </Button>
+        <DialogFooter className="mt-5 sm:justify-between items-center gap-2">
+          <p className="hidden sm:inline font-mono text-[10px] text-ink-muted">
+            Enter to save · Esc to close
+          </p>
+          <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+            <Button variant="ghost" onClick={onClose} disabled={saving}>
+              Cancel
+            </Button>
+            <Button onClick={() => void handleSave()} disabled={!title.trim() || saving}>
+              {saving ? 'Saving…' : `Save to ${getCaptureKindLabel(kind)}`}
+            </Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -345,7 +351,7 @@ const PALETTE_VIEWS: SearchViewItem[] = [
   { id: 'student', label: 'Academics & GPA', destination: 'Knowledge', moduleId: 'academics', capability: 'academics', keywords: 'courses grades exams study' },
   { id: 'create', label: 'Create Studio', destination: 'Create', keywords: 'draft writing publish creative' },
   { id: 'habits', label: 'Habits & Routines', destination: 'Growth', capability: 'habits', keywords: 'streaks daily check-in' },
-  { id: 'health', label: 'Health & Training', destination: 'Growth', capability: 'health', keywords: 'workout sleep recovery' },
+  { id: 'health', label: 'Gym & Training', destination: 'Growth', capability: 'health', keywords: 'gym workout split training lifts cardio recovery' },
   { id: 'reset', label: 'Weekly Review', destination: 'Growth', keywords: 'reset reflection summary' },
   { id: 'settings', label: 'Settings', destination: 'System', keywords: 'modules theme export backup preferences' },
 ];

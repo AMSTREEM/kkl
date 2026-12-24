@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AnimatePresence,
   motion,
   MotionValue,
   useMotionValue,
@@ -450,29 +451,47 @@ export function SpringProgressBar({
 }
 
 /**
- * Tactile SVG checkmark that draws its stroke smoothly via CSS transition when toggled on.
+ * Tactile SVG checkmark that draws its stroke smoothly and emits a subtle
+ * compositor-only confirmation pulse ripple when toggled on.
  */
 export function AnimatedCheck({
   checked,
   className = 'w-3 h-3',
+  ripple = true,
 }: {
   checked: boolean;
   className?: string;
+  ripple?: boolean;
 }) {
   return (
-    <svg viewBox="0 0 16 16" fill="none" className={className} aria-hidden="true">
-      <path
-        d="M3.2 8.4L6.4 11.6L12.8 4.8"
-        stroke="currentColor"
-        strokeWidth="2.1"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeDasharray={16}
-        strokeDashoffset={checked ? 0 : 16}
-        style={{ opacity: checked ? 1 : 0 }}
-        className="transition-[stroke-dashoffset,opacity] duration-150 ease-out"
-      />
-    </svg>
+    <span className={cn('relative inline-flex items-center justify-center', className)}>
+      <AnimatePresence>
+        {ripple && checked && (
+          <motion.span
+            key="pulse"
+            aria-hidden="true"
+            initial={{ scale: 0.75, opacity: 0.55 }}
+            animate={{ scale: 2.2, opacity: 0 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.24, ease: MOTION_EASE }}
+            className="pointer-events-none absolute inset-0 rounded-full border border-emerald-500/70 dark:border-accent"
+          />
+        )}
+      </AnimatePresence>
+      <svg viewBox="0 0 16 16" fill="none" className="w-full h-full" aria-hidden="true">
+        <path
+          d="M3.2 8.4L6.4 11.6L12.8 4.8"
+          stroke="currentColor"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeDasharray={16}
+          strokeDashoffset={checked ? 0 : 16}
+          style={{ opacity: checked ? 1 : 0 }}
+          className="transition-[stroke-dashoffset,opacity] duration-150 ease-out"
+        />
+      </svg>
+    </span>
   );
 }
 

@@ -755,3 +755,209 @@ export function MiniConstellation({
     </div>
   );
 }
+
+export interface HabitHeatmap30Cell {
+  isoDate: string;
+  label: string;
+  doneCount: number;
+  totalHabits: number;
+  level: 0 | 1 | 2 | 3 | 4;
+}
+
+/**
+ * 30-day Habit Consistency Heatmap grid in slate-cobalt OKLCH intensity tiers.
+ */
+export interface HeatmapLegendItem {
+  level: HabitHeatmap30Cell['level'];
+  label: string;
+}
+
+export function HabitConsistencyHeatmap30({
+  cells,
+  formatCellLabel,
+  defaultCaption = 'Last 30 days · hover any day',
+  legendItems,
+}: {
+  cells: HabitHeatmap30Cell[];
+  formatCellLabel?: (cell: HabitHeatmap30Cell) => string;
+  defaultCaption?: string;
+  legendItems?: HeatmapLegendItem[];
+}) {
+  const [hovered, setHovered] = useState<HabitHeatmap30Cell | null>(null);
+
+  const colorByLevel: Record<HabitHeatmap30Cell['level'], string> = {
+    0: 'var(--forma-surface-muted)',
+    1: 'var(--forma-chart-4)',
+    2: 'var(--forma-chart-3)',
+    3: 'var(--forma-chart-2)',
+    4: 'var(--forma-chart-1)',
+  };
+
+  const describeCell = (cell: HabitHeatmap30Cell) =>
+    formatCellLabel
+      ? formatCellLabel(cell)
+      : `${cell.label} · ${cell.doneCount}/${cell.totalHabits} habits`;
+
+  return (
+    <div className="space-y-4" data-testid="habit-heatmap-30">
+      <div className="grid grid-cols-10 gap-1.5 sm:gap-2">
+        {cells.map((cell, idx) => {
+          const isHovered = hovered?.isoDate === cell.isoDate;
+          return (
+            <motion.button
+              key={cell.isoDate}
+              type="button"
+              aria-label={describeCell(cell)}
+              onMouseEnter={() => setHovered(cell)}
+              onMouseLeave={() => setHovered(null)}
+              onFocus={() => setHovered(cell)}
+              onBlur={() => setHovered(null)}
+              initial={{ scale: 0.72, opacity: 0 }}
+              animate={{ scale: isHovered ? 1.12 : 1, opacity: 1 }}
+              transition={{
+                scale: { duration: 0.14, ease: MOTION_EASE },
+                opacity: { duration: 0.2, delay: Math.min(idx * 0.005, 0.14) },
+              }}
+              style={{ backgroundColor: colorByLevel[cell.level] }}
+              className="aspect-square w-full rounded-lg cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+            />
+          );
+        })}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-rule text-[11px] font-mono tabular-nums">
+        <span className="text-ink-secondary min-h-[1rem]">
+          {hovered ? describeCell(hovered) : defaultCaption}
+        </span>
+        {legendItems ? (
+          <div className="inline-flex flex-wrap items-center gap-2.5 text-ink-muted">
+            {legendItems.map((item) => (
+              <span key={item.label} className="inline-flex items-center gap-1">
+                <span
+                  className="w-2.5 h-2.5 rounded-[4px]"
+                  style={{ backgroundColor: colorByLevel[item.level] }}
+                  aria-hidden="true"
+                />
+                {item.label}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <div className="inline-flex items-center gap-1.5 text-ink-muted">
+            <span>Less</span>
+            {([0, 1, 2, 3, 4] as const).map((lvl) => (
+              <span
+                key={lvl}
+                className="w-2.5 h-2.5 rounded-[4px]"
+                style={{ backgroundColor: colorByLevel[lvl] }}
+                aria-hidden="true"
+              />
+            ))}
+            <span>More</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export interface FocusHoursBarDatum {
+  isoDate: string;
+  label: string;
+  focusHours: number;
+  scheduledHours: number;
+  totalHours: number;
+  focusMinutes: number;
+  scheduledMinutes: number;
+}
+
+/**
+ * 7-day Focus Hours bar chart combining saved focus timer logs and scheduled calendar blocks.
+ */
+export function WeeklyFocusHoursChart({ data }: { data: FocusHoursBarDatum[] }) {
+  const hasAny = data.some((d) => d.totalHours > 0);
+
+  if (!hasAny) {
+    return (
+      <div className="h-[200px] flex items-center justify-center text-xs text-ink-muted text-center px-6 leading-relaxed">
+        Complete a focus session or block time on Calendar to see your 7-day hours here.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2.5" data-testid="weekly-focus-hours-chart">
+      <div className="w-full h-[196px]">
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={data} margin={{ top: 8, right: 8, left: -22, bottom: 0 }}>
+            <defs>
+              <linearGradient id="formaFocusGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--forma-chart-1)" stopOpacity={1} />
+                <stop offset="100%" stopColor="var(--forma-chart-2)" stopOpacity={0.85} />
+              </linearGradient>
+              <linearGradient id="formaSchedGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--forma-chart-3)" stopOpacity={0.85} />
+                <stop offset="100%" stopColor="var(--forma-chart-4)" stopOpacity={0.65} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid strokeDasharray="2 5" vertical={false} stroke="var(--forma-rule-strong)" opacity={0.45} />
+            <XAxis
+              dataKey="label"
+              axisLine={false}
+              tickLine={false}
+              tick={{ fontSize: 11, fill: 'var(--forma-ink-muted)', fontFamily: 'var(--font-mono)' }}
+            />
+            <YAxis
+              axisLine={false}
+              tickLine={false}
+              tickFormatter={(v) => `${v}h`}
+              tick={{ fontSize: 11, fill: 'var(--forma-ink-muted)', fontFamily: 'var(--font-mono)' }}
+            />
+            <Tooltip
+              contentStyle={TOOLTIP_STYLE}
+              cursor={{ fill: 'var(--forma-surface-muted)', radius: 8 }}
+              itemStyle={{ color: 'var(--forma-invert-ink)', fontWeight: 500, fontFamily: 'var(--font-mono)' }}
+              labelStyle={{
+                color: 'var(--forma-invert-muted)',
+                fontSize: 10,
+                marginBottom: 4,
+                fontFamily: 'var(--font-mono)',
+              }}
+              formatter={(value, name) => [`${Number(value).toFixed(1)}h`, name === 'focusHours' ? 'Focus timer' : 'Scheduled']}
+            />
+            <Bar
+              dataKey="focusHours"
+              stackId="hours"
+              fill="url(#formaFocusGrad)"
+              radius={[0, 0, 6, 6]}
+              maxBarSize={32}
+              isAnimationActive
+              animationDuration={240}
+            />
+            <Bar
+              dataKey="scheduledHours"
+              stackId="hours"
+              fill="url(#formaSchedGrad)"
+              radius={[6, 6, 0, 0]}
+              maxBarSize={32}
+              isAnimationActive
+              animationDuration={240}
+            />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+
+      <div className="flex items-center justify-end gap-4 text-[11px] font-mono text-ink-muted">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-[4px]" style={{ backgroundColor: 'var(--forma-chart-1)' }} />
+          Focus timer
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-[4px]" style={{ backgroundColor: 'var(--forma-chart-3)' }} />
+          Scheduled
+        </span>
+      </div>
+    </div>
+  );
+}
+

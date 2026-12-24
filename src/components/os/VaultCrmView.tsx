@@ -284,7 +284,7 @@ export function VaultCrmView({
                     <option value="idea">Ideas</option>
                     <option value="book">Books</option>
                     <option value="journal">Journal</option>
-                    <option value="health">Health</option>
+                    <option value="health">Gym</option>
                     <option value="inbox">Inbox</option>
                   </select>
                   <button
@@ -436,7 +436,7 @@ export function VaultCrmView({
                           <option value="idea">Idea</option>
                           <option value="book">Book</option>
                           <option value="journal">Journal</option>
-                          <option value="health">Health</option>
+                          <option value="health">Gym</option>
                           <option value="inbox">Inbox</option>
                         </select>
                         <select

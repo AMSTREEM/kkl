@@ -16,19 +16,22 @@ import { cn } from '../../lib/utils';
 export function RoomCard({
   children,
   inverted = false,
+  interactive = false,
   className,
 }: {
   children: React.ReactNode;
   inverted?: boolean;
+  interactive?: boolean;
   className?: string;
 }) {
   return (
     <div
       className={cn(
-        'rounded-[26px] border p-5 sm:p-6 transition-colors duration-150',
+        'rounded-[26px] border p-5 sm:p-6 transition-[transform,colors,border-color,box-shadow] duration-150',
         inverted
           ? 'bg-invert border-invert-rule text-invert-ink'
           : 'bg-surface border-rule text-ink',
+        interactive && 'hover:border-rule-strong hover:-translate-y-0.5 active:scale-[0.995]',
         className
       )}
     >
@@ -84,7 +87,7 @@ export function LightDaySwitch({
       aria-pressed={active}
       title={active ? 'Return to full view' : 'Narrow today to 1 habit and 1 priority without losing anything'}
       className={cn(
-        'inline-flex items-center gap-2 min-h-[44px] px-4 rounded-full border text-xs font-medium whitespace-nowrap shrink-0 transition-[transform,colors] duration-150 active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
+        'inline-flex items-center gap-2 min-h-[44px] px-4 rounded-full border text-xs font-medium whitespace-nowrap shrink-0 transition-[transform,colors] duration-150 active:scale-[0.98] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
         active
           ? inverted
             ? 'bg-invert-ink text-invert border-invert-ink'
@@ -173,7 +176,7 @@ export function MiniRing({
           strokeDasharray={circ}
           initial={{ strokeDashoffset: circ }}
           animate={{ strokeDashoffset: offset }}
-          transition={{ type: 'spring', stiffness: 220, damping: 28, mass: 0.7 }}
+          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
         />
       </svg>
       <span
@@ -188,17 +191,74 @@ export function MiniRing({
   );
 }
 
+export type EmptyStateVariant = 'default' | 'tasks' | 'habits' | 'projects' | 'inbox' | 'search' | 'review';
+
+function EmptyStateIllustration({ variant }: { variant: EmptyStateVariant }) {
+  return (
+    <svg
+      width="56"
+      height="44"
+      viewBox="0 0 56 44"
+      fill="none"
+      aria-hidden="true"
+      className="mx-auto mb-3 text-ink-muted/70"
+    >
+      {variant === 'habits' ? (
+        <>
+          <circle cx="28" cy="22" r="14" stroke="currentColor" strokeWidth="1.25" strokeDasharray="3 3" />
+          <path d="M22.5 22.5L26.2 26.2L33.8 18" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      ) : variant === 'tasks' ? (
+        <>
+          <rect x="10" y="9" width="36" height="26" rx="6" stroke="currentColor" strokeWidth="1.25" />
+          <path d="M17 18h14M17 26h9" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+          <circle cx="38" cy="22" r="3.5" stroke="currentColor" strokeWidth="1.25" />
+        </>
+      ) : variant === 'projects' ? (
+        <>
+          <circle cx="19" cy="24" r="9" stroke="currentColor" strokeWidth="1.25" />
+          <circle cx="37" cy="20" r="9" stroke="currentColor" strokeWidth="1.25" strokeDasharray="2.5 2.5" />
+          <path d="M28 16v12" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+        </>
+      ) : variant === 'inbox' ? (
+        <>
+          <path d="M11 24l4.5-11h25L45 24v9a4 4 0 0 1-4 4H15a4 4 0 0 1-4-4v-9z" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" />
+          <path d="M11 24h10l2.5 4h9L35 24h10" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      ) : variant === 'search' ? (
+        <>
+          <circle cx="25" cy="20" r="10" stroke="currentColor" strokeWidth="1.25" />
+          <path d="M32.5 27.5L40 35" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        </>
+      ) : variant === 'review' ? (
+        <>
+          <path d="M12 30l8-9 7 5 9-12 8 7" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="36" cy="14" r="2.2" fill="currentColor" />
+        </>
+      ) : (
+        <>
+          <rect x="12" y="10" width="32" height="24" rx="7" stroke="currentColor" strokeWidth="1.25" strokeDasharray="3 3" />
+          <path d="M28 17v10M23 22h10" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+        </>
+      )}
+    </svg>
+  );
+}
+
 export function EmptyState({
   title,
   description,
   action,
+  variant = 'default',
 }: {
   title: string;
   description: string;
   action?: React.ReactNode;
+  variant?: EmptyStateVariant;
 }) {
   return (
     <div className="rounded-[26px] border border-dashed border-rule-strong bg-surface p-7 sm:p-8 text-center">
+      <EmptyStateIllustration variant={variant} />
       <p className="font-display text-base font-semibold text-ink">{title}</p>
       <p className="mt-1.5 text-sm text-ink-secondary max-w-md mx-auto leading-relaxed">{description}</p>
       {action && <div className="mt-5 flex justify-center">{action}</div>}

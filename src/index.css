@@ -86,6 +86,15 @@
   --forma-spotlight-invert: rgba(255, 255, 255, 0.14);
   --forma-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 14px 34px -24px rgba(11, 11, 12, 0.28);
   --forma-shadow-float: 0 18px 44px -18px rgba(11, 11, 12, 0.22), 0 0 0 1px rgba(11, 11, 12, 0.08);
+  --forma-cobalt: oklch(0.51 0.14 256);
+  --forma-cobalt-soft: oklch(0.56 0.12 256 / 0.11);
+  --forma-cobalt-border: oklch(0.53 0.12 256 / 0.34);
+  --forma-cobalt-halo: oklch(0.56 0.13 256 / 0.24);
+  --forma-emerald: oklch(0.50 0.13 158);
+  --forma-emerald-soft: oklch(0.55 0.12 158 / 0.10);
+  --forma-emerald-border: oklch(0.52 0.12 158 / 0.34);
+  --forma-emerald-glow: 0 0 0 1px oklch(0.52 0.12 158 / 0.24), 0 14px 36px -20px oklch(0.52 0.12 158 / 0.42);
+  --forma-hero-ambient: radial-gradient(72% 110% at 92% 0%, oklch(0.62 0.095 256 / 0.13), transparent 62%), radial-gradient(56% 90% at 8% 100%, oklch(0.72 0.04 235 / 0.09), transparent 60%);
   color-scheme: light;
 }
 
@@ -126,6 +135,15 @@
   --forma-spotlight-invert: rgba(10, 10, 11, 0.09);
   --forma-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 20px 44px -26px rgba(0, 0, 0, 0.75);
   --forma-shadow-float: 0 20px 52px -18px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.1);
+  --forma-cobalt: oklch(0.72 0.115 254);
+  --forma-cobalt-soft: oklch(0.66 0.11 254 / 0.16);
+  --forma-cobalt-border: oklch(0.70 0.11 254 / 0.38);
+  --forma-cobalt-halo: oklch(0.70 0.12 254 / 0.28);
+  --forma-emerald: oklch(0.72 0.12 158);
+  --forma-emerald-soft: oklch(0.64 0.11 158 / 0.15);
+  --forma-emerald-border: oklch(0.68 0.11 158 / 0.38);
+  --forma-emerald-glow: 0 0 0 1px oklch(0.68 0.11 158 / 0.28), 0 18px 44px -22px oklch(0.64 0.12 158 / 0.45);
+  --forma-hero-ambient: radial-gradient(72% 110% at 92% 0%, oklch(0.55 0.10 256 / 0.20), transparent 62%), radial-gradient(56% 90% at 8% 100%, oklch(0.45 0.05 240 / 0.14), transparent 60%);
   color-scheme: dark;
 }
 
@@ -156,6 +174,23 @@ body {
 
 .forma-float-shadow {
   box-shadow: var(--forma-shadow-float);
+}
+
+.forma-sanctuary-hero {
+  background-color: var(--forma-surface);
+  background-image: var(--forma-hero-ambient);
+}
+
+.forma-one-thing-done {
+  border-color: var(--forma-emerald-border);
+  box-shadow: var(--forma-emerald-glow);
+  background-color: var(--forma-surface);
+  background-image: radial-gradient(65% 120% at 0% 0%, var(--forma-emerald-soft), transparent 65%);
+}
+
+.forma-command-halo:focus-within {
+  border-color: var(--forma-cobalt-border);
+  box-shadow: 0 0 0 3px var(--forma-cobalt-halo), var(--forma-shadow-float);
 }
 
 @keyframes forma-marquee {

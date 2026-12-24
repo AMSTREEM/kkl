@@ -28,9 +28,9 @@ export interface LifeAreaMeta {
 export const LIFE_AREA_CATALOG: LifeAreaMeta[] = [
   {
     id: 'habits_health',
-    label: 'Habits & Health',
+    label: 'Habits & Gym',
     shortLabel: 'Habits',
-    description: 'Daily routines, sleep, movement, hydration, and steady energy.',
+    description: 'Daily routines, gym splits, recovery, and steady consistency.',
     defaultView: 'habits',
     destination: 'growth',
     views: ['habits', 'health'],
@@ -229,7 +229,7 @@ export const ALL_MODULES_CATALOG: ModuleDirectoryItem[] = [
   { view: 'student', label: 'Academics', group: 'Knowledge', description: 'Courses, GPA & exams', capability: 'academics' },
   { view: 'create', label: 'Create Studio', group: 'Create', description: 'Drafts & creative output' },
   { view: 'habits', label: 'Habits', group: 'Growth', description: 'Rolling habit matrix', capability: 'habits' },
-  { view: 'health', label: 'Health', group: 'Growth', description: 'Energy, sleep & training', capability: 'health' },
+  { view: 'health', label: 'Gym', group: 'Growth', description: 'Workout splits & training logs', capability: 'health' },
   { view: 'reset', label: 'Weekly Review', group: 'Growth', description: 'Calm weekly reset' },
   { view: 'settings', label: 'Settings', group: 'Core', description: 'Modules, theme & data' },
 ];
@@ -483,7 +483,7 @@ export function buildBranchingQuestions(profile: Pick<UserLifeProfile, 'selected
       id: 'area-habits_health',
       sourceType: 'area',
       sourceId: 'habits_health',
-      areaLabel: 'Habits & Health',
+      areaLabel: 'Habits & Gym',
       prompt: 'What would you like to track first?',
       helper: 'Pick the rhythms that matter right now. You can add more anytime.',
       kind: 'multi',
@@ -1507,7 +1507,7 @@ const VIEW_TO_LIFE_AREA: Partial<Record<WorkspaceView, LifeAreaId>> = {
 
 const VIEW_LABEL: Partial<Record<WorkspaceView, string>> = {
   habits: 'Habits',
-  health: 'Health',
+  health: 'Gym',
   tasks: 'Tasks',
   projects: 'Projects',
   calendar: 'Calendar',

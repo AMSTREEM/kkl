@@ -1,9 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { SlidersHorizontal, Sparkles } from 'lucide-react';
+import { CalendarDays, Dumbbell, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { HabitItem, OsCalendarEvent, ProjectOrGoal, TaskItem, UserLifeProfile } from '../../types/os';
 import {
+  build30DayGymHeatmap,
+  calculateWeeklyTrainingAdherence,
+  GYM_STATE_UPDATED_EVENT,
+  GymTrainingState,
+  readGymState,
+} from '../../core/gymTraining';
+import {
   calculateAreaBalance,
+  calculateProjectProgress,
   calculateWeeklySnapshot,
   toLocalIsoDate,
   WEEKLY_RESET_STEPS,
@@ -15,9 +23,19 @@ import {
   isWeeklySuggestionDismissed,
   readWorkspaceUsageLog,
 } from '../../core/lifeProfile';
+import {
+  build30DayHabitHeatmap,
+  buildWeeklyFocusSeries,
+  formatWeeklyReflectionPrompts,
+  GuidedReflectionPrompts,
+  isWeekendDate,
+  parseWeeklyReflectionPrompts,
+  readFocusHistoryMap,
+} from '../../core/reviewAnalytics';
 import { AnimatedCheck, AnimatedCounter, SlidingPillTabs } from '../MotionPrimitives';
+import { HabitConsistencyHeatmap30, WeeklyFocusHoursChart } from '../workspace/AnalyticsCharts';
 import { LifeBalanceRadar } from './LifeBalanceRadar';
-import { MiniRing, RoomCard, RoomMetaLine, SectionHeading } from './OsPrimitives';
+import { EmptyState, MiniRing, RoomCard, RoomMetaLine, SectionHeading } from './OsPrimitives';
 import { Button } from '../ui/button';
 import { Textarea } from '../ui/textarea';
 import { cn } from '../../lib/utils';
@@ -33,10 +51,41 @@ interface ReviewViewProps {
   habits?: HabitItem[];
   events: OsCalendarEvent[];
   userLifeProfile?: UserLifeProfile;
+  gymEnabled?: boolean;
   onOpenArchitect?: () => void;
 }
 
 const QUIET_TRANSITION = { duration: 0.18, ease: [0.16, 1, 0.3, 1] as const };
+
+const REFLECTION_FIELDS: Array<{
+  key: keyof GuidedReflectionPrompts;
+  label: string;
+  helper: string;
+  placeholder: string;
+  rows: number;
+}> = [
+  {
+    key: 'biggestWin',
+    label: 'Biggest Win',
+    helper: 'What went well or felt quietly meaningful this week?',
+    placeholder: 'A moment, habit, or finished task worth appreciating…',
+    rows: 3,
+  },
+  {
+    key: 'whatSlipped',
+    label: 'What Slipped',
+    helper: 'Without guilt — what drained energy or missed its mark?',
+    placeholder: 'A distraction, overcommitment, or friction worth lightening…',
+    rows: 2,
+  },
+  {
+    key: 'nextOneThing',
+    label: "Next Week's One Thing",
+    helper: 'If only one thing moves forward next week, what should it be?',
+    placeholder: 'The single focus that would make next week a win…',
+    rows: 2,
+  },
+];
 
 export function ReviewView({
   ownerId = 'preview',
@@ -49,21 +98,107 @@ export function ReviewView({
   habits = [],
   events,
   userLifeProfile,
+  gymEnabled = true,
   onOpenArchitect,
 }: ReviewViewProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [balanceView, setBalanceView] = useState<'radar' | 'bars'>('radar');
+  const [heatmapTab, setHeatmapTab] = useState<'habits' | 'gym'>('habits');
   const [dismissedWeek, setDismissedWeek] = useState<string | null>(null);
+  const [promptDraft, setPromptDraft] = useState<{
+    serialized: string;
+    prompts: GuidedReflectionPrompts;
+  }>(() => ({
+    serialized: reflection,
+    prompts: parseWeeklyReflectionPrompts(reflection),
+  }));
+
+  const [gymBundle, setGymBundle] = useState<{ owner: string; state: GymTrainingState }>(() => ({
+    owner: ownerId,
+    state: readGymState(ownerId),
+  }));
+
+  const gymState = useMemo(
+    () => (gymBundle.owner === ownerId ? gymBundle.state : readGymState(ownerId)),
+    [gymBundle, ownerId]
+  );
+
+  useEffect(() => {
+    const sync = () => {
+      setGymBundle({ owner: ownerId, state: readGymState(ownerId) });
+    };
+    window.addEventListener(GYM_STATE_UPDATED_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(GYM_STATE_UPDATED_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, [ownerId]);
+
   const todayIso = toLocalIsoDate();
+  const isWeekend = useMemo(() => isWeekendDate(), []);
   const safeDoneIds = Array.isArray(doneIds) ? doneIds : [];
   const completedCount = WEEKLY_RESET_STEPS.filter((s) => safeDoneIds.includes(s.id)).length;
   const pct = Math.round((completedCount / WEEKLY_RESET_STEPS.length) * 100);
   const allComplete = completedCount === WEEKLY_RESET_STEPS.length;
+
   const balance = useMemo(() => calculateAreaBalance(projects, tasks, events), [projects, tasks, events]);
   const snapshot = useMemo(
     () => calculateWeeklySnapshot(tasks, habits, projects, events, todayIso),
     [tasks, habits, projects, events, todayIso]
   );
+
+  const heatmapCells = useMemo(
+    () => build30DayHabitHeatmap(habits, todayIso),
+    [habits, todayIso]
+  );
+
+  const gymHeatmapCells = useMemo(
+    () => build30DayGymHeatmap(gymState, todayIso),
+    [gymState, todayIso]
+  );
+
+  const gymAdherence = useMemo(
+    () => calculateWeeklyTrainingAdherence(gymState, todayIso),
+    [gymState, todayIso]
+  );
+
+  const weeklyFocusSeries = useMemo(() => {
+    const focusHistory = readFocusHistoryMap(ownerId);
+    return buildWeeklyFocusSeries(focusHistory, events, todayIso);
+  }, [ownerId, events, todayIso]);
+
+  const weeklyFocusTotalHours = useMemo(
+    () => weeklyFocusSeries.reduce((sum, pt) => sum + pt.totalHours, 0),
+    [weeklyFocusSeries]
+  );
+
+  const activeGoals = useMemo(
+    () =>
+      projects
+        .filter((p) => p.status !== 'completed')
+        .map((proj) => ({
+          proj,
+          progress: calculateProjectProgress(proj, tasks) ?? 0,
+        }))
+        .slice(0, 6),
+    [projects, tasks]
+  );
+
+  const currentPrompts =
+    promptDraft.serialized === reflection
+      ? promptDraft.prompts
+      : parseWeeklyReflectionPrompts(reflection);
+
+  const handlePromptChange = (key: keyof GuidedReflectionPrompts, nextVal: string) => {
+    const nextPrompts: GuidedReflectionPrompts = {
+      ...currentPrompts,
+      [key]: nextVal,
+    };
+    const nextSerialized = formatWeeklyReflectionPrompts(nextPrompts);
+    setPromptDraft({ serialized: nextSerialized, prompts: nextPrompts });
+    onChangeReflection(nextSerialized);
+  };
 
   const starterAction = useMemo(
     () => buildRoomStarterAction('review', userLifeProfile),
@@ -80,12 +215,26 @@ export function ReviewView({
     return suggestion;
   }, [ownerId, todayIso, userLifeProfile, dismissedWeek]);
 
+  const filledPromptCount = [
+    currentPrompts.biggestWin,
+    currentPrompts.whatSlipped,
+    currentPrompts.nextOneThing,
+  ].filter((v) => v.trim().length > 0).length;
+
   return (
     <div className="space-y-5">
       <SectionHeading
         eyebrow="Weekly Calibration"
         title="Weekly Review"
         description={starterAction.description}
+        actions={
+          isWeekend ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/12 px-3.5 py-1.5 text-xs font-medium text-amber-800 dark:text-amber-300">
+              <CalendarDays className="w-3.5 h-3.5" />
+              Sunday Ritual
+            </span>
+          ) : undefined
+        }
       />
 
       {/* Gentle, dismissible weekly adaptation suggestion driven by local 7-day usage */}
@@ -152,14 +301,10 @@ export function ReviewView({
             </p>
           </div>
           <div className="pt-3 lg:pt-0 lg:px-4">
-            <p className="text-xs text-ink-muted">Active projects</p>
+            <p className="text-xs text-ink-muted">Focus + scheduled</p>
             <p className="mt-1 font-display text-2xl font-semibold text-ink tabular-nums">
-              <AnimatedCounter value={snapshot.activeProjects} />
-              {snapshot.overdueTasks > 0 && (
-                <span className="ml-2 text-xs font-sans font-normal text-ink-muted">
-                  {snapshot.overdueTasks} carried forward
-                </span>
-              )}
+              {weeklyFocusTotalHours.toFixed(1)}
+              <span className="ml-1 text-sm font-sans font-normal text-ink-muted">h</span>
             </p>
           </div>
           <div className="pt-3 lg:pt-0 lg:pl-4">
@@ -190,8 +335,248 @@ export function ReviewView({
         )}
       </AnimatePresence>
 
+      {/* 2x2 Visual Momentum & Balance Analytics Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* 1. 8-Domain Life Balance Radar */}
+        <RoomCard>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-ink">Life Balance</h2>
+              {balanceView === 'bars' && hoveredIdx !== null && balance[hoveredIdx] ? (
+                <p className="text-xs font-mono tabular-nums text-ink-secondary">
+                  {balance[hoveredIdx].area}: {balance[hoveredIdx].score}%
+                </p>
+              ) : (
+                <p className="text-xs text-ink-muted">8 domains across your workspace</p>
+              )}
+            </div>
+            <SlidingPillTabs
+              layoutId="forma-review-balance-pill"
+              size="sm"
+              className="bg-canvas"
+              value={balanceView}
+              onChange={setBalanceView}
+              options={[
+                { id: 'radar', label: 'Radar' },
+                { id: 'bars', label: 'Bars' },
+              ]}
+            />
+          </div>
+
+          {balanceView === 'radar' ? (
+            balance.some((item) => item.score > 0) ? (
+              <div data-tour="life-radar">
+                <LifeBalanceRadar data={balance} />
+              </div>
+            ) : (
+              <EmptyState
+                variant="review"
+                title="Map your 8 life domains"
+                description="Add tasks, projects, or events across your focus areas to visualize balance here."
+              />
+            )
+          ) : (
+            <div
+              className="relative w-full h-[210px] flex flex-col justify-between pt-2 select-none"
+              role="img"
+              aria-label="Execution Balance across 8 domains"
+            >
+              <div className="relative flex-1 flex items-end gap-2 sm:gap-3 pl-7 pb-1 border-b border-rule">
+                {[25, 50, 75, 100].map((tick) => (
+                  <div
+                    key={tick}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-0 right-0 flex items-center"
+                    style={{ bottom: `${tick}%` }}
+                  >
+                    <span className="w-6 text-right pr-1.5 font-mono text-[9px] text-ink-muted tabular-nums">
+                      {tick}
+                    </span>
+                    <span className="flex-1 border-t border-dashed border-rule" />
+                  </div>
+                ))}
+                {balance.map((item, idx) => {
+                  const pctScore = Math.max(0, Math.min(100, item.score));
+                  return (
+                    <button
+                      key={item.area}
+                      type="button"
+                      onMouseEnter={() => setHoveredIdx(idx)}
+                      onMouseLeave={() => setHoveredIdx((c) => (c === idx ? null : c))}
+                      onFocus={() => setHoveredIdx(idx)}
+                      onBlur={() => setHoveredIdx((c) => (c === idx ? null : c))}
+                      aria-label={`${item.area}: ${pctScore}%`}
+                      className="relative z-10 flex-1 h-full flex items-end justify-center group cursor-pointer outline-none"
+                    >
+                      <span
+                        className="w-full max-w-[28px] rounded-t-lg bg-accent transition-[opacity,transform] duration-150 group-hover:opacity-85"
+                        style={{
+                          height: `${Math.max(pctScore > 0 ? 4 : 1, pctScore)}%`,
+                        }}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-2 sm:gap-3 pl-7 pt-2">
+                {balance.map((item) => (
+                  <span
+                    key={`${item.area}-lbl`}
+                    className="flex-1 text-center font-sans text-[9.5px] text-ink-muted truncate"
+                    title={item.area}
+                  >
+                    {item.area.length > 9 ? `${item.area.slice(0, 8)}…` : item.area}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </RoomCard>
+
+        {/* 2. Weekly Focus Hours Bar Chart */}
+        <RoomCard>
+          <div className="flex items-start justify-between gap-2 mb-4">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-ink">Weekly Focus Hours</h2>
+              <p className="text-xs text-ink-muted">Focus timer sessions plus timed calendar blocks</p>
+            </div>
+            <span className="font-mono text-xs tabular-nums text-ink-secondary shrink-0">
+              {weeklyFocusTotalHours.toFixed(1)}h total
+            </span>
+          </div>
+          <WeeklyFocusHoursChart data={weeklyFocusSeries} />
+        </RoomCard>
+
+        {/* 3. 30-Day Habit & Gym Consistency Heatmap */}
+        <RoomCard>
+          <div className="flex flex-wrap items-start justify-between gap-2 mb-4">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-ink">
+                {gymEnabled && heatmapTab === 'gym'
+                  ? '30-Day Training Consistency'
+                  : '30-Day Habit Consistency'}
+              </h2>
+              <p className="text-xs text-ink-muted">
+                {gymEnabled && heatmapTab === 'gym'
+                  ? 'Trained and planned rest days both protect your momentum.'
+                  : 'Steady days build quiet momentum — rest days stay neutral.'}
+              </p>
+            </div>
+            {gymEnabled && (
+              <SlidingPillTabs
+                layoutId="forma-review-heatmap-pill"
+                size="sm"
+                className="bg-canvas"
+                value={heatmapTab}
+                onChange={setHeatmapTab}
+                options={[
+                  { id: 'habits', label: 'Habits' },
+                  { id: 'gym', label: 'Gym' },
+                ]}
+              />
+            )}
+          </div>
+
+          {gymEnabled && (
+            <div className="mb-4 rounded-xl bg-canvas border border-rule px-3.5 py-2.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-surface border border-rule flex items-center justify-center shrink-0 text-ink">
+                  <Dumbbell className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-ink">
+                    Weekly Training Adherence
+                  </p>
+                  <p className="font-mono text-[11px] text-ink-muted tabular-nums">
+                    {gymAdherence.completed} / {gymAdherence.scheduled} workouts
+                    {gymAdherence.consistencyStreak > 0
+                      ? ` · ${gymAdherence.consistencyStreak}d streak`
+                      : ''}
+                    {gymAdherence.restLogged > 0
+                      ? ` · ${gymAdherence.restLogged} rest`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+              <MiniRing percent={gymAdherence.pct} size={42} stroke={4} />
+            </div>
+          )}
+
+          {gymEnabled && heatmapTab === 'gym' ? (
+            <HabitConsistencyHeatmap30
+              cells={gymHeatmapCells}
+              defaultCaption="Last 30 training days · hover any day"
+              formatCellLabel={(cell) => {
+                const statusLabel =
+                  cell.level === 4
+                    ? 'Trained'
+                    : cell.level === 2
+                    ? 'Rest day'
+                    : cell.level === 1
+                    ? 'Missed'
+                    : 'Unlogged';
+                return `${cell.label} · ${statusLabel}`;
+              }}
+              legendItems={[
+                { level: 0, label: 'Unlogged' },
+                { level: 1, label: 'Missed' },
+                { level: 2, label: 'Rest' },
+                { level: 4, label: 'Done' },
+              ]}
+            />
+          ) : habits.some((h) => h.polarity !== 'bad') ? (
+            <HabitConsistencyHeatmap30 cells={heatmapCells} />
+          ) : (
+            <EmptyState
+              variant="habits"
+              title="No habits tracked yet"
+              description="Add a tiny daily habit to illuminate your 30-day consistency grid."
+            />
+          )}
+        </RoomCard>
+
+        {/* 4. Goal Completion Rings */}
+        <RoomCard>
+          <div className="flex items-start justify-between gap-2 mb-4">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-ink">Goal Completion</h2>
+              <p className="text-xs text-ink-muted">Progress across active projects and goals</p>
+            </div>
+            <span className="font-mono text-xs tabular-nums text-ink-secondary shrink-0">
+              {activeGoals.length} active
+            </span>
+          </div>
+          {activeGoals.length === 0 ? (
+            <EmptyState
+              variant="projects"
+              title="No active goals yet"
+              description="Create a project or quarterly goal in Work to track completion rings here."
+            />
+          ) : (
+            <ul className="space-y-2.5">
+              {activeGoals.map(({ proj, progress }) => (
+                <li
+                  key={proj.id}
+                  className="flex items-center justify-between gap-3 rounded-xl bg-canvas border border-rule px-3.5 py-2.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs sm:text-sm font-medium text-ink truncate">{proj.title}</p>
+                    <p className="font-mono text-[10px] uppercase text-ink-muted mt-0.5 truncate">
+                      {proj.quarter}
+                      {proj.dueDate ? ` · Due ${proj.dueDate}` : ''}
+                    </p>
+                  </div>
+                  <MiniRing percent={progress} size={44} stroke={4.5} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </RoomCard>
+      </div>
+
+      {/* Bottom Ritual Row: Reset Checklist + 3-Prompt Guided Sunday Reflection */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div data-tour="review-checklist" className="lg:col-span-6">
+        <div data-tour="review-checklist" className="lg:col-span-5">
           <RoomCard className="h-full">
             <div className="flex items-center justify-between mb-5">
               <div>
@@ -241,115 +626,43 @@ export function ReviewView({
           </RoomCard>
         </div>
 
-        <div className="lg:col-span-6 space-y-5">
-          <RoomCard>
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="font-display text-xl font-semibold text-ink">Weekly Reflection</h2>
-              <span className="text-xs text-ink-muted">Autosaved</span>
-            </div>
-            <Textarea
-              value={reflection}
-              onChange={(e) => onChangeReflection(e.target.value)}
-              placeholder={starterAction.presetTitle}
-              rows={7}
-              className="rounded-2xl bg-canvas text-xs leading-relaxed"
-              aria-label="Weekly reflection notes"
-            />
-          </RoomCard>
-
-          <RoomCard>
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div className="lg:col-span-7">
+          <RoomCard className="h-full space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="font-display text-lg font-semibold text-ink">Life Balance</h2>
-                {balanceView === 'bars' && hoveredIdx !== null && balance[hoveredIdx] ? (
-                  <p className="text-xs font-mono tabular-nums text-ink-secondary">
-                    {balance[hoveredIdx].area}: {balance[hoveredIdx].score}%
-                  </p>
-                ) : (
-                  <p className="text-xs text-ink-muted">8 domains across your workspace</p>
-                )}
+                <h2 className="font-display text-xl font-semibold text-ink">Guided Reflection</h2>
+                <p className="text-xs text-ink-muted mt-0.5">
+                  Three gentle prompts to close the week with clarity.
+                </p>
               </div>
-              <SlidingPillTabs
-                layoutId="forma-review-balance-pill"
-                size="sm"
-                className="bg-canvas"
-                value={balanceView}
-                onChange={setBalanceView}
-                options={[
-                  { id: 'radar', label: 'Radar' },
-                  { id: 'bars', label: 'Bars' },
-                ]}
-              />
+              <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                {filledPromptCount}/3 written · Autosaved
+              </span>
             </div>
 
-            {balanceView === 'radar' ? (
-              balance.some((item) => item.score > 0) ? (
-                <div data-tour="life-radar">
-                  <LifeBalanceRadar data={balance} />
-                </div>
-              ) : (
-                <div className="py-10 text-center">
-                  <p className="text-xs text-ink-muted max-w-[34ch] mx-auto leading-relaxed">
-                    Add tasks, projects, or events across your areas to map where your time and energy go.
-                  </p>
-                </div>
-              )
-            ) : (
-              <div
-                className="relative w-full h-[210px] flex flex-col justify-between pt-2 select-none"
-                role="img"
-                aria-label="Execution Balance across 8 domains"
-              >
-                <div className="relative flex-1 flex items-end gap-2 sm:gap-3 pl-7 pb-1 border-b border-rule">
-                  {[25, 50, 75, 100].map((tick) => (
-                    <div
-                      key={tick}
-                      aria-hidden="true"
-                      className="pointer-events-none absolute left-0 right-0 flex items-center"
-                      style={{ bottom: `${tick}%` }}
+            <div className="space-y-4">
+              {REFLECTION_FIELDS.map((field) => (
+                <div key={field.key} className="space-y-1.5">
+                  <div className="flex flex-wrap items-baseline justify-between gap-1">
+                    <label
+                      htmlFor={`reflection-${field.key}`}
+                      className="text-xs font-semibold text-ink"
                     >
-                      <span className="w-6 text-right pr-1.5 font-mono text-[9px] text-ink-muted tabular-nums">
-                        {tick}
-                      </span>
-                      <span className="flex-1 border-t border-dashed border-rule" />
-                    </div>
-                  ))}
-                  {balance.map((item, idx) => {
-                    const pctScore = Math.max(0, Math.min(100, item.score));
-                    return (
-                      <button
-                        key={item.area}
-                        type="button"
-                        onMouseEnter={() => setHoveredIdx(idx)}
-                        onMouseLeave={() => setHoveredIdx((c) => (c === idx ? null : c))}
-                        onFocus={() => setHoveredIdx(idx)}
-                        onBlur={() => setHoveredIdx((c) => (c === idx ? null : c))}
-                        aria-label={`${item.area}: ${pctScore}%`}
-                        className="relative z-10 flex-1 h-full flex items-end justify-center group cursor-pointer outline-none"
-                      >
-                        <span
-                          className="w-full max-w-[28px] rounded-t-lg bg-accent transition-[opacity,transform] duration-150 group-hover:opacity-85"
-                          style={{
-                            height: `${Math.max(pctScore > 0 ? 4 : 1, pctScore)}%`,
-                          }}
-                        />
-                      </button>
-                    );
-                  })}
+                      {field.label}
+                    </label>
+                    <span className="text-[11px] text-ink-muted">{field.helper}</span>
+                  </div>
+                  <Textarea
+                    id={`reflection-${field.key}`}
+                    value={currentPrompts[field.key]}
+                    onChange={(e) => handlePromptChange(field.key, e.target.value)}
+                    placeholder={field.placeholder}
+                    rows={field.rows}
+                    className="rounded-xl bg-canvas text-xs sm:text-sm leading-relaxed"
+                  />
                 </div>
-                <div className="flex items-center gap-2 sm:gap-3 pl-7 pt-2">
-                  {balance.map((item) => (
-                    <span
-                      key={`${item.area}-lbl`}
-                      className="flex-1 text-center font-sans text-[9.5px] text-ink-muted truncate"
-                      title={item.area}
-                    >
-                      {item.area.length > 9 ? `${item.area.slice(0, 8)}…` : item.area}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
+              ))}
+            </div>
           </RoomCard>
         </div>
       </div>

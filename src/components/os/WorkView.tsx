@@ -52,6 +52,7 @@ import { ConfirmActionDialog, EmptyState, LoadMoreBar, MiniRing, SectionHeading 
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
+import { TactileSelect } from '../ui/tactile-select';
 import { Textarea } from '../ui/textarea';
 import {
   Dialog,
@@ -97,8 +98,6 @@ interface WorkViewProps {
   onDeleteEvent: (id: string) => Promise<boolean>;
 }
 
-const SELECT_CLS =
-  'h-10 rounded-full border border-input bg-surface px-3.5 text-xs text-ink focus:outline-none focus:ring-2 focus:ring-ring';
 
 const KANBAN_COLUMNS: { id: TaskStatus; label: string }[] = [
   { id: 'todo', label: 'To Do' },
@@ -569,6 +568,7 @@ export function WorkView({
 
             {filteredProjects.length === 0 ? (
               <EmptyState
+                variant="projects"
                 title="No projects in this view"
                 description="Projects group multi-step outcomes, goals, and milestones so you can see real progress as linked tasks are completed."
                 action={<Button onClick={() => setProjectModalOpen(true)}>Create Project</Button>}
@@ -703,19 +703,21 @@ export function WorkView({
                               </span>
                             )}
                           </span>
-                          <select
-                            aria-label={`Status for ${proj.title}`}
+                          <TactileSelect
+                            size="sm"
+                            className="w-auto min-w-[126px]"
+                            ariaLabel={`Status for ${proj.title}`}
                             value={proj.status}
-                            onChange={(e) =>
-                              void onUpdateProject({ ...proj, status: e.target.value as ProjectStatus })
+                            onValueChange={(next) =>
+                              void onUpdateProject({ ...proj, status: next as ProjectStatus })
                             }
-                            className="h-8 rounded-full border border-rule bg-canvas px-3 text-[11px] text-ink"
-                          >
-                            <option value="not_started">Not Started</option>
-                            <option value="in_progress">In Progress</option>
-                            <option value="on_hold">On Hold</option>
-                            <option value="completed">Completed</option>
-                          </select>
+                            options={[
+                              { value: 'not_started', label: 'Not Started' },
+                              { value: 'in_progress', label: 'In Progress' },
+                              { value: 'on_hold', label: 'On Hold' },
+                              { value: 'completed', label: 'Completed' },
+                            ]}
+                          />
                         </div>
                       </SpotlightCard>
                     </div>
@@ -766,46 +768,42 @@ export function WorkView({
 
               {taskOptionsOpen && (
                 <div className="mt-3 pt-3 border-t border-rule grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  <select
+                  <TactileSelect
                     value={quickTaskPriority}
-                    onChange={(e) => setQuickTaskPriority(e.target.value as TaskPriority)}
-                    className={SELECT_CLS}
-                    aria-label="Task priority"
-                  >
-                    <option value="now">Now</option>
-                    <option value="high">High</option>
-                    <option value="normal">Normal</option>
-                    <option value="quick">Quick</option>
-                  </select>
-                  <select
+                    onValueChange={(next) => setQuickTaskPriority(next as TaskPriority)}
+                    ariaLabel="Task priority"
+                    options={[
+                      { value: 'now', label: 'Now' },
+                      { value: 'high', label: 'High' },
+                      { value: 'normal', label: 'Normal' },
+                      { value: 'quick', label: 'Quick' },
+                    ]}
+                  />
+                  <TactileSelect
                     value={quickTaskDomain}
-                    onChange={(e) => setQuickTaskDomain(e.target.value as DomainType)}
-                    className={SELECT_CLS}
-                    aria-label="Task domain"
-                  >
-                    <option value="life">Life</option>
-                    <option value="student">Academics</option>
-                    <option value="agency">Agency</option>
-                  </select>
+                    onValueChange={(next) => setQuickTaskDomain(next as DomainType)}
+                    ariaLabel="Task domain"
+                    options={[
+                      { value: 'life', label: 'Life' },
+                      { value: 'student', label: 'Academics' },
+                      { value: 'agency', label: 'Agency' },
+                    ]}
+                  />
                   <Input
                     type="date"
                     value={quickTaskDue}
                     onChange={(e) => setQuickTaskDue(e.target.value)}
                     aria-label="Task due date"
                   />
-                  <select
+                  <TactileSelect
                     value={quickTaskProject}
-                    onChange={(e) => setQuickTaskProject(e.target.value)}
-                    className={SELECT_CLS}
-                    aria-label="Link task to project"
-                  >
-                    <option value="">No project</option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.title}
-                      </option>
-                    ))}
-                  </select>
+                    onValueChange={setQuickTaskProject}
+                    ariaLabel="Link task to project"
+                    options={[
+                      { value: '', label: 'No project' },
+                      ...projects.map((p) => ({ value: p.id, label: p.title })),
+                    ]}
+                  />
                   <label className="col-span-2 sm:col-span-4 inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer pt-0.5">
                     <input
                       type="checkbox"
@@ -875,43 +873,45 @@ export function WorkView({
               {taskFiltersOpen && (
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   {taskLayout === 'list' && (
-                    <select
+                    <TactileSelect
+                      size="sm"
+                      className="w-auto min-w-[136px]"
                       value={taskStatusFilter}
-                      onChange={(e) => setTaskStatusFilter(e.target.value as TaskStatus | 'open' | 'all')}
-                      className={cn(SELECT_CLS, 'h-9')}
-                      aria-label="Filter by task status"
-                    >
-                      <option value="all">All Statuses</option>
-                      <option value="open">Open Only</option>
-                      <option value="todo">To Do</option>
-                      <option value="doing">In Progress</option>
-                      <option value="done">Completed</option>
-                    </select>
+                      onValueChange={(next) => setTaskStatusFilter(next as TaskStatus | 'open' | 'all')}
+                      ariaLabel="Filter by task status"
+                      options={[
+                        { value: 'all', label: 'All Statuses' },
+                        { value: 'open', label: 'Open Only' },
+                        { value: 'todo', label: 'To Do' },
+                        { value: 'doing', label: 'In Progress' },
+                        { value: 'done', label: 'Completed' },
+                      ]}
+                    />
                   )}
-                  <select
+                  <TactileSelect
+                    size="sm"
+                    className="w-auto min-w-[132px]"
                     value={taskDomainFilter}
-                    onChange={(e) => setTaskDomainFilter(e.target.value as DomainType | 'all')}
-                    className={cn(SELECT_CLS, 'h-9')}
-                    aria-label="Filter by task domain"
-                  >
-                    <option value="all">All Domains</option>
-                    <option value="life">Life</option>
-                    <option value="student">Academics</option>
-                    <option value="agency">Agency</option>
-                  </select>
-                  <select
+                    onValueChange={(next) => setTaskDomainFilter(next as DomainType | 'all')}
+                    ariaLabel="Filter by task domain"
+                    options={[
+                      { value: 'all', label: 'All Domains' },
+                      { value: 'life', label: 'Life' },
+                      { value: 'student', label: 'Academics' },
+                      { value: 'agency', label: 'Agency' },
+                    ]}
+                  />
+                  <TactileSelect
+                    size="sm"
+                    className="w-auto min-w-[144px]"
                     value={taskProjectFilter}
-                    onChange={(e) => setTaskProjectFilter(e.target.value)}
-                    className={cn(SELECT_CLS, 'h-9')}
-                    aria-label="Filter by project"
-                  >
-                    <option value="all">All Projects</option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.title}
-                      </option>
-                    ))}
-                  </select>
+                    onValueChange={setTaskProjectFilter}
+                    ariaLabel="Filter by project"
+                    options={[
+                      { value: 'all', label: 'All Projects' },
+                      ...projects.map((p) => ({ value: p.id, label: p.title })),
+                    ]}
+                  />
                 </div>
               )}
             </div>
@@ -920,6 +920,7 @@ export function WorkView({
                 <div>
                   {filteredTasks.length === 0 ? (
                     <EmptyState
+                      variant="tasks"
                       title="No matching tasks"
                       description="Tasks are concrete next actions you can finish or schedule. Clear your filters or add a task above to give your work a clear next step."
                     />
@@ -1532,30 +1533,46 @@ export function WorkView({
               <Input id="proj-title" value={pTitle} onChange={(e) => setPTitle(e.target.value)} className="mt-1" />
             </div>
             <div className="grid grid-cols-3 gap-2">
-              <select value={pKind} onChange={(e) => setPKind(e.target.value as ProjectKind)} className={SELECT_CLS} aria-label="Kind">
-                <option value="project">Project</option>
-                <option value="goal">Goal</option>
-                <option value="milestone">Milestone</option>
-              </select>
-              <select value={pDomain} onChange={(e) => setPDomain(e.target.value as DomainType)} className={SELECT_CLS} aria-label="Domain">
-                <option value="life">Life</option>
-                <option value="student">Academics</option>
-                <option value="agency">Agency</option>
-              </select>
-              <select value={pQuarter} onChange={(e) => setPQuarter(e.target.value as ProjectQuarter)} className={SELECT_CLS} aria-label="Quarter">
-                <option value="Q1">Q1</option>
-                <option value="Q2">Q2</option>
-                <option value="Q3">Q3</option>
-                <option value="Q4">Q4</option>
-                <option value="2027">2027</option>
-              </select>
+              <TactileSelect
+                value={pKind}
+                onValueChange={(next) => setPKind(next as ProjectKind)}
+                ariaLabel="Kind"
+                options={[
+                  { value: 'project', label: 'Project' },
+                  { value: 'goal', label: 'Goal' },
+                  { value: 'milestone', label: 'Milestone' },
+                ]}
+              />
+              <TactileSelect
+                value={pDomain}
+                onValueChange={(next) => setPDomain(next as DomainType)}
+                ariaLabel="Domain"
+                options={[
+                  { value: 'life', label: 'Life' },
+                  { value: 'student', label: 'Academics' },
+                  { value: 'agency', label: 'Agency' },
+                ]}
+              />
+              <TactileSelect
+                value={pQuarter}
+                onValueChange={(next) => setPQuarter(next as ProjectQuarter)}
+                ariaLabel="Quarter"
+                options={[
+                  { value: 'Q1', label: 'Q1' },
+                  { value: 'Q2', label: 'Q2' },
+                  { value: 'Q3', label: 'Q3' },
+                  { value: 'Q4', label: 'Q4' },
+                  { value: '2027', label: '2027' },
+                ]}
+              />
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <select value={pAreaId} onChange={(e) => setPAreaId(e.target.value)} className={SELECT_CLS} aria-label="Life Area">
-                {LIFE_AREAS.map((a) => (
-                  <option key={a.id} value={a.id}>{a.name}</option>
-                ))}
-              </select>
+              <TactileSelect
+                value={pAreaId}
+                onValueChange={setPAreaId}
+                ariaLabel="Life Area"
+                options={LIFE_AREAS.map((a) => ({ value: a.id, label: a.name }))}
+              />
               <Input type="date" value={pDue} onChange={(e) => setPDue(e.target.value)} aria-label="Due date" />
             </div>
             <Input value={pPurpose} onChange={(e) => setPPurpose(e.target.value)} placeholder="Purpose / why this matters" />
@@ -1612,17 +1629,27 @@ export function WorkView({
                 <Input id="evt-date" type="date" value={eDate} onChange={(e) => setEDate(e.target.value)} className="mt-1" />
               </div>
               <div className="grid grid-cols-2 gap-1.5 items-end">
-                <select value={eKind} onChange={(e) => setEKind(e.target.value as CalendarEventKind)} className={SELECT_CLS} aria-label="Event kind">
-                  <option value="event">Event</option>
-                  <option value="study">Study</option>
-                  <option value="deadline">Deadline</option>
-                  <option value="review">Review</option>
-                </select>
-                <select value={eDomain} onChange={(e) => setEDomain(e.target.value as DomainType)} className={SELECT_CLS} aria-label="Event domain">
-                  <option value="life">Life</option>
-                  <option value="student">Study</option>
-                  <option value="agency">Agency</option>
-                </select>
+                <TactileSelect
+                  value={eKind}
+                  onValueChange={(next) => setEKind(next as CalendarEventKind)}
+                  ariaLabel="Event kind"
+                  options={[
+                    { value: 'event', label: 'Event' },
+                    { value: 'study', label: 'Study' },
+                    { value: 'deadline', label: 'Deadline' },
+                    { value: 'review', label: 'Review' },
+                  ]}
+                />
+                <TactileSelect
+                  value={eDomain}
+                  onValueChange={(next) => setEDomain(next as DomainType)}
+                  ariaLabel="Event domain"
+                  options={[
+                    { value: 'life', label: 'Life' },
+                    { value: 'student', label: 'Study' },
+                    { value: 'agency', label: 'Agency' },
+                  ]}
+                />
               </div>
             </div>
 
@@ -1645,24 +1672,33 @@ export function WorkView({
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <select value={eProjectId} onChange={(e) => setEProjectId(e.target.value)} className={SELECT_CLS} aria-label="Linked project">
-                <option value="">No project</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>{p.title}</option>
-                ))}
-              </select>
-              <select value={eCourseId} onChange={(e) => setECourseId(e.target.value)} className={SELECT_CLS} aria-label="Linked course">
-                <option value="">No course</option>
-                {courses.map((c) => (
-                  <option key={c.id} value={c.id}>{c.code}</option>
-                ))}
-              </select>
-              <select value={eClientId} onChange={(e) => setEClientId(e.target.value)} className={SELECT_CLS} aria-label="Linked client">
-                <option value="">No client</option>
-                {clients.map((cl) => (
-                  <option key={cl.id} value={cl.id}>{cl.company}</option>
-                ))}
-              </select>
+              <TactileSelect
+                value={eProjectId}
+                onValueChange={setEProjectId}
+                ariaLabel="Linked project"
+                options={[
+                  { value: '', label: 'No project' },
+                  ...projects.map((p) => ({ value: p.id, label: p.title })),
+                ]}
+              />
+              <TactileSelect
+                value={eCourseId}
+                onValueChange={setECourseId}
+                ariaLabel="Linked course"
+                options={[
+                  { value: '', label: 'No course' },
+                  ...courses.map((c) => ({ value: c.id, label: c.code })),
+                ]}
+              />
+              <TactileSelect
+                value={eClientId}
+                onValueChange={setEClientId}
+                ariaLabel="Linked client"
+                options={[
+                  { value: '', label: 'No client' },
+                  ...clients.map((cl) => ({ value: cl.id, label: cl.company })),
+                ]}
+              />
             </div>
 
             <Textarea

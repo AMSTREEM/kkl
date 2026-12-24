@@ -7,8 +7,8 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Dumbbell,
   Flame,
-  HeartPulse,
   Minus,
   Plus,
   RotateCcw,
@@ -36,15 +36,16 @@ import {
 import { buildRoomStarterAction } from '../../core/lifeProfile';
 import { SlidingPillTabs, SpotlightCard } from '../MotionPrimitives';
 import { ConfirmActionDialog, EmptyState, LightDaySwitch, LoadMoreBar, RoomCard, RoomMetaLine, SectionHeading } from './OsPrimitives';
+import { GymTrainingPanel } from './GymTrainingPanel';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
-import { Textarea } from '../ui/textarea';
 import { cn } from '../../lib/utils';
 
 type HabitsTab = 'habits' | 'health';
 type MatrixRange = '14' | '28';
 
 interface HabitsHealthViewProps {
+  ownerId?: string;
   activeTab: HabitsTab;
   onChangeTab: (tab: HabitsTab) => void;
   hideTabs?: boolean;
@@ -161,6 +162,7 @@ function getHabitRecoveryState(
 }
 
 export function HabitsHealthView({
+  ownerId = 'preview',
   activeTab,
   onChangeTab,
   hideTabs = false,
@@ -191,13 +193,10 @@ export function HabitsHealthView({
   const [matrixRange, setMatrixRange] = useState<MatrixRange>('14');
   const [habitOptionsOpen, setHabitOptionsOpen] = useState(false);
   const [detailsDrawerOpen, setDetailsDrawerOpen] = useState(false);
-  const [healthOptionsOpen, setHealthOptionsOpen] = useState(false);
-  const [healthDetailsOpen, setHealthDetailsOpen] = useState(false);
   const [optimisticDone, setOptimisticDone] = useState<Record<string, boolean>>({});
   const [busyCells, setBusyCells] = useState<Record<string, boolean>>({});
   const inFlightCellsRef = useRef<Set<string>>(new Set());
   const [habitSaving, setHabitSaving] = useState(false);
-  const [healthSaving, setHealthSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ kind: 'habit' | 'health'; id: string; title: string } | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
 
@@ -215,11 +214,6 @@ export function HabitsHealthView({
   const [category, setCategory] = useState('Personal');
   const [polarity, setPolarity] = useState<HabitPolarity>('good');
   const [cue, setCue] = useState('');
-
-  // Health log entry form
-  const [healthTitle, setHealthTitle] = useState('');
-  const [healthBody, setHealthBody] = useState('');
-  const [healthTopic, setHealthTopic] = useState('Training');
 
   const recoveryById = useMemo(() => {
     const map = new Map<string, HabitRecoveryState>();
@@ -303,18 +297,7 @@ export function HabitsHealthView({
     [insights]
   );
 
-  const healthLogs = useMemo(
-    () => vault.filter((v) => v.kind === 'health' || v.areaId === 'health_fitness'),
-    [vault]
-  );
-  const healthTasks = useMemo(
-    () => tasks.filter((t) => t.areaId === 'health_fitness'),
-    [tasks]
-  );
-  const healthLogsThisWeek = useMemo(() => {
-    const cutoff = addDaysIso(todayIso, -6);
-    return healthLogs.filter((l) => Boolean(l.createdDate) && l.createdDate >= cutoff).length;
-  }, [healthLogs, todayIso]);
+
 
   const handleAddHabit = async (preset?: { title: string; category: string; cue: string }) => {
     const clean = (preset?.title ?? title).trim();
@@ -340,28 +323,7 @@ export function HabitsHealthView({
     }
   };
 
-  const handleAddHealthLog = async () => {
-    const clean = healthTitle.trim();
-    if (!clean || healthSaving) return;
-    setHealthSaving(true);
-    try {
-      const res = await onCreateVaultEntry({
-        kind: 'health',
-        title: clean,
-        body: healthBody.trim(),
-        topic: healthTopic.trim() || 'Training',
-        areaId: 'health_fitness',
-        favorite: false,
-        status: 'active',
-        createdDate: todayIso,
-      });
-      if (!res.ok) return;
-      setHealthTitle('');
-      setHealthBody('');
-    } finally {
-      setHealthSaving(false);
-    }
-  };
+
 
   const handleToggleTodayCheckin = async (h: HabitItem, done: boolean) => {
     const cellKey = `checkin:${h.id}:${todayIso}`;
@@ -408,11 +370,11 @@ export function HabitsHealthView({
     <div>
       <SectionHeading
         eyebrow="Growth"
-        title={activeTab === 'habits' ? 'Habits & Routines' : 'Health & Training'}
+        title={activeTab === 'habits' ? 'Habits & Routines' : 'Gym & Training'}
         description={
           activeTab === 'habits'
             ? 'One calm tap a day. Rest days stay neutral — never miss twice.'
-            : 'Quick recovery and training logs, with extra metrics tucked neatly out of the way.'
+            : 'Build your weekly split, log sessions in one tap, and protect recovery days.'
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -426,7 +388,7 @@ export function HabitsHealthView({
                 onChange={onChangeTab}
                 options={[
                   { id: 'habits', label: 'Daily Habits', icon: Activity },
-                  { id: 'health', label: 'Health & Fitness', icon: HeartPulse },
+                  { id: 'health', label: 'Gym & Training', icon: Dumbbell },
                 ]}
               />
             )}
@@ -476,18 +438,20 @@ export function HabitsHealthView({
                     <Input
                       value={category}
                       onChange={(e) => setCategory(e.target.value)}
-                      placeholder="Category (e.g., Health, Study)"
+                      placeholder="Category (e.g., Gym, Study)"
                       aria-label="Habit category"
                     />
-                    <select
+                    <SlidingPillTabs
+                      layoutId="forma-habit-polarity-pill"
+                      size="sm"
+                      className="w-full justify-between bg-canvas"
                       value={polarity}
-                      onChange={(e) => setPolarity(e.target.value as HabitPolarity)}
-                      className="h-10 rounded-full border border-input bg-surface px-3.5 text-xs text-ink"
-                      aria-label="Habit polarity"
-                    >
-                      <option value="good">Build (Good)</option>
-                      <option value="bad">Break (Avoid)</option>
-                    </select>
+                      onChange={setPolarity}
+                      options={[
+                        { id: 'good', label: 'Build' },
+                        { id: 'bad', label: 'Break' },
+                      ]}
+                    />
                     <Input
                       value={cue}
                       onChange={(e) => setCue(e.target.value)}
@@ -504,6 +468,7 @@ export function HabitsHealthView({
           {habits.length === 0 ? (
             <div data-tour="habit-matrix">
               <EmptyState
+                variant="habits"
                 title={starterAction.title}
                 description={starterAction.description}
                 action={
@@ -1016,194 +981,20 @@ export function HabitsHealthView({
       )}
 
       {activeTab === 'health' && (
-        <div className="space-y-5">
-          {/* Minimal 1-line quick health check-in */}
-          <SpotlightCard className="p-4 sm:p-5 space-y-2.5">
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-              <Input
-                value={healthTitle}
-                onChange={(e) => setHealthTitle(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && void handleAddHealthLog()}
-                placeholder="Quick log: walk, sleep, energy, workout…"
-                className="flex-1"
-                aria-label="New health log title"
-              />
-              <div className="flex items-center gap-2 shrink-0">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setHealthOptionsOpen((v) => !v)}
-                  className="h-10 px-3.5"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  Metrics
-                </Button>
-                <Button
-                  onClick={() => void handleAddHealthLog()}
-                  disabled={!healthTitle.trim() || healthSaving}
-                  className="h-10"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  {healthSaving ? 'Saving…' : 'Save Log'}
-                </Button>
-              </div>
-            </div>
-
-            <AnimatePresence initial={false}>
-              {healthOptionsOpen && (
-                <motion.div
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={DRAWER_TRANSITION}
-                  className="overflow-hidden"
-                >
-                  <div className="pt-2.5 border-t border-rule space-y-2.5">
-                    <Input
-                      value={healthTopic}
-                      onChange={(e) => setHealthTopic(e.target.value)}
-                      placeholder="Tag (Training, Sleep, Recovery…)"
-                      aria-label="Health log tag"
-                    />
-                    <Textarea
-                      value={healthBody}
-                      onChange={(e) => setHealthBody(e.target.value)}
-                      placeholder="Optional metrics: distance, duration, resting HR, energy notes…"
-                      rows={2}
-                    />
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </SpotlightCard>
-
-          {/* Primary clean log list */}
-          <SpotlightCard className="p-5 sm:p-6">
-            <div className="flex items-center justify-between gap-2 mb-4">
-              <h2 className="font-display text-lg font-semibold text-ink">Training &amp; Recovery Logs</h2>
-              {healthLogsThisWeek > 0 && (
-                <span className="font-mono text-[10px] uppercase text-ink-muted tabular-nums">
-                  {healthLogsThisWeek} this week
-                </span>
-              )}
-            </div>
-            {healthLogs.length === 0 ? (
-              <p className="text-xs text-ink-muted py-6 text-center">No health entries logged yet.</p>
-            ) : (
-              <div className="space-y-2.5">
-                {healthLogs.map((log) => (
-                  <div
-                    key={log.id}
-                    className={cn(
-                      'rounded-xl border border-rule bg-canvas p-4 flex items-start justify-between gap-3',
-                      focusedRecordId === log.id && 'ring-2 ring-accent'
-                    )}
-                  >
-                    <div className="min-w-0">
-                      <p className="font-mono text-[10px] uppercase text-ink-muted">
-                        {log.topic || 'Health'} {log.createdDate ? `· ${log.createdDate}` : ''}
-                      </p>
-                      <p className="text-sm font-semibold text-ink mt-0.5">{log.title}</p>
-                      {log.body && <p className="text-xs text-ink-secondary mt-1">{log.body}</p>}
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8 text-ink-muted hover:text-danger shrink-0"
-                      aria-label={`Delete ${log.title}`}
-                      onClick={() => setDeleteTarget({ kind: 'health', id: log.id, title: log.title })}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </SpotlightCard>
-
-          {/* Expandable secondary health details & linked actions drawer */}
-          <div className="space-y-4">
-            <button
-              type="button"
-              onClick={() => setHealthDetailsOpen((v) => !v)}
-              aria-expanded={healthDetailsOpen}
-              className="w-full min-h-[48px] rounded-xl border border-rule bg-surface px-4 py-3 flex items-center justify-between gap-3 text-left hover:border-rule-strong hover:bg-surface-elevated transition-colors cursor-pointer"
-            >
-              <span className="flex items-center gap-2.5 min-w-0">
-                <HeartPulse className="w-4 h-4 text-ink-muted shrink-0" />
-                <span className="text-xs sm:text-sm font-medium text-ink">
-                  {healthDetailsOpen ? 'Hide health summary & linked actions' : 'Health summary & linked actions'}
-                </span>
-              </span>
-              <span className="flex items-center gap-2 shrink-0 text-[11px] font-mono text-ink-muted tabular-nums">
-                <span className="hidden sm:inline">
-                  {healthTasks.length} linked task{healthTasks.length === 1 ? '' : 's'}
-                </span>
-                {healthDetailsOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-              </span>
-            </button>
-
-            <AnimatePresence initial={false}>
-              {healthDetailsOpen && (
-                <motion.div
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={DRAWER_TRANSITION}
-                  className="overflow-hidden"
-                >
-                  <SpotlightCard className="p-5 sm:p-6 space-y-5">
-                    <div className="grid grid-cols-3 gap-3 pb-4 border-b border-rule">
-                      <div>
-                        <p className="font-mono text-[10px] uppercase text-ink-muted">Total logs</p>
-                        <p className="mt-0.5 font-display text-xl font-semibold text-ink tabular-nums">
-                          {healthLogs.length}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="font-mono text-[10px] uppercase text-ink-muted">Past 7 days</p>
-                        <p className="mt-0.5 font-display text-xl font-semibold text-ink tabular-nums">
-                          {healthLogsThisWeek}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="font-mono text-[10px] uppercase text-ink-muted">Open actions</p>
-                        <p className="mt-0.5 font-display text-xl font-semibold text-ink tabular-nums">
-                          {healthTasks.filter((t) => t.status !== 'done').length}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div>
-                      <h3 className="font-display text-base font-semibold text-ink mb-3">Linked Health Actions</h3>
-                      {healthTasks.length === 0 ? (
-                        <p className="text-xs text-ink-muted py-3">
-                          Assign a task to Health &amp; Fitness to see it here.
-                        </p>
-                      ) : (
-                        <ul className="space-y-2">
-                          {healthTasks.map((t) => (
-                            <li key={t.id} className="rounded-xl bg-canvas border border-rule px-3.5 py-2.5">
-                              <p className="text-xs font-medium text-ink">{t.title}</p>
-                              <p className="font-mono text-[10px] uppercase text-ink-muted">
-                                {t.status} {t.dueDate ? `· ${t.dueDate}` : ''}
-                              </p>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  </SpotlightCard>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        </div>
+        <GymTrainingPanel
+          ownerId={ownerId}
+          todayIso={todayIso}
+          focusedRecordId={focusedRecordId}
+          vault={vault}
+          tasks={tasks}
+          onCreateVaultEntry={onCreateVaultEntry}
+          onRequestDeleteLog={(id, logTitle) => setDeleteTarget({ kind: 'health', id, title: logTitle })}
+        />
       )}
 
       <ConfirmActionDialog
         open={Boolean(deleteTarget)}
-        title={deleteTarget?.kind === 'habit' ? 'Delete habit?' : 'Delete health log?'}
+        title={deleteTarget?.kind === 'habit' ? 'Delete habit?' : 'Delete training log?'}
         description={deleteTarget ? `Remove "${deleteTarget.title}" permanently from Growth?` : ''}
         busy={deletingBusy}
         onConfirm={async () => {

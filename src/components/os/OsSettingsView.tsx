@@ -54,6 +54,7 @@ import { SlidingPillTabs, SpotlightCard, SpringProgressBar } from '../MotionPrim
 import { SectionHeading } from './OsPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
+import { TactileSelect } from '../ui/tactile-select';
 import { cn } from '../../lib/utils';
 
 interface OsSettingsViewProps {
@@ -389,18 +390,17 @@ export function OsSettingsView({
             <label htmlFor="currency-select" className="text-xs text-ink-muted block mb-2">
               Display Currency (preserves original amounts to avoid rounding drift)
             </label>
-            <select
+            <TactileSelect
               id="currency-select"
+              ariaLabel="Display Currency"
               value={profile.currencyCode}
-              onChange={(e) => void onChangeCurrency(e.target.value as CurrencyCode)}
-              className="w-full h-10 rounded-full border border-input bg-surface px-4 text-xs text-ink"
-            >
-              {SUPPORTED_CURRENCIES.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.code} ({c.symbol.trim()}) — {c.name}
-                </option>
-              ))}
-            </select>
+              onValueChange={(next) => void onChangeCurrency(next as CurrencyCode)}
+              options={SUPPORTED_CURRENCIES.map((c) => ({
+                value: c.code,
+                label: `${c.code} (${c.symbol.trim()})`,
+                description: c.name,
+              }))}
+            />
           </div>
           <div>
             <p className="text-xs text-ink-muted mb-2">GPA Calculation Scale</p>
