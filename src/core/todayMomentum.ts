@@ -333,3 +333,354 @@ export function resolveIdentityStatement(
     source: 'streak',
   };
 }
+
+// ---------------------------------------------------------------------------
+// Implementation Intentions — Time-of-Day Rhythm Anchors
+// ---------------------------------------------------------------------------
+
+export type RhythmAnchor = 'morning' | 'afternoon' | 'evening' | 'anytime';
+
+export const RHYTHM_ANCHOR_OPTIONS: ReadonlyArray<{
+  id: RhythmAnchor;
+  label: string;
+  windowHint: string;
+}> = [
+  { id: 'morning', label: 'Morning', windowHint: 'Before noon' },
+  { id: 'afternoon', label: 'Afternoon', windowHint: 'Midday flow' },
+  { id: 'evening', label: 'Evening', windowHint: 'Wind down' },
+  { id: 'anytime', label: 'Anytime', windowHint: 'Flexible' },
+];
+
+export const RHYTHM_GROUP_ORDER: readonly RhythmAnchor[] = [
+  'morning',
+  'afternoon',
+  'evening',
+  'anytime',
+];
+
+export const FORMA_ANCHORS_UPDATED_EVENT = 'forma:anchors-updated';
+
+const TASK_ANCHORS_STORAGE_PREFIX = 'forma_task_anchors_v1:';
+const HABIT_ANCHORS_STORAGE_PREFIX = 'forma_habit_anchors_v1:';
+const FRESH_WEEK_LOCKED_PREFIX = 'forma_fresh_week_locked_v1:';
+
+function safeAnchorUid(uid: string): string {
+  return uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || 'preview';
+}
+
+export function formatRhythmAnchorLabel(anchor: RhythmAnchor): string {
+  switch (anchor) {
+    case 'morning':
+      return 'Morning';
+    case 'afternoon':
+      return 'Afternoon';
+    case 'evening':
+      return 'Evening';
+    default:
+      return 'Anytime';
+  }
+}
+
+export function parseRhythmAnchor(text?: string | null): RhythmAnchor {
+  const clean = (text ?? '').trim().toLowerCase();
+  if (!clean) return 'anytime';
+  if (/^morning(\b|\s*·)/.test(clean)) return 'morning';
+  if (/^afternoon(\b|\s*·)/.test(clean)) return 'afternoon';
+  if (/^evening(\b|\s*·)/.test(clean)) return 'evening';
+  if (/^anytime(\b|\s*·)/.test(clean)) return 'anytime';
+  return 'anytime';
+}
+
+export function stripRhythmAnchor(text?: string | null): string {
+  const raw = (text ?? '').trim();
+  if (!raw) return '';
+  return raw.replace(/^(morning|afternoon|evening|anytime)(\s*·\s*|\s+-\s+|$)/i, '').trim();
+}
+
+export function applyRhythmAnchorToCue(cue: string | undefined | null, anchor: RhythmAnchor): string {
+  const stripped = stripRhythmAnchor(cue);
+  if (anchor === 'anytime') {
+    return stripped.slice(0, 120);
+  }
+  const label = formatRhythmAnchorLabel(anchor);
+  return (stripped ? `${label} · ${stripped}` : label).slice(0, 120);
+}
+
+function readAnchorMap(storageKey: string): Record<string, RhythmAnchor> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, RhythmAnchor> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v === 'morning' || v === 'afternoon' || v === 'evening' || v === 'anytime') {
+        out[k] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeAnchorEntry(
+  storageKey: string,
+  uid: string,
+  itemId: string,
+  anchor: RhythmAnchor
+): Record<string, RhythmAnchor> {
+  const curr = readAnchorMap(storageKey);
+  const next = { ...curr };
+  if (anchor === 'anytime') {
+    next[itemId] = 'anytime';
+  } else {
+    next[itemId] = anchor;
+  }
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(next));
+      window.dispatchEvent(new CustomEvent(FORMA_ANCHORS_UPDATED_EVENT, { detail: { uid } }));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return next;
+}
+
+export function readTaskAnchorMap(uid: string): Record<string, RhythmAnchor> {
+  return readAnchorMap(`${TASK_ANCHORS_STORAGE_PREFIX}${safeAnchorUid(uid)}`);
+}
+
+export function writeTaskAnchor(
+  uid: string,
+  taskId: string,
+  anchor: RhythmAnchor
+): Record<string, RhythmAnchor> {
+  return writeAnchorEntry(
+    `${TASK_ANCHORS_STORAGE_PREFIX}${safeAnchorUid(uid)}`,
+    uid,
+    taskId,
+    anchor
+  );
+}
+
+export function readHabitAnchorMap(uid: string): Record<string, RhythmAnchor> {
+  return readAnchorMap(`${HABIT_ANCHORS_STORAGE_PREFIX}${safeAnchorUid(uid)}`);
+}
+
+export function writeHabitAnchor(
+  uid: string,
+  habitId: string,
+  anchor: RhythmAnchor
+): Record<string, RhythmAnchor> {
+  return writeAnchorEntry(
+    `${HABIT_ANCHORS_STORAGE_PREFIX}${safeAnchorUid(uid)}`,
+    uid,
+    habitId,
+    anchor
+  );
+}
+
+export function resolveHabitRhythmAnchor(
+  habit: Pick<HabitItem, 'id' | 'cue'>,
+  overrides: Record<string, RhythmAnchor>
+): RhythmAnchor {
+  if (habit.id in overrides) return overrides[habit.id];
+  return parseRhythmAnchor(habit.cue);
+}
+
+export function resolveTaskRhythmAnchor(
+  task: Pick<TaskItem, 'id' | 'notes'>,
+  overrides: Record<string, RhythmAnchor>
+): RhythmAnchor {
+  if (task.id in overrides) return overrides[task.id];
+  return parseRhythmAnchor(task.notes);
+}
+
+export function migrateGuestAnchorsToUser(fromUid: string, toUid: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  if (safeAnchorUid(fromUid) === safeAnchorUid(toUid)) return;
+  const pairs: Array<[string, string]> = [
+    [
+      `${TASK_ANCHORS_STORAGE_PREFIX}${safeAnchorUid(fromUid)}`,
+      `${TASK_ANCHORS_STORAGE_PREFIX}${safeAnchorUid(toUid)}`,
+    ],
+    [
+      `${HABIT_ANCHORS_STORAGE_PREFIX}${safeAnchorUid(fromUid)}`,
+      `${HABIT_ANCHORS_STORAGE_PREFIX}${safeAnchorUid(toUid)}`,
+    ],
+  ];
+  for (const [srcKey, dstKey] of pairs) {
+    const src = readAnchorMap(srcKey);
+    if (Object.keys(src).length === 0) continue;
+    const dst = readAnchorMap(dstKey);
+    const merged = { ...src, ...dst };
+    try {
+      window.localStorage.setItem(dstKey, JSON.stringify(merged));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Goal-Gradient Acceleration Engine
+// ---------------------------------------------------------------------------
+
+export interface GoalGradientInput {
+  momentumPct: number;
+  todayHasActivePillar: boolean;
+  habitsDone: number;
+  habitsTotal: number;
+  oneThingDone: boolean;
+  hasOneThing: boolean;
+  gymDoneToday: boolean;
+  gymScheduledToday: boolean;
+  gymIsRestDayToday: boolean;
+  gymCompletedWeek: number;
+  gymScheduledWeek: number;
+}
+
+export interface GoalGradientResult {
+  isHighMomentum: boolean;
+  isDayComplete: boolean;
+  todayCue: string | null;
+  habitsCue: string | null;
+  gymWeeklyCue: string | null;
+  isGymNearTarget: boolean;
+}
+
+export function evaluateGoalGradient({
+  momentumPct,
+  todayHasActivePillar,
+  habitsDone,
+  habitsTotal,
+  oneThingDone,
+  hasOneThing,
+  gymDoneToday,
+  gymScheduledToday,
+  gymIsRestDayToday,
+  gymCompletedWeek,
+  gymScheduledWeek,
+}: GoalGradientInput): GoalGradientResult {
+  const safePct = Math.max(0, Math.min(100, Math.round(momentumPct)));
+  const isDayComplete = todayHasActivePillar && safePct >= 100;
+  const isHighMomentum = todayHasActivePillar && safePct >= 75 && safePct < 100;
+
+  const habitsRemaining = Math.max(0, habitsTotal - habitsDone);
+  const oneThingOpen = hasOneThing && !oneThingDone;
+  const gymOpenToday = gymScheduledToday && !gymIsRestDayToday && !gymDoneToday;
+
+  let todayCue: string | null = null;
+  if (isDayComplete) {
+    todayCue = 'All active pillars complete — rhythm locked in.';
+  } else if (habitsRemaining === 1 && !oneThingOpen && !gymOpenToday) {
+    todayCue = '1 habit left to close out today';
+  } else if (oneThingOpen && habitsRemaining === 0 && !gymOpenToday) {
+    todayCue = "Finish Today's One Thing to hit 100%";
+  } else if (gymOpenToday && habitsRemaining === 0 && !oneThingOpen) {
+    todayCue = '1 workout left to close out today';
+  } else if (isHighMomentum && habitsRemaining === 1) {
+    todayCue = '1 habit left to push past the finish line';
+  } else if (isHighMomentum) {
+    todayCue = 'Past 75% — one focused push closes out today';
+  }
+
+  let habitsCue: string | null = null;
+  if (habitsTotal > 0) {
+    if (habitsRemaining === 1) {
+      habitsCue = '1 habit left to close out today';
+    } else if (
+      habitsRemaining > 1 &&
+      habitsTotal >= 4 &&
+      habitsDone / habitsTotal >= 0.75
+    ) {
+      habitsCue = `${habitsRemaining} habits left to close out today`;
+    }
+  }
+
+  let gymWeeklyCue: string | null = null;
+  const gymRemainingWeek = Math.max(0, gymScheduledWeek - gymCompletedWeek);
+  const isGymNearTarget =
+    gymScheduledWeek > 0 &&
+    gymRemainingWeek > 0 &&
+    (gymRemainingWeek === 1 || gymCompletedWeek / gymScheduledWeek >= 0.75);
+
+  if (gymScheduledWeek > 0) {
+    if (gymRemainingWeek === 0) {
+      gymWeeklyCue = 'Weekly split target hit — recovery protected';
+    } else if (gymRemainingWeek === 1) {
+      gymWeeklyCue = '1 workout away from hitting your weekly split';
+    } else if (gymCompletedWeek / gymScheduledWeek >= 0.75) {
+      gymWeeklyCue = `${gymRemainingWeek} workouts away from hitting your weekly split`;
+    }
+  }
+
+  return {
+    isHighMomentum,
+    isDayComplete,
+    todayCue,
+    habitsCue,
+    gymWeeklyCue,
+    isGymNearTarget,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Fresh-Start Weekly Lock Persistence
+// ---------------------------------------------------------------------------
+
+export interface FreshWeekLockRecord {
+  weekKey: string;
+  lockedAtIso: string;
+  oneThingTitle: string;
+}
+
+export function getIsoWeekKey(isoDate: string): string {
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return isoDate;
+  const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+  const day = dt.getDay(); // 0=Sun..6=Sat
+  const diffToMon = day === 0 ? -6 : 1 - day;
+  return addDaysIso(isoDate, diffToMon);
+}
+
+export function readFreshWeekLock(uid: string, todayIso: string): FreshWeekLockRecord | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(`${FRESH_WEEK_LOCKED_PREFIX}${safeAnchorUid(uid)}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<FreshWeekLockRecord>;
+    const currentWeekKey = getIsoWeekKey(todayIso);
+    const nextWeekKey = addDaysIso(currentWeekKey, 7);
+    if (
+      typeof parsed.weekKey === 'string' &&
+      (parsed.weekKey === currentWeekKey || parsed.weekKey === nextWeekKey) &&
+      typeof parsed.lockedAtIso === 'string'
+    ) {
+      return {
+        weekKey: parsed.weekKey,
+        lockedAtIso: parsed.lockedAtIso,
+        oneThingTitle: typeof parsed.oneThingTitle === 'string' ? parsed.oneThingTitle : '',
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeFreshWeekLock(uid: string, record: FreshWeekLockRecord): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(
+      `${FRESH_WEEK_LOCKED_PREFIX}${safeAnchorUid(uid)}`,
+      JSON.stringify(record)
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+

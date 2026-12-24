@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { CalendarDays, Dumbbell, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { CalendarDays, CheckCircle2, Dumbbell, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { HabitItem, OsCalendarEvent, ProjectOrGoal, TaskItem, UserLifeProfile, WorkspaceView } from '../../types/os';
 import {
   build30DayGymHeatmap,
@@ -32,6 +32,12 @@ import {
   parseWeeklyReflectionPrompts,
   readFocusHistoryMap,
 } from '../../core/reviewAnalytics';
+import {
+  FreshWeekLockRecord,
+  getIsoWeekKey,
+  readFreshWeekLock,
+  writeFreshWeekLock,
+} from '../../core/todayMomentum';
 import { AnimatedCheck, AnimatedCounter, SlidingPillTabs } from '../MotionPrimitives';
 import { HabitConsistencyHeatmap30, WeeklyFocusHoursChart } from '../workspace/AnalyticsCharts';
 import { LifeBalanceRadar } from './LifeBalanceRadar';
@@ -54,6 +60,7 @@ interface ReviewViewProps {
   gymEnabled?: boolean;
   onOpenArchitect?: () => void;
   onNavigate?: (view: WorkspaceView) => void;
+  onLockInFreshWeek?: (nextOneThing: string) => Promise<boolean | void> | boolean | void;
 }
 
 const QUIET_TRANSITION = { duration: 0.18, ease: [0.16, 1, 0.3, 1] as const };
@@ -102,11 +109,22 @@ export function ReviewView({
   gymEnabled = true,
   onOpenArchitect,
   onNavigate,
+  onLockInFreshWeek,
 }: ReviewViewProps) {
+  const todayIso = toLocalIsoDate();
+  const safeOwnerId = ownerId || 'preview';
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [balanceView, setBalanceView] = useState<'radar' | 'bars'>('radar');
   const [heatmapTab, setHeatmapTab] = useState<'habits' | 'gym'>('habits');
   const [dismissedWeek, setDismissedWeek] = useState<string | null>(null);
+  const [lockingWeek, setLockingWeek] = useState(false);
+  const [freshWeekBundle, setFreshWeekBundle] = useState<{
+    owner: string;
+    record: FreshWeekLockRecord | null;
+  }>(() => ({
+    owner: safeOwnerId,
+    record: readFreshWeekLock(safeOwnerId, todayIso),
+  }));
   const [promptDraft, setPromptDraft] = useState<{
     serialized: string;
     prompts: GuidedReflectionPrompts;
@@ -116,18 +134,26 @@ export function ReviewView({
   }));
 
   const [gymBundle, setGymBundle] = useState<{ owner: string; state: GymTrainingState }>(() => ({
-    owner: ownerId,
-    state: readGymState(ownerId),
+    owner: safeOwnerId,
+    state: readGymState(safeOwnerId),
   }));
 
   const gymState = useMemo(
-    () => (gymBundle.owner === ownerId ? gymBundle.state : readGymState(ownerId)),
-    [gymBundle, ownerId]
+    () => (gymBundle.owner === safeOwnerId ? gymBundle.state : readGymState(safeOwnerId)),
+    [gymBundle, safeOwnerId]
+  );
+
+  const freshWeekLock = useMemo(
+    () =>
+      freshWeekBundle.owner === safeOwnerId
+        ? freshWeekBundle.record
+        : readFreshWeekLock(safeOwnerId, todayIso),
+    [freshWeekBundle, safeOwnerId, todayIso]
   );
 
   useEffect(() => {
     const sync = () => {
-      setGymBundle({ owner: ownerId, state: readGymState(ownerId) });
+      setGymBundle({ owner: safeOwnerId, state: readGymState(safeOwnerId) });
     };
     window.addEventListener(GYM_STATE_UPDATED_EVENT, sync);
     window.addEventListener('storage', sync);
@@ -135,9 +161,7 @@ export function ReviewView({
       window.removeEventListener(GYM_STATE_UPDATED_EVENT, sync);
       window.removeEventListener('storage', sync);
     };
-  }, [ownerId]);
-
-  const todayIso = toLocalIsoDate();
+  }, [safeOwnerId]);
   const isWeekend = useMemo(() => isWeekendDate(), []);
   const safeDoneIds = Array.isArray(doneIds) ? doneIds : [];
   const completedCount = WEEKLY_RESET_STEPS.filter((s) => safeDoneIds.includes(s.id)).length;
@@ -222,6 +246,27 @@ export function ReviewView({
     currentPrompts.whatSlipped,
     currentPrompts.nextOneThing,
   ].filter((v) => v.trim().length > 0).length;
+
+  const handleLockInFreshWeek = async () => {
+    if (lockingWeek) return;
+    setLockingWeek(true);
+    try {
+      const nextOneThing = currentPrompts.nextOneThing.trim();
+      onChangeReflection(formatWeeklyReflectionPrompts(currentPrompts));
+      const res = onLockInFreshWeek ? await onLockInFreshWeek(nextOneThing) : true;
+      if (res !== false) {
+        const record: FreshWeekLockRecord = {
+          weekKey: getIsoWeekKey(todayIso),
+          lockedAtIso: todayIso,
+          oneThingTitle: nextOneThing,
+        };
+        writeFreshWeekLock(safeOwnerId, record);
+        setFreshWeekBundle({ owner: safeOwnerId, record });
+      }
+    } finally {
+      setLockingWeek(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -507,7 +552,7 @@ export function ReviewView({
                   </p>
                 </div>
               </div>
-              <MiniRing percent={gymAdherence.pct} size={42} stroke={4} />
+              <MiniRing percent={gymAdherence.pct} size={42} stroke={4} brighten />
             </div>
           )}
 
@@ -609,7 +654,7 @@ export function ReviewView({
                   className="mt-0.5"
                 />
               </div>
-              <MiniRing percent={pct} size={58} stroke={5} />
+              <MiniRing percent={pct} size={58} stroke={5} brighten />
             </div>
 
             <ul className="space-y-2.5">
@@ -685,6 +730,55 @@ export function ReviewView({
                   />
                 </div>
               ))}
+            </div>
+
+            <div className="pt-4 border-t border-rule flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              {freshWeekLock ? (
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className="w-8 h-8 rounded-xl inline-flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: 'var(--forma-emerald-soft)',
+                      color: 'var(--forma-emerald)',
+                    }}
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-ink">
+                      Fresh Week Locked In — Monday is primed
+                    </p>
+                    <p className="text-[11px] text-ink-muted truncate">
+                      {freshWeekLock.oneThingTitle
+                        ? `Today's One Thing: ${freshWeekLock.oneThingTitle}`
+                        : "Reflection saved and week reset complete."}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-ink">Ready for a clean slate?</p>
+                  <p className="text-[11px] text-ink-muted truncate">
+                    {currentPrompts.nextOneThing.trim()
+                      ? `Promotes "${currentPrompts.nextOneThing.trim()}" to Today's One Thing.`
+                      : 'Saves your weekly reflection and primes your fresh week.'}
+                  </p>
+                </div>
+              )}
+
+              <Button
+                onClick={() => void handleLockInFreshWeek()}
+                disabled={lockingWeek}
+                variant={freshWeekLock ? 'outline' : 'default'}
+                className="min-h-[42px] px-5 shrink-0 whitespace-nowrap"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {lockingWeek
+                  ? 'Locking in…'
+                  : freshWeekLock
+                  ? 'Update Fresh Week'
+                  : 'Lock In Fresh Week'}
+              </Button>
             </div>
           </RoomCard>
         </div>

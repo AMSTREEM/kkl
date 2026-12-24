@@ -312,14 +312,14 @@ export function OsShell({
       <ScrollProgressRail />
 
       {/* Calm Top Header: Brand · Today + 2–3 Tabs · Search / Capture / More */}
-      <header className="sticky top-0 z-30 px-2.5 sm:px-5 pt-2 sm:pt-3 pointer-events-none">
+      <header className="sticky top-0 z-40 px-2.5 sm:px-5 pt-2 sm:pt-3 pointer-events-none">
         <div className={cn('mx-auto flex items-center justify-between gap-2', WIDTH_CLASS[readingWidth])}>
           {/* Left: Brand + Sync Status */}
           <div className="pointer-events-auto flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onGoLanding}
-              className="h-11 px-3.5 rounded-full bg-surface/96 border border-rule forma-float-shadow flex items-center gap-2 text-ink whitespace-nowrap cursor-pointer hover:bg-surface transition-colors"
+              className="h-10 px-3.5 rounded-full bg-surface/92 backdrop-blur-md border border-rule forma-float-shadow flex items-center gap-2 text-ink whitespace-nowrap cursor-pointer hover:bg-surface transition-colors duration-150"
               aria-label="FORMA home"
             >
               <FormaMark className="w-4 h-4 text-ink" />
@@ -351,7 +351,7 @@ export function OsShell({
           <nav
             data-tour="top-nav"
             aria-label="Primary workspace navigation"
-            className="pointer-events-auto hidden lg:flex items-center gap-0.5 p-1.5 rounded-full bg-surface/96 border border-rule forma-float-shadow text-xs font-medium"
+            className="pointer-events-auto hidden lg:flex items-center gap-1 p-1 h-11 rounded-full bg-surface/92 backdrop-blur-md border border-rule forma-float-shadow text-xs font-medium"
           >
             {primaryNavItems.map((item) => {
               const active = item.matchViews.includes(activeView);
@@ -362,14 +362,14 @@ export function OsShell({
                   onClick={() => onSelectView(item.view)}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'min-h-[34px] px-4 py-1.5 rounded-full transition-[color,background-color] duration-150 whitespace-nowrap cursor-pointer flex items-center gap-1.5',
+                    'h-9 px-3.5 rounded-full transition-[color,background-color] duration-150 whitespace-nowrap cursor-pointer flex items-center gap-1.5',
                     active
                       ? 'bg-accent text-accent-ink'
                       : 'text-ink-secondary hover:text-ink hover:bg-canvas'
                   )}
                 >
                   <span>{item.label}</span>
-                  {item.view === 'inbox' && inboxCount > 0 && (
+                  {item.view === 'inbox' && inboxCount > 3 && (
                     <span
                       className={cn(
                         'px-1.5 py-0.5 rounded-full font-mono text-[10px] leading-none tabular-nums',
@@ -392,7 +392,7 @@ export function OsShell({
               onClick={onOpenSearch}
               aria-label="Search workspace"
               title="Search everything (⌘K)"
-              className="h-11 w-11 sm:w-auto sm:px-3.5 rounded-full bg-surface/96 border border-rule forma-float-shadow text-ink-secondary hover:text-ink inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="h-10 w-10 sm:w-auto sm:px-3.5 rounded-full bg-surface/92 backdrop-blur-md border border-rule forma-float-shadow text-ink-secondary hover:text-ink inline-flex items-center justify-center gap-2 transition-colors duration-150 cursor-pointer"
             >
               <Search className="w-4 h-4 shrink-0" />
               <span className="hidden xl:inline text-xs font-medium">Search</span>
@@ -405,7 +405,7 @@ export function OsShell({
               onClick={onOpenCapture}
               aria-label="Quick capture"
               title="Capture anything (C)"
-              className="h-11 px-3.5 sm:px-4 rounded-full bg-accent text-accent-ink forma-float-shadow hover:bg-accent-hover inline-flex items-center gap-1.5 text-xs font-medium transition-[transform,colors] active:scale-[0.95] whitespace-nowrap cursor-pointer"
+              className="h-10 px-3.5 sm:px-4 rounded-full bg-accent text-accent-ink forma-float-shadow hover:bg-accent-hover inline-flex items-center gap-1.5 text-xs font-medium transition-[transform,colors] duration-150 active:scale-[0.95] whitespace-nowrap cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span className="hidden sm:inline">Capture</span>
@@ -421,17 +421,17 @@ export function OsShell({
                 aria-haspopup="menu"
                 aria-label="More views, settings, and modules"
                 className={cn(
-                  'relative h-11 w-11 rounded-full border forma-float-shadow inline-flex items-center justify-center transition-[transform,colors] active:scale-[0.96] cursor-pointer',
+                  'relative h-10 w-10 rounded-full border forma-float-shadow inline-flex items-center justify-center transition-[transform,colors] duration-150 active:scale-[0.96] cursor-pointer',
                   activeView === 'settings' || moreMenuOpen
                     ? 'bg-accent text-accent-ink border-accent'
-                    : 'bg-surface/96 text-ink-secondary hover:text-ink border-rule'
+                    : 'bg-surface/92 backdrop-blur-md text-ink-secondary hover:text-ink border-rule'
                 )}
               >
                 <MoreHorizontal className="w-4 h-4" />
                 {isWeekend && activeView !== 'reset' && !moreMenuOpen && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-2 right-2 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-surface"
+                    className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-surface"
                   />
                 )}
               </button>
@@ -467,7 +467,7 @@ export function OsShell({
                               )}
                             >
                               <span className="truncate">{mod.label}</span>
-                              {mod.view === 'inbox' && inboxCount > 0 && (
+                              {mod.view === 'inbox' && inboxCount > 3 && (
                                 <span className="font-mono text-[10px] tabular-nums opacity-75">
                                   {inboxCount}
                                 </span>
@@ -577,7 +577,7 @@ export function OsShell({
               type="button"
               onClick={() => setMobileSheetOpen(true)}
               aria-label="Open menu and settings"
-              className="lg:hidden h-11 w-11 rounded-full bg-surface/96 border border-rule forma-float-shadow text-ink inline-flex items-center justify-center cursor-pointer"
+              className="lg:hidden h-10 w-10 rounded-full bg-surface/92 backdrop-blur-md border border-rule forma-float-shadow text-ink inline-flex items-center justify-center cursor-pointer"
             >
               <Menu className="w-4 h-4" />
             </button>
@@ -585,10 +585,10 @@ export function OsShell({
         </div>
       </header>
 
-      {/* Main Content with Mobile Safe-Area Bottom Clearance */}
+      {/* Main Content with Generous Safe-Area Bottom Clearance */}
       <main
         className={cn(
-          'w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-28 lg:pb-16 flex-1 min-w-0',
+          'w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-32 pb-[calc(8rem+env(safe-area-inset-bottom))] flex-1 min-w-0',
           WIDTH_CLASS[readingWidth]
         )}
       >
@@ -601,7 +601,7 @@ export function OsShell({
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
           aria-label="Return to top"
-          className="forma-page-enter fixed right-4 bottom-20 lg:right-6 lg:bottom-6 z-20 h-11 w-11 rounded-full bg-surface/96 border border-rule-strong text-ink inline-flex items-center justify-center forma-float-shadow hover:bg-canvas transition-colors active:scale-[0.94] cursor-pointer"
+          className="forma-page-enter fixed right-4 bottom-24 lg:right-6 lg:bottom-8 z-30 h-10 w-10 rounded-full bg-surface/92 backdrop-blur-md border border-rule-strong text-ink inline-flex items-center justify-center forma-float-shadow hover:bg-canvas transition-colors duration-150 active:scale-[0.94] cursor-pointer"
         >
           <ArrowUp className="w-4 h-4" />
         </button>
@@ -610,7 +610,7 @@ export function OsShell({
       {/* Mobile Bottom Navigation mirroring Today + 2–3 Focus Areas + More */}
       <nav
         aria-label="Mobile primary navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface/96 border-t border-rule pb-[env(safe-area-inset-bottom)]"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-surface/92 backdrop-blur-md border-t border-rule pb-[env(safe-area-inset-bottom)]"
       >
         <div className={cn('grid h-14 max-w-lg mx-auto px-0.5', mobileColsClass)}>
           {primaryNavItems.map((item) => {
@@ -622,7 +622,7 @@ export function OsShell({
                 type="button"
                 onClick={() => onSelectView(item.view)}
                 className={cn(
-                  'relative flex flex-col items-center justify-center gap-1 min-h-[48px] rounded-2xl mx-0.5 my-1 transition-colors cursor-pointer',
+                  'relative flex flex-col items-center justify-center gap-1 min-h-[46px] rounded-2xl mx-0.5 my-1 transition-colors cursor-pointer',
                   active ? 'text-ink' : 'text-ink-muted hover:text-ink-secondary'
                 )}
                 aria-current={active ? 'page' : undefined}
@@ -635,7 +635,7 @@ export function OsShell({
                 )}
                 <span className="relative">
                   <Icon className="w-[18px] h-[18px]" />
-                  {item.view === 'inbox' && inboxCount > 0 && (
+                  {item.view === 'inbox' && inboxCount > 3 && (
                     <span className="absolute -top-1 -right-2 min-w-[14px] h-[14px] px-0.5 rounded-full bg-accent text-accent-ink font-mono text-[9px] leading-[14px] text-center tabular-nums">
                       {inboxCount > 9 ? '9+' : inboxCount}
                     </span>
@@ -652,7 +652,7 @@ export function OsShell({
             type="button"
             onClick={() => setMobileSheetOpen(true)}
             className={cn(
-              'relative flex flex-col items-center justify-center gap-1 min-h-[48px] rounded-2xl mx-0.5 my-1 transition-colors cursor-pointer',
+              'relative flex flex-col items-center justify-center gap-1 min-h-[46px] rounded-2xl mx-0.5 my-1 transition-colors cursor-pointer',
               mobileSheetOpen || activeView === 'settings'
                 ? 'text-ink'
                 : 'text-ink-muted hover:text-ink-secondary'
@@ -681,7 +681,7 @@ export function OsShell({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setMobileSheetOpen(false)}
-              className="lg:hidden fixed inset-0 z-40 bg-black/45"
+              className="lg:hidden fixed inset-0 z-[55] bg-black/45"
               aria-hidden="true"
             />
             <motion.div
@@ -691,7 +691,7 @@ export function OsShell({
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
               transition={MOTION_SPRING}
-              className="lg:hidden fixed inset-x-0 bottom-0 z-50 rounded-t-[24px] bg-surface border-t border-rule-strong p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4 max-h-[82svh] overflow-y-auto forma-scroll"
+              className="lg:hidden fixed inset-x-0 bottom-0 z-[60] rounded-t-[24px] bg-surface border-t border-rule-strong p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4 max-h-[82svh] overflow-y-auto forma-scroll"
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">

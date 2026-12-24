@@ -47,6 +47,7 @@ import {
   writeGymState,
 } from '../../core/gymTraining';
 import { addDaysIso } from '../../core/osEngine';
+import { evaluateGoalGradient } from '../../core/todayMomentum';
 import { AnimatedCheck, SlidingPillTabs, SpotlightCard } from '../MotionPrimitives';
 import { EmptyState, MiniRing, RoomCard } from './OsPrimitives';
 import { Button } from '../ui/button';
@@ -150,6 +151,24 @@ export function GymTrainingPanel({
   const adherence = useMemo(
     () => calculateWeeklyTrainingAdherence(gymState, todayIso),
     [gymState, todayIso]
+  );
+
+  const gymGoalGradient = useMemo(
+    () =>
+      evaluateGoalGradient({
+        momentumPct: adherence.pct,
+        todayHasActivePillar: adherence.scheduled > 0,
+        habitsDone: 0,
+        habitsTotal: 0,
+        oneThingDone: true,
+        hasOneThing: false,
+        gymDoneToday: todayLog?.status === 'done',
+        gymScheduledToday: !todaySchedule.isRest,
+        gymIsRestDayToday: todaySchedule.isRest || todayLog?.status === 'rest',
+        gymCompletedWeek: adherence.completed,
+        gymScheduledWeek: adherence.scheduled,
+      }),
+    [adherence, todayLog?.status, todaySchedule.isRest]
   );
 
   const selectedSlot =
@@ -388,6 +407,17 @@ export function GymTrainingPanel({
                 'One tap to log today’s workout. Add exercises below anytime.'
               )}
             </p>
+            {gymGoalGradient.gymWeeklyCue && (
+              <p
+                className="text-xs font-medium tabular-nums pt-0.5"
+                style={{
+                  color:
+                    adherence.pct >= 100 ? 'var(--forma-emerald)' : 'var(--forma-cobalt)',
+                }}
+              >
+                {gymGoalGradient.gymWeeklyCue}
+              </p>
+            )}
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
@@ -397,7 +427,7 @@ export function GymTrainingPanel({
                 {adherence.completed}/{adherence.scheduled}
               </p>
             </div>
-            <MiniRing percent={adherence.pct} size={50} stroke={4.5} />
+            <MiniRing percent={adherence.pct} size={50} stroke={4.5} brighten />
           </div>
         </div>
 

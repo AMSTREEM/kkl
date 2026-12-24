@@ -34,8 +34,21 @@ import {
   toLocalIsoDate,
 } from '../../core/osEngine';
 import { buildRoomStarterAction } from '../../core/lifeProfile';
+import {
+  applyRhythmAnchorToCue,
+  evaluateGoalGradient,
+  FORMA_ANCHORS_UPDATED_EVENT,
+  formatRhythmAnchorLabel,
+  readHabitAnchorMap,
+  resolveHabitRhythmAnchor,
+  RHYTHM_ANCHOR_OPTIONS,
+  RHYTHM_GROUP_ORDER,
+  RhythmAnchor,
+  stripRhythmAnchor,
+  writeHabitAnchor,
+} from '../../core/todayMomentum';
 import { AnimatedCheck, SlidingPillTabs, SpotlightCard } from '../MotionPrimitives';
-import { ConfirmActionDialog, EmptyState, LightDaySwitch, LoadMoreBar, RoomCard, RoomMetaLine, SectionHeading } from './OsPrimitives';
+import { ConfirmActionDialog, EmptyState, LightDaySwitch, LoadMoreBar, MiniRing, RoomCard, RoomMetaLine, SectionHeading } from './OsPrimitives';
 import { GymTrainingPanel } from './GymTrainingPanel';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -214,6 +227,33 @@ export function HabitsHealthView({
   const [category, setCategory] = useState('Personal');
   const [polarity, setPolarity] = useState<HabitPolarity>('good');
   const [cue, setCue] = useState('');
+  const [newHabitAnchor, setNewHabitAnchor] = useState<RhythmAnchor>('anytime');
+
+  const safeOwnerId = ownerId || 'preview';
+  const [habitAnchorBundle, setHabitAnchorBundle] = useState<{
+    owner: string;
+    map: Record<string, RhythmAnchor>;
+  }>(() => ({
+    owner: safeOwnerId,
+    map: readHabitAnchorMap(safeOwnerId),
+  }));
+
+  useEffect(() => {
+    const syncAnchors = () => {
+      setHabitAnchorBundle({ owner: safeOwnerId, map: readHabitAnchorMap(safeOwnerId) });
+    };
+    window.addEventListener(FORMA_ANCHORS_UPDATED_EVENT, syncAnchors);
+    window.addEventListener('storage', syncAnchors);
+    return () => {
+      window.removeEventListener(FORMA_ANCHORS_UPDATED_EVENT, syncAnchors);
+      window.removeEventListener('storage', syncAnchors);
+    };
+  }, [safeOwnerId]);
+
+  const habitAnchors = useMemo(
+    () => (habitAnchorBundle.owner === safeOwnerId ? habitAnchorBundle.map : readHabitAnchorMap(safeOwnerId)),
+    [habitAnchorBundle, safeOwnerId]
+  );
 
   const recoveryById = useMemo(() => {
     const map = new Map<string, HabitRecoveryState>();
@@ -227,6 +267,29 @@ export function HabitsHealthView({
     () => (lightDayActive ? habits.slice(0, 1) : habits),
     [habits, lightDayActive]
   );
+
+  const groupedDisplayedHabits = useMemo(() => {
+    const buckets: Record<RhythmAnchor, HabitItem[]> = {
+      morning: [],
+      afternoon: [],
+      evening: [],
+      anytime: [],
+    };
+    for (const h of displayedHabits) {
+      const anchor = resolveHabitRhythmAnchor(h, habitAnchors);
+      buckets[anchor].push(h);
+    }
+    const hasSpecificAnchors =
+      buckets.morning.length > 0 || buckets.afternoon.length > 0 || buckets.evening.length > 0;
+    return {
+      hasSpecificAnchors,
+      groups: RHYTHM_GROUP_ORDER.filter((anchor) => buckets[anchor].length > 0).map((anchor) => ({
+        anchor,
+        label: formatRhythmAnchorLabel(anchor),
+        items: buckets[anchor],
+      })),
+    };
+  }, [displayedHabits, habitAnchors]);
 
   const dailySummary = useMemo(() => {
     const total = displayedHabits.length;
@@ -264,6 +327,7 @@ export function HabitsHealthView({
     return {
       total,
       completedToday,
+      pct: total > 0 ? Math.round((completedToday / total) * 100) : 0,
       allDone: total > 0 && completedToday === total,
       recoveringCount,
       recoveredTodayCount,
@@ -271,6 +335,24 @@ export function HabitsHealthView({
       totalCheckinsLast7,
     };
   }, [displayedHabits, habits, recoveryById, todayIso, optimisticDone]);
+
+  const habitGoalGradient = useMemo(
+    () =>
+      evaluateGoalGradient({
+        momentumPct: dailySummary.pct,
+        todayHasActivePillar: dailySummary.total > 0,
+        habitsDone: dailySummary.completedToday,
+        habitsTotal: dailySummary.total,
+        oneThingDone: true,
+        hasOneThing: false,
+        gymDoneToday: true,
+        gymScheduledToday: false,
+        gymIsRestDayToday: true,
+        gymCompletedWeek: 0,
+        gymScheduledWeek: 0,
+      }),
+    [dailySummary]
+  );
 
   const insights = useMemo(
     () => (detailsDrawerOpen ? calculateHabitBehaviorInsights(habits, todayIso, 28) : null),
@@ -304,6 +386,10 @@ export function HabitsHealthView({
     if (!clean || habitSaving) return;
     setHabitSaving(true);
     try {
+      const resolvedCue = applyRhythmAnchorToCue(
+        preset?.cue ?? cue,
+        preset ? 'anytime' : newHabitAnchor
+      );
       const ok = await onCreateHabit({
         title: clean,
         category: (preset?.category ?? category).trim() || 'Personal',
@@ -313,14 +399,23 @@ export function HabitsHealthView({
         missedDates: [],
         scheduleDays: [1, 2, 3, 4, 5],
         trackingStartDate: todayIso,
-        cue: (preset?.cue ?? cue).trim(),
+        cue: resolvedCue,
       });
       if (!ok || preset) return;
       setTitle('');
       setCue('');
+      setNewHabitAnchor('anytime');
     } finally {
       setHabitSaving(false);
     }
+  };
+
+  const handleCycleHabitAnchor = (h: HabitItem) => {
+    const curr = resolveHabitRhythmAnchor(h, habitAnchors);
+    const order: RhythmAnchor[] = ['morning', 'afternoon', 'evening', 'anytime'];
+    const next = order[(order.indexOf(curr) + 1) % order.length];
+    const nextMap = writeHabitAnchor(safeOwnerId, h.id, next);
+    setHabitAnchorBundle({ owner: safeOwnerId, map: nextMap });
   };
 
 
@@ -459,6 +554,28 @@ export function HabitsHealthView({
                       aria-label="Habit cue"
                     />
                   </div>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-ink-muted mr-1">When:</span>
+                    {RHYTHM_ANCHOR_OPTIONS.map((opt) => {
+                      const active = newHabitAnchor === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setNewHabitAnchor(opt.id)}
+                          aria-pressed={active}
+                          className={cn(
+                            'min-h-[30px] px-2.5 rounded-full border text-[11px] font-medium transition-colors cursor-pointer',
+                            active
+                              ? 'bg-accent text-accent-ink border-accent'
+                              : 'bg-canvas text-ink-secondary border-rule hover:text-ink hover:border-rule-strong'
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </motion.div>
               )}
             </AnimatePresence>
@@ -493,19 +610,30 @@ export function HabitsHealthView({
           ) : (
             <div data-tour="habit-matrix" className="space-y-4">
               <RoomCard className="space-y-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <RoomMetaLine
-                    items={[
-                      lightDayActive ? 'Light Day check-in' : "Today's check-in",
-                      `${dailySummary.completedToday}/${dailySummary.total} logged today`,
-                      dailySummary.activeDaysLast7 > 0 ? `${dailySummary.activeDaysLast7}/7 active days` : undefined,
-                    ]}
-                  />
-                  {lightDayActive && habits.length > 1 && (
-                    <span className="text-xs text-ink-muted">
-                      {habits.length - 1} other habit{habits.length - 1 === 1 ? '' : 's'} resting quietly
-                    </span>
-                  )}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-0.5 min-w-0">
+                    <RoomMetaLine
+                      items={[
+                        lightDayActive ? 'Light Day check-in' : "Today's check-in",
+                        `${dailySummary.completedToday}/${dailySummary.total} logged today`,
+                        dailySummary.activeDaysLast7 > 0 ? `${dailySummary.activeDaysLast7}/7 active days` : undefined,
+                      ]}
+                    />
+                    {habitGoalGradient.habitsCue && (
+                      <p
+                        className="text-xs font-medium tabular-nums"
+                        style={{ color: 'var(--forma-cobalt)' }}
+                      >
+                        {habitGoalGradient.habitsCue}
+                      </p>
+                    )}
+                    {lightDayActive && habits.length > 1 && (
+                      <p className="text-xs text-ink-muted">
+                        {habits.length - 1} other habit{habits.length - 1 === 1 ? '' : 's'} resting quietly
+                      </p>
+                    )}
+                  </div>
+                  <MiniRing percent={dailySummary.pct} size={42} stroke={4} brighten />
                 </div>
 
                 {/* Supportive "Never miss twice" prompt (only shown when returning after a skipped day) */}
@@ -529,75 +657,106 @@ export function HabitsHealthView({
                   )}
                 </AnimatePresence>
 
-                <ul className="space-y-2">
-                  {displayedHabits.map((h) => {
-                    const recovery = recoveryById.get(h.id) ?? getHabitRecoveryState(h, todayIso);
-                    const isCellBusy = Boolean(busyCells[`checkin:${h.id}:${todayIso}`]);
-                    return (
-                      <li key={h.id}>
-                        <button
-                          type="button"
-                          disabled={isCellBusy}
-                          onClick={() => void handleToggleTodayCheckin(h, recovery.doneToday)}
-                          className={cn(
-                            'w-full min-h-[58px] px-4 py-3 rounded-xl border flex items-center justify-between gap-3 text-left transition-[transform,colors] duration-150 active:scale-[0.99] cursor-pointer disabled:opacity-75',
-                            recovery.doneToday
-                              ? 'bg-accent text-accent-ink border-accent'
-                              : recovery.needsRecovery
-                              ? 'bg-surface border-rule-strong hover:bg-surface-elevated'
-                              : 'bg-canvas text-ink border-rule hover:border-rule-strong',
-                            focusedRecordId === h.id && 'ring-2 ring-accent/70'
-                          )}
-                        >
-                          <span className="flex items-center gap-3 min-w-0">
-                            <span
+                <div className="space-y-4">
+                  {groupedDisplayedHabits.groups.map((group) => (
+                    <div key={group.anchor} className="space-y-2">
+                      {groupedDisplayedHabits.hasSpecificAnchors && (
+                        <p className="px-1 text-[11px] font-mono uppercase tracking-[0.06em] text-ink-muted">
+                          {group.label}
+                        </p>
+                      )}
+                      <ul className="space-y-2">
+                        {group.items.map((h) => {
+                          const recovery = recoveryById.get(h.id) ?? getHabitRecoveryState(h, todayIso);
+                          const isCellBusy = Boolean(busyCells[`checkin:${h.id}:${todayIso}`]);
+                          const anchor = resolveHabitRhythmAnchor(h, habitAnchors);
+                          const cleanCue = stripRhythmAnchor(h.cue);
+                          return (
+                            <li
+                              key={h.id}
                               className={cn(
-                                'w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors',
+                                'w-full min-h-[58px] px-4 py-3 rounded-xl border flex items-center justify-between gap-3 transition-colors duration-150',
                                 recovery.doneToday
-                                  ? 'border-accent-ink/60 bg-accent-ink/15'
+                                  ? 'bg-accent text-accent-ink border-accent'
                                   : recovery.needsRecovery
-                                  ? 'border-ink/40 bg-surface-muted'
-                                  : 'border-rule-strong'
+                                  ? 'bg-surface border-rule-strong hover:bg-surface-elevated'
+                                  : 'bg-canvas text-ink border-rule hover:border-rule-strong',
+                                focusedRecordId === h.id && 'ring-2 ring-accent/70'
                               )}
                             >
-                              <AnimatedCheck checked={recovery.doneToday} className="w-3.5 h-3.5" />
-                            </span>
-                            <span className="min-w-0">
-                              <span className="block text-sm font-medium truncate">{h.title}</span>
-                              {h.cue && (
+                              <button
+                                type="button"
+                                disabled={isCellBusy}
+                                onClick={() => void handleToggleTodayCheckin(h, recovery.doneToday)}
+                                className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer disabled:opacity-75"
+                              >
                                 <span
                                   className={cn(
-                                    'block text-[11px] truncate mt-0.5',
-                                    recovery.doneToday ? 'opacity-75' : 'text-ink-muted'
+                                    'w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors',
+                                    recovery.doneToday
+                                      ? 'border-accent-ink/60 bg-accent-ink/15'
+                                      : recovery.needsRecovery
+                                      ? 'border-ink/40 bg-surface-muted'
+                                      : 'border-rule-strong'
                                   )}
                                 >
-                                  {h.cue}
+                                  <AnimatedCheck checked={recovery.doneToday} className="w-3.5 h-3.5" />
                                 </span>
-                              )}
-                            </span>
-                          </span>
+                                <span className="min-w-0">
+                                  <span className="block text-sm font-medium truncate">{h.title}</span>
+                                  {cleanCue && (
+                                    <span
+                                      className={cn(
+                                        'block text-[11px] truncate mt-0.5',
+                                        recovery.doneToday ? 'opacity-75' : 'text-ink-muted'
+                                      )}
+                                    >
+                                      {cleanCue}
+                                    </span>
+                                  )}
+                                </span>
+                              </button>
 
-                          <span
-                            className={cn(
-                              'shrink-0 inline-flex items-center gap-1.5 font-mono text-[10px] tabular-nums',
-                              recovery.doneToday
-                                ? recovery.recoveredToday
-                                  ? 'px-2.5 py-1 rounded-full bg-accent-ink/15 text-accent-ink font-medium'
-                                  : 'opacity-80'
-                                : recovery.needsRecovery
-                                ? 'px-2.5 py-1 rounded-full bg-surface-muted border border-rule-strong text-ink font-medium'
-                                : 'text-ink-muted'
-                            )}
-                          >
-                            {recovery.needsRecovery && <RotateCcw className="w-3 h-3" />}
-                            {recovery.recoveredToday && <Sparkles className="w-3 h-3" />}
-                            {recovery.statusLabel}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleCycleHabitAnchor(h)}
+                                  title="Cycle time-of-day rhythm"
+                                  className={cn(
+                                    'min-h-[28px] px-2 rounded-full border text-[10px] font-medium transition-colors cursor-pointer',
+                                    recovery.doneToday
+                                      ? 'border-accent-ink/25 bg-accent-ink/10 text-accent-ink/90 hover:bg-accent-ink/20'
+                                      : anchor !== 'anytime'
+                                      ? 'border-[var(--forma-cobalt-border)] bg-[var(--forma-cobalt-soft)] text-[var(--forma-cobalt)]'
+                                      : 'border-rule bg-surface text-ink-muted hover:text-ink'
+                                  )}
+                                >
+                                  {formatRhythmAnchorLabel(anchor)}
+                                </button>
+                                <span
+                                  className={cn(
+                                    'shrink-0 inline-flex items-center gap-1.5 font-mono text-[10px] tabular-nums',
+                                    recovery.doneToday
+                                      ? recovery.recoveredToday
+                                        ? 'px-2.5 py-1 rounded-full bg-accent-ink/15 text-accent-ink font-medium'
+                                        : 'opacity-80'
+                                      : recovery.needsRecovery
+                                      ? 'px-2.5 py-1 rounded-full bg-surface-muted border border-rule-strong text-ink font-medium'
+                                      : 'text-ink-muted'
+                                  )}
+                                >
+                                  {recovery.needsRecovery && <RotateCcw className="w-3 h-3" />}
+                                  {recovery.recoveredToday && <Sparkles className="w-3 h-3" />}
+                                  {recovery.statusLabel}
+                                </span>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
               </RoomCard>
 
               {/* Subtle, rewarding end-of-day check-in summary when all daily habits are complete */}

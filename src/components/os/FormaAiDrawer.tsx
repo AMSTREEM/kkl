@@ -353,7 +353,7 @@ export function FormaAiDrawer({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={onClose}
-            className="fixed inset-0 z-40 bg-black/45"
+            className="fixed inset-0 z-[55] bg-black/45"
             aria-hidden="true"
           />
           <motion.aside
@@ -365,7 +365,7 @@ export function FormaAiDrawer({
             exit={{ y: '100%', opacity: 0.92 }}
             transition={MOTION_SPRING}
             className={cn(
-              'fixed inset-0 sm:inset-auto sm:right-4 sm:bottom-4 sm:top-4 z-50 sm:rounded-[28px] bg-surface border border-rule-strong forma-float-shadow flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)] transition-[width] duration-300',
+              'fixed inset-0 sm:inset-auto sm:right-4 sm:bottom-4 sm:top-4 z-[60] sm:rounded-[28px] bg-surface border border-rule-strong forma-float-shadow flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)] transition-[width] duration-300',
               expanded ? 'sm:w-[min(860px,92vw)]' : 'sm:w-[440px]'
             )}
           >

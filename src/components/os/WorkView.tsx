@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
@@ -41,6 +41,16 @@ import {
   LIFE_AREAS,
   toLocalIsoDate,
 } from '../../core/osEngine';
+import {
+  applyRhythmAnchorToCue,
+  FORMA_ANCHORS_UPDATED_EVENT,
+  formatRhythmAnchorLabel,
+  readTaskAnchorMap,
+  resolveTaskRhythmAnchor,
+  RHYTHM_ANCHOR_OPTIONS,
+  RhythmAnchor,
+  writeTaskAnchor,
+} from '../../core/todayMomentum';
 import { validateEventTimeRange } from '../../core/osValidation';
 import {
   AnimatedCheck,
@@ -70,6 +80,7 @@ type TaskLayoutMode = 'list' | 'board';
 type TaskQuickFilter = 'all' | 'today' | 'overdue' | 'exams';
 
 interface WorkViewProps {
+  ownerId?: string;
   activeTab: WorkTab;
   onChangeTab: (tab: WorkTab) => void;
   hideTabs?: boolean;
@@ -128,6 +139,7 @@ function getWeekDays(anchorIso: string): string[] {
 }
 
 export function WorkView({
+  ownerId = 'preview',
   activeTab,
   onChangeTab,
   hideTabs = false,
@@ -155,8 +167,34 @@ export function WorkView({
   onUpdateEvent,
   onDeleteEvent,
 }: WorkViewProps) {
+  const safeOwnerId = ownerId || 'preview';
   const todayIso = toLocalIsoDate();
   const quickTaskInputRef = useRef<HTMLInputElement>(null);
+
+  const [taskAnchorBundle, setTaskAnchorBundle] = useState<{
+    owner: string;
+    map: Record<string, RhythmAnchor>;
+  }>(() => ({
+    owner: safeOwnerId,
+    map: readTaskAnchorMap(safeOwnerId),
+  }));
+
+  useEffect(() => {
+    const syncAnchors = () => {
+      setTaskAnchorBundle({ owner: safeOwnerId, map: readTaskAnchorMap(safeOwnerId) });
+    };
+    window.addEventListener(FORMA_ANCHORS_UPDATED_EVENT, syncAnchors);
+    window.addEventListener('storage', syncAnchors);
+    return () => {
+      window.removeEventListener(FORMA_ANCHORS_UPDATED_EVENT, syncAnchors);
+      window.removeEventListener('storage', syncAnchors);
+    };
+  }, [safeOwnerId]);
+
+  const taskAnchors = useMemo(
+    () => (taskAnchorBundle.owner === safeOwnerId ? taskAnchorBundle.map : readTaskAnchorMap(safeOwnerId)),
+    [taskAnchorBundle, safeOwnerId]
+  );
 
   // Projects state
   const [quarterFilter, setQuarterFilter] = useState<ProjectQuarter | 'all'>('all');
@@ -187,6 +225,7 @@ export function WorkView({
   const [quickTaskDue, setQuickTaskDue] = useState(todayIso);
   const [quickTaskExam, setQuickTaskExam] = useState(false);
   const [quickTaskProject, setQuickTaskProject] = useState('');
+  const [quickTaskAnchor, setQuickTaskAnchor] = useState<RhythmAnchor>('anytime');
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editingTaskTitle, setEditingTaskTitle] = useState('');
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
@@ -459,13 +498,23 @@ export function WorkView({
             : 'personal_dev',
         projectId: quickTaskProject,
         isExam: quickTaskExam,
+        notes: quickTaskAnchor !== 'anytime' ? applyRhythmAnchorToCue('', quickTaskAnchor) : '',
       });
       if (!ok) return;
       setQuickTaskTitle('');
       setQuickTaskExam(false);
+      setQuickTaskAnchor('anytime');
     } finally {
       setTaskSaving(false);
     }
+  };
+
+  const handleCycleTaskAnchor = (task: TaskItem) => {
+    const curr = resolveTaskRhythmAnchor(task, taskAnchors);
+    const order: RhythmAnchor[] = ['morning', 'afternoon', 'evening', 'anytime'];
+    const next = order[(order.indexOf(curr) + 1) % order.length];
+    const nextMap = writeTaskAnchor(safeOwnerId, task.id, next);
+    setTaskAnchorBundle({ owner: safeOwnerId, map: nextMap });
   };
 
   const commitInlineEdit = async (task: TaskItem) => {
@@ -818,7 +867,29 @@ export function WorkView({
                           ...projects.map((p) => ({ value: p.id, label: p.title })),
                         ]}
                       />
-                      <div className="col-span-2 sm:col-span-4 pt-0.5">
+                      <div className="col-span-2 sm:col-span-4 pt-1 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-medium text-ink-muted mr-1">When:</span>
+                          {RHYTHM_ANCHOR_OPTIONS.map((opt) => {
+                            const active = quickTaskAnchor === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => setQuickTaskAnchor(opt.id)}
+                                aria-pressed={active}
+                                className={cn(
+                                  'min-h-[30px] px-2.5 rounded-full border text-[11px] font-medium transition-colors cursor-pointer',
+                                  active
+                                    ? 'bg-accent text-accent-ink border-accent'
+                                    : 'bg-canvas text-ink-secondary border-rule hover:text-ink hover:border-rule-strong'
+                                )}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
                         <button
                           type="button"
                           role="checkbox"
@@ -1003,6 +1074,7 @@ export function WorkView({
                         const clientName = t.clientId ? clientCompanyById.get(t.clientId) ?? null : null;
                         const isOverdue = t.status !== 'done' && Boolean(t.dueDate) && t.dueDate < todayIso;
                         const isEditing = editingTaskId === t.id;
+                        const taskAnchor = resolveTaskRhythmAnchor(t, taskAnchors);
                         return (
                           <div
                             key={t.id}
@@ -1071,6 +1143,20 @@ export function WorkView({
                                   <span className="capitalize">{t.priority}</span>
                                   <span aria-hidden="true">·</span>
                                   <span className="capitalize">{t.domain}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCycleTaskAnchor(t)}
+                                    title="Cycle time-of-day rhythm anchor"
+                                    className={cn(
+                                      'inline-flex items-center px-1.5 py-0.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer',
+                                      taskAnchor !== 'anytime'
+                                        ? 'border-[var(--forma-cobalt-border)] bg-[var(--forma-cobalt-soft)] text-[var(--forma-cobalt)]'
+                                        : 'border-rule bg-canvas text-ink-muted hover:text-ink'
+                                    )}
+                                  >
+                                    {formatRhythmAnchorLabel(taskAnchor)}
+                                  </button>
                                   {t.isExam && (
                                     <>
                                       <span>·</span>
@@ -1186,6 +1272,7 @@ export function WorkView({
                               const prevCol = colIdx > 0 ? KANBAN_COLUMNS[colIdx - 1].id : null;
                               const nextCol = colIdx < KANBAN_COLUMNS.length - 1 ? KANBAN_COLUMNS[colIdx + 1].id : null;
                               const isOverdue = t.status !== 'done' && Boolean(t.dueDate) && t.dueDate < todayIso;
+                              const cardAnchor = resolveTaskRhythmAnchor(t, taskAnchors);
                               return (
                                 <div
                                   key={t.id}
@@ -1218,6 +1305,7 @@ export function WorkView({
                                   <div className="flex items-center justify-between gap-2">
                                     <p className="text-[11px] text-ink-muted capitalize truncate tabular-nums">
                                       {t.priority} · {t.domain}
+                                      {cardAnchor !== 'anytime' ? ` · ${formatRhythmAnchorLabel(cardAnchor)}` : ''}
                                       {t.dueDate && (
                                         <span className={cn(isOverdue && 'text-danger font-semibold')}>
                                           {' '}· {t.dueDate.slice(5)}

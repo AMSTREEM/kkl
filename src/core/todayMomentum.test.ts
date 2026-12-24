@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  applyRhythmAnchorToCue,
   buildHabit7DayRhythm,
   calculate14DayMomentum,
+  evaluateGoalGradient,
+  parseRhythmAnchor,
   resolveIdentityStatement,
+  stripRhythmAnchor,
 } from './todayMomentum';
 import { applyPresetSplit, defaultGymState, setWorkoutLogForDate } from './gymTraining';
 import type { HabitItem, ProjectOrGoal, TaskItem } from '../types/os';
@@ -174,4 +178,37 @@ describe('todayMomentum', () => {
     assert.equal(fromMultiStreak.source, 'streak');
     assert.match(fromMultiStreak.headline, /Day 9 of showing up/);
   });
+
+  it('parses, strips, and applies Time-of-Day rhythm anchors cleanly', () => {
+    assert.equal(parseRhythmAnchor('Morning · After coffee'), 'morning');
+    assert.equal(parseRhythmAnchor('Afternoon · Deep block'), 'afternoon');
+    assert.equal(parseRhythmAnchor('Evening'), 'evening');
+    assert.equal(parseRhythmAnchor('After brushing teeth'), 'anytime');
+    assert.equal(stripRhythmAnchor('Morning · After coffee'), 'After coffee');
+    assert.equal(applyRhythmAnchorToCue('After coffee', 'evening'), 'Evening · After coffee');
+    assert.equal(applyRhythmAnchorToCue('Evening · After dinner', 'anytime'), 'After dinner');
+  });
+
+  it('computes Goal-Gradient acceleration cues and >=75% luminance flags accurately', () => {
+    const res = evaluateGoalGradient({
+      momentumPct: 83,
+      todayHasActivePillar: true,
+      habitsDone: 2,
+      habitsTotal: 3,
+      oneThingDone: true,
+      hasOneThing: true,
+      gymDoneToday: true,
+      gymScheduledToday: true,
+      gymIsRestDayToday: false,
+      gymCompletedWeek: 3,
+      gymScheduledWeek: 4,
+    });
+    assert.equal(res.isHighMomentum, true);
+    assert.equal(res.isDayComplete, false);
+    assert.equal(res.todayCue, '1 habit left to close out today');
+    assert.equal(res.habitsCue, '1 habit left to close out today');
+    assert.equal(res.gymWeeklyCue, '1 workout away from hitting your weekly split');
+    assert.equal(res.isGymNearTarget, true);
+  });
 });
+

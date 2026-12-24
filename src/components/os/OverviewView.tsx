@@ -57,8 +57,21 @@ import {
   buildHabit7DayRhythm,
   calculate14DayMomentum,
   DailyMomentumPoint,
+  evaluateGoalGradient,
+  FORMA_ANCHORS_UPDATED_EVENT,
+  formatRhythmAnchorLabel,
+  readHabitAnchorMap,
   readSavedThirtyDayGoal,
+  readTaskAnchorMap,
+  resolveHabitRhythmAnchor,
   resolveIdentityStatement,
+  resolveTaskRhythmAnchor,
+  RHYTHM_ANCHOR_OPTIONS,
+  RHYTHM_GROUP_ORDER,
+  RhythmAnchor,
+  stripRhythmAnchor,
+  writeHabitAnchor,
+  writeTaskAnchor,
 } from '../../core/todayMomentum';
 import { AnimatedCheck, AnimatedCounter } from '../MotionPrimitives';
 import { PendingSyncBanner } from './LoadingAndEmptyStates';
@@ -250,7 +263,13 @@ const MomentumWave14 = memo(function MomentumWave14({
 
   const lastCoord = coords[coords.length - 1];
   const inspected = hoverIdx !== null ? coords[hoverIdx] : null;
-  const strokeColor = todayScore >= 100 ? 'var(--forma-emerald)' : 'var(--forma-cobalt)';
+  const isHighMomentum = todayScore >= 75 && todayScore < 100;
+  const strokeColor =
+    todayScore >= 100
+      ? 'var(--forma-emerald)'
+      : isHighMomentum
+      ? 'oklch(0.62 0.16 210)'
+      : 'var(--forma-cobalt)';
 
   return (
     <div className="min-w-0 flex-1 space-y-2">
@@ -298,8 +317,8 @@ const MomentumWave14 = memo(function MomentumWave14({
         >
           <defs>
             <linearGradient id="formaMomentumFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={strokeColor} stopOpacity="0.24" />
-              <stop offset="100%" stopColor={strokeColor} stopOpacity="0.01" />
+              <stop offset="0%" stopColor={strokeColor} stopOpacity={isHighMomentum || todayScore >= 100 ? '0.36' : '0.24'} />
+              <stop offset="100%" stopColor={strokeColor} stopOpacity="0.02" />
             </linearGradient>
           </defs>
 
@@ -331,11 +350,21 @@ const MomentumWave14 = memo(function MomentumWave14({
               d={linePath}
               fill="none"
               stroke={strokeColor}
-              strokeWidth="2"
+              strokeWidth={isHighMomentum || todayScore >= 100 ? '2.4' : '2'}
               strokeLinecap="round"
               strokeLinejoin="round"
               vectorEffect="non-scaling-stroke"
-              className="transition-[stroke] duration-200"
+              style={
+                isHighMomentum || todayScore >= 100
+                  ? {
+                      filter:
+                        todayScore >= 100
+                          ? 'drop-shadow(0 0 6px var(--forma-emerald-soft))'
+                          : 'drop-shadow(0 0 6px var(--forma-cobalt-halo))',
+                    }
+                  : undefined
+              }
+              className="transition-[stroke,stroke-width,filter] duration-200"
             />
           )}
 
@@ -416,7 +445,13 @@ const DualProgressHalo = memo(function DualProgressHalo({
   const innerR = 30.5;
   const innerCirc = 2 * Math.PI * innerR;
   const offset = innerCirc - (safe / 100) * innerCirc;
-  const activeStroke = safe >= 100 ? 'var(--forma-emerald)' : 'var(--forma-cobalt)';
+  const isHighLuminance = safe >= 75 && safe < 100;
+  const activeStroke =
+    safe >= 100
+      ? 'var(--forma-emerald)'
+      : isHighLuminance
+      ? 'oklch(0.62 0.16 210)'
+      : 'var(--forma-cobalt)';
 
   return (
     <div className="flex items-center gap-3.5 shrink-0">
@@ -428,7 +463,17 @@ const DualProgressHalo = memo(function DualProgressHalo({
           width={size}
           height={size}
           viewBox={`0 0 ${size} ${size}`}
-          className="-rotate-90"
+          className="-rotate-90 transition-[filter] duration-200"
+          style={
+            isHighLuminance || safe >= 100
+              ? {
+                  filter:
+                    safe >= 100
+                      ? 'drop-shadow(0 0 8px var(--forma-emerald-soft))'
+                      : 'drop-shadow(0 0 8px var(--forma-cobalt-halo))',
+                }
+              : undefined
+          }
           aria-hidden="true"
         >
           {/* Outer delicate ambient halo */}
@@ -437,8 +482,9 @@ const DualProgressHalo = memo(function DualProgressHalo({
             cy={size / 2}
             r={outerR}
             fill="none"
-            stroke="var(--forma-rule)"
-            strokeWidth={1.25}
+            stroke={isHighLuminance ? activeStroke : 'var(--forma-rule)'}
+            strokeOpacity={isHighLuminance ? 0.45 : 1}
+            strokeWidth={isHighLuminance ? 1.5 : 1.25}
           />
           {/* Inner base track */}
           <circle
@@ -456,12 +502,12 @@ const DualProgressHalo = memo(function DualProgressHalo({
             r={innerR}
             fill="none"
             stroke={activeStroke}
-            strokeWidth={4}
+            strokeWidth={isHighLuminance || safe >= 100 ? 4.5 : 4}
             strokeLinecap="round"
             strokeDasharray={innerCirc}
             initial={false}
             animate={{ strokeDashoffset: offset }}
-            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
           />
         </svg>
         <span className="absolute font-display text-lg font-semibold tracking-[-0.03em] text-ink tabular-nums">
@@ -774,6 +820,67 @@ export const OverviewView = memo(function OverviewView({
     };
   }, [safeOwnerId]);
 
+  const [anchorBundle, setAnchorBundle] = useState<{
+    owner: string;
+    tasks: Record<string, RhythmAnchor>;
+    habits: Record<string, RhythmAnchor>;
+  }>(() => ({
+    owner: safeOwnerId,
+    tasks: readTaskAnchorMap(safeOwnerId),
+    habits: readHabitAnchorMap(safeOwnerId),
+  }));
+
+  useEffect(() => {
+    const syncAnchors = () => {
+      setAnchorBundle({
+        owner: safeOwnerId,
+        tasks: readTaskAnchorMap(safeOwnerId),
+        habits: readHabitAnchorMap(safeOwnerId),
+      });
+    };
+    window.addEventListener(FORMA_ANCHORS_UPDATED_EVENT, syncAnchors);
+    window.addEventListener('storage', syncAnchors);
+    return () => {
+      window.removeEventListener(FORMA_ANCHORS_UPDATED_EVENT, syncAnchors);
+      window.removeEventListener('storage', syncAnchors);
+    };
+  }, [safeOwnerId]);
+
+  const taskAnchors = useMemo(
+    () => (anchorBundle.owner === safeOwnerId ? anchorBundle.tasks : readTaskAnchorMap(safeOwnerId)),
+    [anchorBundle, safeOwnerId]
+  );
+  const habitAnchors = useMemo(
+    () => (anchorBundle.owner === safeOwnerId ? anchorBundle.habits : readHabitAnchorMap(safeOwnerId)),
+    [anchorBundle, safeOwnerId]
+  );
+
+  const handleSetTaskAnchor = useCallback(
+    (taskId: string, anchor: RhythmAnchor) => {
+      const next = writeTaskAnchor(safeOwnerId, taskId, anchor);
+      setAnchorBundle((prev) => ({
+        owner: safeOwnerId,
+        tasks: next,
+        habits: prev.owner === safeOwnerId ? prev.habits : readHabitAnchorMap(safeOwnerId),
+      }));
+    },
+    [safeOwnerId]
+  );
+
+  const handleCycleHabitAnchor = useCallback(
+    (habitId: string, currentAnchor: RhythmAnchor) => {
+      const idx = RHYTHM_GROUP_ORDER.indexOf(currentAnchor);
+      const nextAnchor = RHYTHM_GROUP_ORDER[(idx + 1) % RHYTHM_GROUP_ORDER.length];
+      const next = writeHabitAnchor(safeOwnerId, habitId, nextAnchor);
+      setAnchorBundle((prev) => ({
+        owner: safeOwnerId,
+        tasks: prev.owner === safeOwnerId ? prev.tasks : readTaskAnchorMap(safeOwnerId),
+        habits: next,
+      }));
+    },
+    [safeOwnerId]
+  );
+
   const weekSlots = useMemo(() => getWeekDatesMonToSun(todayIso), [todayIso]);
   const todayWorkoutSchedule = useMemo(
     () => getScheduledSessionForDate(gymState, todayIso),
@@ -909,6 +1016,64 @@ export const OverviewView = memo(function OverviewView({
     [gymState, todayIso]
   );
 
+  const goalGradient = useMemo(
+    () =>
+      evaluateGoalGradient({
+        momentumPct: momentum.todayScore,
+        todayHasActivePillar: momentum.todayHasActivePillar,
+        habitsDone: habitsCompletedToday,
+        habitsTotal: visibleHabits.length,
+        oneThingDone: oneThingDoneState,
+        hasOneThing: Boolean(oneThingTask) || oneThingDoneState,
+        gymDoneToday: todayWorkoutStatus === 'done',
+        gymScheduledToday: healthEnabled && !todayWorkoutSchedule.isRest,
+        gymIsRestDayToday: todayWorkoutSchedule.isRest || todayWorkoutStatus === 'rest',
+        gymCompletedWeek: gymAdherence.completed,
+        gymScheduledWeek: gymAdherence.scheduled,
+      }),
+    [
+      momentum.todayScore,
+      momentum.todayHasActivePillar,
+      habitsCompletedToday,
+      visibleHabits.length,
+      oneThingDoneState,
+      oneThingTask,
+      todayWorkoutStatus,
+      healthEnabled,
+      todayWorkoutSchedule.isRest,
+      gymAdherence.completed,
+      gymAdherence.scheduled,
+    ]
+  );
+
+  const groupedVisibleHabits = useMemo(() => {
+    const groups: Array<{ anchor: RhythmAnchor; label: string; items: HabitItem[] }> = [];
+    const bucket = new Map<RhythmAnchor, HabitItem[]>();
+    for (const anchor of RHYTHM_GROUP_ORDER) bucket.set(anchor, []);
+    for (const h of visibleHabits) {
+      const anchor = resolveHabitRhythmAnchor(h, habitAnchors);
+      bucket.get(anchor)?.push(h);
+    }
+    for (const anchor of RHYTHM_GROUP_ORDER) {
+      const items = bucket.get(anchor) ?? [];
+      if (items.length > 0) {
+        groups.push({ anchor, label: formatRhythmAnchorLabel(anchor), items });
+      }
+    }
+    return groups;
+  }, [visibleHabits, habitAnchors]);
+
+  const showHabitRhythmHeaders = useMemo(
+    () =>
+      groupedVisibleHabits.length > 1 ||
+      (groupedVisibleHabits.length === 1 && groupedVisibleHabits[0].anchor !== 'anytime'),
+    [groupedVisibleHabits]
+  );
+
+  const oneThingAnchor: RhythmAnchor = oneThingTask
+    ? resolveTaskRhythmAnchor(oneThingTask, taskAnchors)
+    : 'anytime';
+
   const weeklyRhythmPct = useMemo(() => {
     const last7 = momentum.points.slice(-7).filter((p) => p.hasActivePillar);
     if (last7.length === 0) return 0;
@@ -1011,6 +1176,42 @@ export const OverviewView = memo(function OverviewView({
             />
           </div>
         </div>
+
+        {/* Goal-Gradient Acceleration Cue when nearing daily completion */}
+        <AnimatePresence initial={false}>
+          {goalGradient.todayCue && !goalGradient.isDayComplete && (
+            <motion.div
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -2 }}
+              transition={DRAWER_TRANSITION}
+              className="mt-4 pt-3.5 border-t border-rule flex items-center justify-between gap-3 text-xs"
+            >
+              <span
+                className="inline-flex items-center gap-2 font-medium"
+                style={{
+                  color: goalGradient.isHighMomentum
+                    ? 'oklch(0.62 0.16 210)'
+                    : 'var(--forma-cobalt)',
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{
+                    backgroundColor: goalGradient.isHighMomentum
+                      ? 'oklch(0.62 0.16 210)'
+                      : 'var(--forma-cobalt)',
+                  }}
+                />
+                {goalGradient.todayCue}
+              </span>
+              <span className="font-mono text-[11px] text-ink-muted tabular-nums shrink-0">
+                {momentum.todayScore}% today
+              </span>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </section>
 
       {syncPending && onRetrySync && (
@@ -1107,28 +1308,61 @@ export const OverviewView = memo(function OverviewView({
                 )}
               </motion.div>
             ) : oneThingTask ? (
-              <div className="flex items-center gap-4">
-                <button
-                  type="button"
-                  onClick={() => handleCompleteOneThing(oneThingTask)}
-                  aria-label={`Complete ${oneThingTask.title}`}
-                  className="w-9 h-9 rounded-full border-2 border-rule-strong flex items-center justify-center shrink-0 text-ink hover:border-[var(--forma-emerald)] hover:bg-[var(--forma-emerald-soft)] hover:text-[var(--forma-emerald)] transition-[transform,colors,border-color,background-color] duration-150 active:scale-[0.88] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--forma-cobalt)]"
-                >
-                  <Check className="w-4 h-4 opacity-30 hover:opacity-100 transition-opacity" />
-                </button>
-                <div className="min-w-0 flex-1">
-                  <p className="font-display text-xl sm:text-[1.6rem] font-semibold tracking-[-0.025em] text-ink leading-snug text-balance">
-                    {oneThingTask.title}
-                  </p>
-                  <p className="mt-1 text-xs text-ink-muted tabular-nums">
-                    <span>{oneThingTask.priority.charAt(0).toUpperCase() + oneThingTask.priority.slice(1)} priority</span>
-                    {oneThingTask.dueDate && (
-                      <>
-                        <span aria-hidden="true"> · </span>
-                        <span>Due {oneThingTask.dueDate}</span>
-                      </>
-                    )}
-                  </p>
+              <div className="space-y-3.5">
+                <div className="flex items-center gap-4">
+                  <button
+                    type="button"
+                    onClick={() => handleCompleteOneThing(oneThingTask)}
+                    aria-label={`Complete ${oneThingTask.title}`}
+                    className="w-9 h-9 rounded-full border-2 border-rule-strong flex items-center justify-center shrink-0 text-ink hover:border-[var(--forma-emerald)] hover:bg-[var(--forma-emerald-soft)] hover:text-[var(--forma-emerald)] transition-[transform,colors,border-color,background-color] duration-150 active:scale-[0.88] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--forma-cobalt)]"
+                  >
+                    <Check className="w-4 h-4 opacity-30 hover:opacity-100 transition-opacity" />
+                  </button>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-display text-xl sm:text-[1.6rem] font-semibold tracking-[-0.025em] text-ink leading-snug text-balance">
+                      {oneThingTask.title}
+                    </p>
+                    <p className="mt-1 text-xs text-ink-muted tabular-nums">
+                      <span>{oneThingTask.priority.charAt(0).toUpperCase() + oneThingTask.priority.slice(1)} priority</span>
+                      {oneThingAnchor !== 'anytime' && (
+                        <>
+                          <span aria-hidden="true"> · </span>
+                          <span className="text-[var(--forma-cobalt)] font-medium">
+                            {formatRhythmAnchorLabel(oneThingAnchor)} anchor
+                          </span>
+                        </>
+                      )}
+                      {oneThingTask.dueDate && (
+                        <>
+                          <span aria-hidden="true"> · </span>
+                          <span>Due {oneThingTask.dueDate}</span>
+                        </>
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Implementation Intention: 1-tap Time-of-Day Rhythm Anchor */}
+                <div className="flex flex-wrap items-center gap-1.5 pl-13">
+                  <span className="text-[11px] text-ink-muted mr-1">When:</span>
+                  {RHYTHM_ANCHOR_OPTIONS.map((opt) => {
+                    const active = oneThingAnchor === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handleSetTaskAnchor(oneThingTask.id, opt.id)}
+                        className={cn(
+                          'min-h-[28px] px-2.5 rounded-full border text-[11px] font-medium transition-colors duration-150 cursor-pointer',
+                          active
+                            ? 'bg-[var(--forma-cobalt-soft)] text-[var(--forma-cobalt)] border-[var(--forma-cobalt-border)]'
+                            : 'bg-canvas text-ink-muted border-rule hover:text-ink hover:border-rule-strong'
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             ) : (
@@ -1229,19 +1463,25 @@ export const OverviewView = memo(function OverviewView({
             className="rounded-[26px] border border-rule bg-surface p-5 sm:p-6 space-y-4"
           >
             <div className="flex items-center justify-between gap-3">
-              <div className="space-y-0.5">
+              <div className="space-y-0.5 min-w-0">
                 <p className="text-xs font-medium text-ink-muted">
                   Daily Tiny Habits
                 </p>
                 <p className="text-sm text-ink-secondary tabular-nums">
                   {visibleHabits.length === 0
                     ? 'Small steps build calm momentum.'
+                    : goalGradient.habitsCue
+                    ? (
+                      <span style={{ color: 'var(--forma-cobalt)' }} className="font-medium">
+                        {goalGradient.habitsCue}
+                      </span>
+                    )
                     : `${habitsCompletedToday} of ${visibleHabits.length} done today`}
                 </p>
               </div>
               <div className="flex items-center gap-3 shrink-0">
                 {visibleHabits.length > 0 && (
-                  <MiniRing percent={habitsPct} size={44} stroke={4} />
+                  <MiniRing percent={habitsPct} size={44} stroke={4} brighten />
                 )}
                 <button
                   type="button"
@@ -1269,87 +1509,121 @@ export const OverviewView = memo(function OverviewView({
                 </Button>
               </div>
             ) : (
-              <ul className="divide-y divide-rule">
-                {visibleHabits.map((h) => {
-                  const doneDates = h.completedDates ?? [];
-                  const done = doneDates.includes(todayIso);
-                  const rhythmDots = buildHabit7DayRhythm(h, todayIso);
-                  const done7 = rhythmDots.filter((d) => d.state === 'done').length;
-                  const missedYesterday =
-                    !done &&
-                    !doneDates.includes(yesterdayIso) &&
-                    doneDates.some((d) => d < yesterdayIso);
-
-                  return (
-                    <li key={h.id} className="first:pt-0 last:pb-0 py-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void onToggleHabitToday(h.id, todayIso)}
-                        aria-label={`${h.title}, ${done ? 'completed today' : 'not completed today'}, ${done7} of 7 days`}
-                        className={cn(
-                          'w-full min-h-[60px] rounded-2xl px-3.5 py-3 flex items-center justify-between gap-3 text-left transition-[transform,colors,background-color] duration-150 active:scale-[0.988] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--forma-cobalt)]',
-                          done
-                            ? 'bg-[var(--forma-emerald-soft)] hover:brightness-[0.98]'
-                            : 'hover:bg-canvas/80'
-                        )}
-                      >
-                        <span className="flex items-center gap-3.5 min-w-0">
-                          <span
-                            className={cn(
-                              'w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 transition-[colors,background-color,border-color] duration-150',
-                              done
-                                ? 'text-white border-transparent'
-                                : 'border-rule-strong bg-surface'
-                            )}
-                            style={done ? { backgroundColor: 'var(--forma-emerald)' } : undefined}
-                          >
-                            <AnimatedCheck checked={done} className="w-3.5 h-3.5" />
-                          </span>
-                          <span className="min-w-0">
-                            <span className="block text-sm font-medium text-ink truncate">
-                              {h.title}
-                            </span>
-                            <span className="block text-xs text-ink-muted truncate mt-0.5">
-                              {missedYesterday ? 'Never miss twice' : h.cue || `${done7} of 7 days`}
-                            </span>
-                          </span>
+              <div className="space-y-4">
+                {groupedVisibleHabits.map((group) => (
+                  <div key={group.anchor} className="space-y-1.5">
+                    {showHabitRhythmHeaders && (
+                      <div className="flex items-center justify-between px-1">
+                        <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+                          {group.label}
                         </span>
-
-                        {/* 7-Day Mini-Rhythm Dot Trail */}
-                        <span className="flex flex-col items-end gap-1 shrink-0">
-                          <span
-                            className="inline-flex items-center gap-1.5"
-                            aria-hidden="true"
-                          >
-                            {rhythmDots.map((dot) => (
-                              <span
-                                key={dot.isoDate}
-                                title={`${dot.shortDay}: ${dot.state === 'done' ? 'Done' : 'Open'}`}
-                                className={cn(
-                                  'w-2 h-2 rounded-full transition-[transform,background-color,border-color] duration-150',
-                                  dot.state === 'done'
-                                    ? 'scale-100'
-                                    : dot.isToday
-                                    ? 'bg-transparent border border-[var(--forma-cobalt)]'
-                                    : 'bg-surface-muted'
-                                )}
-                                style={
-                                  dot.state === 'done'
-                                    ? { backgroundColor: 'var(--forma-emerald)' }
-                                    : undefined
-                                }
-                              />
-                            ))}
-                          </span>
-                          <span className="font-mono text-[10px] text-ink-muted tabular-nums">
-                            {done7}/7
-                          </span>
+                        <span className="font-mono text-[10px] text-ink-muted tabular-nums">
+                          {group.items.filter((h) => (h.completedDates ?? []).includes(todayIso)).length}/
+                          {group.items.length}
                         </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+                      </div>
+                    )}
+                    <ul className="divide-y divide-rule">
+                      {group.items.map((h) => {
+                        const doneDates = h.completedDates ?? [];
+                        const done = doneDates.includes(todayIso);
+                        const rhythmDots = buildHabit7DayRhythm(h, todayIso);
+                        const done7 = rhythmDots.filter((d) => d.state === 'done').length;
+                        const missedYesterday =
+                          !done &&
+                          !doneDates.includes(yesterdayIso) &&
+                          doneDates.some((d) => d < yesterdayIso);
+                        const anchor = resolveHabitRhythmAnchor(h, habitAnchors);
+                        const cleanCue = stripRhythmAnchor(h.cue);
+
+                        return (
+                          <li key={h.id} className="first:pt-0 last:pb-0 py-1.5">
+                            <div
+                              className={cn(
+                                'w-full min-h-[60px] rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2.5 transition-[colors,background-color] duration-150',
+                                done
+                                  ? 'bg-[var(--forma-emerald-soft)]'
+                                  : 'hover:bg-canvas/80'
+                              )}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => void onToggleHabitToday(h.id, todayIso)}
+                                aria-label={`${h.title}, ${done ? 'completed today' : 'not completed today'}, ${done7} of 7 days`}
+                                className="flex items-center gap-3.5 min-w-0 flex-1 text-left cursor-pointer active:scale-[0.99] transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--forma-cobalt)] rounded-xl py-0.5"
+                              >
+                                <span
+                                  className={cn(
+                                    'w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 transition-[colors,background-color,border-color] duration-150',
+                                    done
+                                      ? 'text-white border-transparent'
+                                      : 'border-rule-strong bg-surface'
+                                  )}
+                                  style={done ? { backgroundColor: 'var(--forma-emerald)' } : undefined}
+                                >
+                                  <AnimatedCheck checked={done} className="w-3.5 h-3.5" />
+                                </span>
+                                <span className="min-w-0">
+                                  <span className="block text-sm font-medium text-ink truncate">
+                                    {h.title}
+                                  </span>
+                                  <span className="block text-xs text-ink-muted truncate mt-0.5">
+                                    {missedYesterday
+                                      ? 'Never miss twice'
+                                      : cleanCue || `${done7} of 7 days`}
+                                  </span>
+                                </span>
+                              </button>
+
+                              <div className="flex items-center gap-2.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleCycleHabitAnchor(h.id, anchor)}
+                                  title="Tap to change time-of-day rhythm"
+                                  className="hidden sm:inline-flex min-h-[26px] px-2 rounded-full border border-rule bg-surface text-[10px] font-medium text-ink-muted hover:text-ink hover:border-rule-strong transition-colors cursor-pointer whitespace-nowrap"
+                                >
+                                  {formatRhythmAnchorLabel(anchor)}
+                                </button>
+
+                                {/* 7-Day Mini-Rhythm Dot Trail */}
+                                <span className="flex flex-col items-end gap-1 shrink-0">
+                                  <span
+                                    className="inline-flex items-center gap-1.5"
+                                    aria-hidden="true"
+                                  >
+                                    {rhythmDots.map((dot) => (
+                                      <span
+                                        key={dot.isoDate}
+                                        title={`${dot.shortDay}: ${dot.state === 'done' ? 'Done' : 'Open'}`}
+                                        className={cn(
+                                          'w-2 h-2 rounded-full transition-[transform,background-color,border-color] duration-150',
+                                          dot.state === 'done'
+                                            ? 'scale-100'
+                                            : dot.isToday
+                                            ? 'bg-transparent border border-[var(--forma-cobalt)]'
+                                            : 'bg-surface-muted'
+                                        )}
+                                        style={
+                                          dot.state === 'done'
+                                            ? { backgroundColor: 'var(--forma-emerald)' }
+                                            : undefined
+                                        }
+                                      />
+                                    ))}
+                                  </span>
+                                  <span className="font-mono text-[10px] text-ink-muted tabular-nums">
+                                    {done7}/7
+                                  </span>
+                                </span>
+                              </div>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ))}
+              </div>
             )}
 
             <AnimatePresence initial={false}>
@@ -1415,20 +1689,28 @@ export const OverviewView = memo(function OverviewView({
                   <p className="text-sm font-semibold text-ink truncate">
                     Today: {formatSessionLabel(todayWorkoutSchedule)}
                   </p>
-                  <p className="text-xs text-ink-muted leading-tight mt-0.5 truncate">
-                    {todayWorkoutStatus === 'done'
-                      ? 'Session locked in.'
-                      : todayWorkoutStatus === 'rest'
-                      ? 'Rest protected.'
-                      : todayWorkoutStatus === 'missed'
-                      ? 'Missed — shift split in Gym.'
-                      : todayWorkoutSchedule.isRest
-                      ? 'Recovery keeps your streak intact.'
-                      : todayExerciseProgress.total > 0
-                      ? `${todayExerciseProgress.done}/${todayExerciseProgress.total} exercises checked`
-                      : 'One tap to log today.'}
-                    {activeSplitName && gymState.presetId === 'custom' ? ` · ${activeSplitName}` : ''}
-                  </p>
+                    <p className="text-xs text-ink-muted leading-tight mt-0.5 truncate">
+                      {todayWorkoutStatus === 'done'
+                        ? goalGradient.gymWeeklyCue || 'Session locked in.'
+                        : todayWorkoutStatus === 'rest'
+                        ? 'Rest protected.'
+                        : todayWorkoutStatus === 'missed'
+                        ? 'Missed — shift split in Gym.'
+                        : goalGradient.isGymNearTarget && goalGradient.gymWeeklyCue
+                        ? (
+                          <span style={{ color: 'var(--forma-cobalt)' }} className="font-medium">
+                            {goalGradient.gymWeeklyCue}
+                          </span>
+                        )
+                        : todayWorkoutSchedule.isRest
+                        ? 'Recovery keeps your streak intact.'
+                        : todayExerciseProgress.total > 0
+                        ? `${todayExerciseProgress.done}/${todayExerciseProgress.total} exercises checked`
+                        : 'One tap to log today.'}
+                      {activeSplitName && gymState.presetId === 'custom' && !goalGradient.isGymNearTarget
+                        ? ` · ${activeSplitName}`
+                        : ''}
+                    </p>
                 </div>
               </div>
 

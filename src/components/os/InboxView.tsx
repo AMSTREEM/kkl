@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
+  Archive,
   ArrowRight,
   BookOpen,
   CheckCircle2,
@@ -258,8 +259,8 @@ export function InboxView({
       {items.length === 0 ? (
         <EmptyState
           variant="inbox"
-          title={starterAction.title}
-          description={starterAction.description}
+          title="Mind Clear — Inbox Zero"
+          description="All open loops are closed. Drop a passing thought above anytime, or start with a quick prompt below."
           action={
             <Button
               size="sm"
@@ -334,14 +335,14 @@ export function InboxView({
                                   title: item.title,
                                   domain: resolvedDomain,
                                   status: 'todo',
-                                  priority: 'high',
+                                  priority: 'now',
                                   dueDate: toLocalIsoDate(),
                                   areaId: item.areaId || 'personal_dev',
                                   isExam: false,
                                   notes: item.body,
                                 }),
                               'note',
-                              'Added to Today priorities'
+                              "Set as Today's One Thing"
                             )
                           }
                         >
@@ -457,6 +458,27 @@ export function InboxView({
                         >
                           <BookOpen className="w-3.5 h-3.5" />
                           Vault
+                        </Button>
+
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="min-h-[40px] px-3 rounded-xl text-ink-secondary hover:text-ink whitespace-nowrap"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void runInstantTriage(
+                              item,
+                              async () => {
+                                await onUpdateVault({ ...item, status: 'archived' });
+                                return true;
+                              },
+                              'keep',
+                              'Archived from Inbox'
+                            )
+                          }
+                        >
+                          <Archive className="w-3.5 h-3.5" />
+                          Archive
                         </Button>
 
                         <Button

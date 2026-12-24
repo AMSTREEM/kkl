@@ -142,21 +142,48 @@ export function MiniRing({
   size = 56,
   stroke = 5,
   inverted = false,
+  brighten = false,
   label,
 }: {
   percent: number;
   size?: number;
   stroke?: number;
   inverted?: boolean;
+  brighten?: boolean;
   label?: string;
 }) {
   const safe = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0));
   const r = (size - stroke) / 2;
   const circ = 2 * Math.PI * r;
   const offset = circ - (safe / 100) * circ;
+  const highLuminance = brighten && !inverted && safe >= 75;
+  const strokeColor = inverted
+    ? 'var(--forma-invert-ink)'
+    : highLuminance
+    ? safe >= 100
+      ? 'var(--forma-emerald)'
+      : 'var(--forma-cobalt)'
+    : 'var(--forma-accent)';
+
   return (
     <div className="relative inline-flex items-center justify-center shrink-0" style={{ width: size, height: size }}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" aria-hidden="true">
+      <svg
+        width={size}
+        height={size}
+        viewBox={`0 0 ${size} ${size}`}
+        className="-rotate-90 transition-[filter] duration-200"
+        style={
+          highLuminance
+            ? {
+                filter:
+                  safe >= 100
+                    ? 'drop-shadow(0 0 6px var(--forma-emerald-soft))'
+                    : 'drop-shadow(0 0 6px var(--forma-cobalt-halo))',
+              }
+            : undefined
+        }
+        aria-hidden="true"
+      >
         <circle
           cx={size / 2}
           cy={size / 2}
@@ -170,13 +197,13 @@ export function MiniRing({
           cy={size / 2}
           r={r}
           fill="none"
-          stroke={inverted ? 'var(--forma-invert-ink)' : 'var(--forma-accent)'}
+          stroke={strokeColor}
           strokeWidth={stroke}
           strokeLinecap="round"
           strokeDasharray={circ}
           initial={{ strokeDashoffset: circ }}
           animate={{ strokeDashoffset: offset }}
-          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
         />
       </svg>
       <span

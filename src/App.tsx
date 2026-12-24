@@ -20,6 +20,7 @@ import {
   applyEnvironmentPatch,
   extractFirestoreModules,
   FULL_OVERVIEW_SECTIONS,
+  getEnvironmentStorageKey,
   isCapabilityEnabled,
   PRIMARY_DESTINATIONS,
   readLocalEnvironmentConfig,
@@ -30,6 +31,11 @@ import {
   writeLocalEnvironmentConfig,
 } from './core/environment';
 import {
+  getGymStorageKey,
+  readGymState,
+  writeGymState,
+} from './core/gymTraining';
+import {
   buildSeededTemplates,
   isLightDayActive,
   recordWorkspaceVisit,
@@ -37,6 +43,7 @@ import {
   shouldShowFreshStart,
 } from './core/lifeProfile';
 import {
+  loadPreviewOsWorkspace,
   readDismissedRhythmKey,
   readHandledMissedHabitIds,
   readMissedDismissedIso,
@@ -46,6 +53,7 @@ import {
 } from './lib/osLocalStore';
 import { generateSafeId } from './core/osValidation';
 import { toLocalIsoDate } from './core/osEngine';
+import type { ValidatedOsImportBundle } from './core/safeImport';
 import {
   buildLifeProfileFromQuickSetup,
   buildTourSteps,
@@ -57,10 +65,17 @@ import {
   OnboardingReflection,
   OnboardingTrack,
   PerUserOnboardingState,
+  readLocalOnboardingState,
   resolveEffectiveOnboardingState,
   writeLocalOnboardingState,
 } from './core/onboarding';
-import { writeSavedThirtyDayGoal } from './core/todayMomentum';
+import {
+  migrateGuestAnchorsToUser,
+  readFreshWeekLock,
+  readSavedThirtyDayGoal,
+  writeFreshWeekLock,
+  writeSavedThirtyDayGoal,
+} from './core/todayMomentum';
 import { isHabitMilestoneCount, pickFeedbackMessage } from './core/feedback';
 import { computeHabitStreak } from './core/osEngine';
 import { useOrynWorkspace } from './hooks/useOrynWorkspace';
@@ -81,6 +96,9 @@ const SignOutGuardDialog = lazy(() =>
 );
 const SyncStatusDialog = lazy(() =>
   import('./components/os/OsPrimitives').then((m) => ({ default: m.SyncStatusDialog }))
+);
+const ConfirmActionDialog = lazy(() =>
+  import('./components/os/OsPrimitives').then((m) => ({ default: m.ConfirmActionDialog }))
 );
 
 const PublicLanding = lazy(() =>
@@ -225,6 +243,15 @@ function FormaOrynApp() {
   const prevOwnerRef = useRef<string | null>(null);
   const pendingInterviewRef = useRef(false);
   const recordedLastActiveOwnerRef = useRef<string | null>(null);
+  const guestSyncInFlightRef = useRef<string | null>(null);
+  const [guestMergePrompt, setGuestMergePrompt] = useState<{
+    uid: string;
+    bundle: ValidatedOsImportBundle;
+    recordCount: number;
+    previewGoal: string;
+    previewDisplayName: string;
+  } | null>(null);
+  const [guestMergeBusy, setGuestMergeBusy] = useState(false);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -375,6 +402,218 @@ function FormaOrynApp() {
       );
     }
   }, [os.authReady, os.loadingCloud, os.mode, os.profile, effectiveUid, setAiOpen, setArchitectOpen, setTourOpen]);
+
+  // Seamless guest-to-cloud handshake: copy local guest preferences/anchors on sign-in,
+  // auto-migrate records when cloud workspace is empty, or prompt to merge if cloud already has data.
+  const copyGuestLocalStateToUser = useCallback(
+    async (uid: string, previewGoal: string, previewDisplayName: string) => {
+      const todayIso = toLocalIsoDate();
+      if (previewGoal && !readSavedThirtyDayGoal(uid)) {
+        writeSavedThirtyDayGoal(uid, previewGoal);
+      }
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const previewGymRaw = window.localStorage.getItem(getGymStorageKey('preview'));
+        const userGymRaw = window.localStorage.getItem(getGymStorageKey(uid));
+        if (previewGymRaw && !userGymRaw) {
+          writeGymState(uid, readGymState('preview'));
+        }
+        const previewEnvRaw = window.localStorage.getItem(getEnvironmentStorageKey('preview'));
+        const previewEnv = readLocalEnvironmentConfig('preview', os.profile);
+        if (previewEnvRaw && !os.profile.environmentConfigJson) {
+          const mergedEnv = applyEnvironmentPatch(previewEnv, { syncPending: false });
+          writeLocalEnvironmentConfig(uid, mergedEnv);
+          environmentConfigRef.current = mergedEnv;
+          setEnvironmentConfig(mergedEnv);
+          void os.updateProfilePatch(
+            {
+              enabledModules: extractFirestoreModules(mergedEnv.enabledCapabilities),
+              focusMode: mergedEnv.pace,
+              environmentConfigJson: serializeEnvironmentConfigForCloud(mergedEnv),
+              ...(mergedEnv.userLifeProfile ? { userLifeProfile: mergedEnv.userLifeProfile } : {}),
+              ...(previewDisplayName && previewDisplayName !== 'Member' && os.profile.displayName === 'Member'
+                ? { displayName: previewDisplayName }
+                : {}),
+            },
+            false
+          );
+        }
+      }
+      const previewOnboarding = readLocalOnboardingState('preview');
+      if (previewOnboarding && !readLocalOnboardingState(uid)) {
+        writeLocalOnboardingState(uid, previewOnboarding);
+        onboardingRef.current = previewOnboarding;
+        setOnboarding(previewOnboarding);
+      }
+      migrateGuestAnchorsToUser('preview', uid);
+      const previewWeekLock = readFreshWeekLock('preview', todayIso);
+      if (previewWeekLock && !readFreshWeekLock(uid, todayIso)) {
+        writeFreshWeekLock(uid, previewWeekLock);
+      }
+    },
+    [os]
+  );
+
+  useEffect(() => {
+    if (!os.authReady || os.loadingCloud || os.mode !== 'cloud' || !os.user?.uid) return;
+    const uid = os.user.uid;
+    const sentinelKey = `forma_guest_migrated_v1:${uid}`;
+    let alreadyHandled = false;
+    try {
+      alreadyHandled = Boolean(window.localStorage.getItem(sentinelKey));
+    } catch {
+      alreadyHandled = false;
+    }
+    if (alreadyHandled || guestSyncInFlightRef.current === uid) return;
+
+    const previewData = loadPreviewOsWorkspace();
+    const previewGoal = readSavedThirtyDayGoal('preview');
+    const hasPreviewEnv =
+      typeof window !== 'undefined' &&
+      Boolean(window.localStorage.getItem(getEnvironmentStorageKey('preview')));
+    const hasPreviewGym =
+      typeof window !== 'undefined' &&
+      Boolean(window.localStorage.getItem(getGymStorageKey('preview')));
+    const guestRecordCount =
+      previewData.tasks.length +
+      previewData.habits.length +
+      previewData.projects.length +
+      previewData.courses.length +
+      previewData.clients.length +
+      previewData.finance.length +
+      previewData.vault.length +
+      previewData.events.length;
+
+    const hasGuestSetup =
+      guestRecordCount > 0 ||
+      Boolean(previewGoal) ||
+      hasPreviewEnv ||
+      hasPreviewGym ||
+      (previewData.displayName && previewData.displayName !== 'Member');
+
+    if (!hasGuestSetup) {
+      try {
+        window.localStorage.setItem(sentinelKey, 'empty');
+      } catch {
+        // ignore storage errors
+      }
+      return;
+    }
+
+    const bundle: ValidatedOsImportBundle = {
+      version: 1,
+      profile: {
+        ...(previewData.displayName && previewData.displayName !== 'Member'
+          ? { displayName: previewData.displayName }
+          : {}),
+        theme: previewData.theme,
+        currencyCode: previewData.currencyCode,
+        gpaScale: previewData.gpaScale,
+        studyStreak: previewData.studyStreak,
+        weeklyResetDoneIds: previewData.weeklyResetDoneIds,
+        enabledModules: previewData.enabledModules,
+        scratchpad: previewData.scratchpad,
+        weeklyReflection: previewData.weeklyReflection,
+        focusMode: previewData.focusMode,
+        onboardingCompleted: previewData.onboardingCompleted,
+        onboardingStepId: previewData.onboardingStepId,
+        onboardingCompletedSteps: previewData.onboardingCompletedSteps,
+      },
+      tasks: previewData.tasks,
+      habits: previewData.habits,
+      projects: previewData.projects,
+      courses: previewData.courses,
+      clients: previewData.clients,
+      finance: previewData.finance,
+      vault: previewData.vault,
+      events: previewData.events,
+    };
+
+    const cloudRecordCount =
+      os.tasks.length +
+      os.habits.length +
+      os.projects.length +
+      os.courses.length +
+      os.clients.length +
+      os.finance.length +
+      os.vault.length +
+      os.events.length;
+
+    if (cloudRecordCount === 0) {
+      guestSyncInFlightRef.current = uid;
+      void (async () => {
+        try {
+          await copyGuestLocalStateToUser(uid, previewGoal, previewData.displayName);
+          if (guestRecordCount > 0) {
+            await os.executeImport(bundle, 'merge', () => {});
+          }
+          try {
+            window.localStorage.setItem(sentinelKey, 'auto-migrated');
+          } catch {
+            // ignore storage errors
+          }
+          pushToast('Synced your guest setup to your cloud account.', 'positive');
+        } finally {
+          guestSyncInFlightRef.current = null;
+        }
+      })();
+    } else if (guestRecordCount > 0) {
+      guestSyncInFlightRef.current = uid;
+      void Promise.resolve().then(() => {
+        setGuestMergePrompt({
+          uid,
+          bundle,
+          recordCount: guestRecordCount,
+          previewGoal,
+          previewDisplayName: previewData.displayName,
+        });
+      });
+    } else {
+      guestSyncInFlightRef.current = uid;
+      void copyGuestLocalStateToUser(uid, previewGoal, previewData.displayName).finally(() => {
+        try {
+          window.localStorage.setItem(sentinelKey, 'prefs-migrated');
+        } catch {
+          // ignore storage errors
+        }
+        guestSyncInFlightRef.current = null;
+      });
+    }
+  }, [os, copyGuestLocalStateToUser, pushToast]);
+
+  const handleConfirmGuestMerge = useCallback(async () => {
+    if (!guestMergePrompt || guestMergeBusy) return;
+    setGuestMergeBusy(true);
+    try {
+      await copyGuestLocalStateToUser(
+        guestMergePrompt.uid,
+        guestMergePrompt.previewGoal,
+        guestMergePrompt.previewDisplayName
+      );
+      await os.executeImport(guestMergePrompt.bundle, 'merge', () => {});
+      try {
+        window.localStorage.setItem(`forma_guest_migrated_v1:${guestMergePrompt.uid}`, 'merged');
+      } catch {
+        // ignore storage errors
+      }
+      setGuestMergePrompt(null);
+      guestSyncInFlightRef.current = null;
+      pushToast('Merged your guest setup into your cloud workspace.', 'positive');
+    } finally {
+      setGuestMergeBusy(false);
+    }
+  }, [guestMergePrompt, guestMergeBusy, copyGuestLocalStateToUser, os, pushToast]);
+
+  const handleDeclineGuestMerge = useCallback(() => {
+    if (!guestMergePrompt || guestMergeBusy) return;
+    try {
+      window.localStorage.setItem(`forma_guest_migrated_v1:${guestMergePrompt.uid}`, 'declined');
+    } catch {
+      // ignore storage errors
+    }
+    setGuestMergePrompt(null);
+    guestSyncInFlightRef.current = null;
+    pushToast('Kept your existing cloud workspace.', 'neutral');
+  }, [guestMergePrompt, guestMergeBusy, pushToast]);
 
   const handleSelectView = useCallback((view: WorkspaceView) => {
     setFocusedRecord(null);
@@ -1090,7 +1329,7 @@ function FormaOrynApp() {
       });
       if (payload.focusGoal.trim()) {
         writeSavedThirtyDayGoal(effectiveUid, payload.focusGoal.trim());
-        await handleQuickCreateTask(payload.focusGoal.trim(), 'high');
+        await handleQuickCreateTask(payload.focusGoal.trim(), 'now');
       }
       for (const h of payload.tinyHabits) {
         if (h.title.trim()) {
@@ -1103,6 +1342,46 @@ function FormaOrynApp() {
       pushToast(cleanName ? `Welcome, ${cleanName}. Your day is ready.` : 'Your day is ready.', 'positive');
     },
     [os, effectiveUid, persistEnvironmentPatch, handleQuickCreateTask, handleQuickCreateHabit, pushToast]
+  );
+
+  const handleLockInFreshWeek = useCallback(
+    async (nextOneThing: string): Promise<boolean> => {
+      const todayIso = toLocalIsoDate();
+      const clean = nextOneThing.trim();
+      if (clean) {
+        const existingOneThing = os.tasks.find(
+          (t) => t.status !== 'done' && t.priority === 'now'
+        );
+        if (existingOneThing && existingOneThing.title.toLowerCase() === clean.toLowerCase()) {
+          await os.updateTask({ ...existingOneThing, dueDate: todayIso, priority: 'now' });
+        } else {
+          await os.createTask({
+            title: clean,
+            domain: 'life',
+            status: 'todo',
+            priority: 'now',
+            dueDate: todayIso,
+            areaId: 'personal_dev',
+            projectId: '',
+            isExam: false,
+          });
+        }
+      }
+      const currDone = new Set(os.profile.weeklyResetDoneIds ?? []);
+      if (!currDone.has('plan_top_3')) {
+        void os.toggleWeeklyResetStep('plan_top_3');
+      } else if (!currDone.has('reflect_win')) {
+        void os.toggleWeeklyResetStep('reflect_win');
+      }
+      pushToast(
+        clean
+          ? `Fresh week locked in — "${clean}" is Today's One Thing.`
+          : 'Fresh week locked in — Monday is primed.',
+        'positive'
+      );
+      return true;
+    },
+    [os, pushToast]
   );
 
   const handleQuickCreateNote = useCallback(
@@ -1744,7 +2023,7 @@ function FormaOrynApp() {
   const knowledgeSubnav = useMemo<SubnavItem[]>(() => {
     const items: SubnavItem[] = [
       { id: 'vault', label: 'Vault' },
-      { id: 'inbox', label: 'Inbox', badge: inboxCount > 0 ? inboxCount : undefined },
+      { id: 'inbox', label: 'Inbox', badge: inboxCount > 3 ? inboxCount : undefined },
     ];
     if (isCapabilityEnabled(environmentConfig, 'contacts')) items.push({ id: 'contacts', label: 'People' });
     if (isCapabilityEnabled(environmentConfig, 'academics')) items.push({ id: 'student', label: 'Academics' });
@@ -1958,6 +2237,7 @@ function FormaOrynApp() {
 
               {(activeView === 'projects' || activeView === 'tasks' || activeView === 'calendar') && (
                 <WorkView
+                  ownerId={effectiveUid}
                   activeTab={activeView}
                   onChangeTab={handleSelectView}
                   hideTabs
@@ -2104,6 +2384,7 @@ function FormaOrynApp() {
                   gymEnabled={isCapabilityEnabled(environmentConfig, 'health')}
                   onOpenArchitect={() => handleOpenArchitect('customise')}
                   onNavigate={handleSelectView}
+                  onLockInFreshWeek={handleLockInFreshWeek}
                 />
               )}
 
@@ -2400,6 +2681,21 @@ function FormaOrynApp() {
         onGoogleSignIn={() => void handleGoogleSignIn()}
         onEnterPreview={handleEnterPreview}
       />
+
+      {guestMergePrompt && (
+        <Suspense fallback={null}>
+          <ConfirmActionDialog
+            open={Boolean(guestMergePrompt)}
+            title="Merge guest setup into cloud?"
+            description={`You have ${guestMergePrompt.recordCount} item${guestMergePrompt.recordCount === 1 ? '' : 's'} created while signed out. Merge them into your existing cloud workspace safely without overwriting matching records?`}
+            confirmLabel="Merge Guest Setup"
+            destructive={false}
+            busy={guestMergeBusy}
+            onConfirm={handleConfirmGuestMerge}
+            onCancel={handleDeclineGuestMerge}
+          />
+        </Suspense>
+      )}
 
       <ToastHost toasts={toasts} onDismiss={dismissToast} />
     </>
