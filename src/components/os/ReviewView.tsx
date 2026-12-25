@@ -205,7 +205,7 @@ export function ReviewView({
         .filter((p) => p.status !== 'completed')
         .map((proj) => ({
           proj,
-          progress: calculateProjectProgress(proj, tasks) ?? 0,
+          progress: calculateProjectProgress(proj, tasks),
         }))
         .slice(0, 6),
     [projects, tasks]
@@ -276,7 +276,7 @@ export function ReviewView({
         description={starterAction.description}
         actions={
           isWeekend ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/12 px-3.5 py-1.5 text-xs font-medium text-amber-800 dark:text-amber-300">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-ink-secondary font-medium">
               <CalendarDays className="w-3.5 h-3.5" />
               Sunday Ritual
             </span>
@@ -307,7 +307,7 @@ export function ReviewView({
                 <Button
                   variant="outline"
                   size="sm"
-                  className="min-h-[44px] px-4 rounded-full"
+                  className="min-h-[40px] px-4 rounded-lg"
                   onClick={() => {
                     dismissWeeklySuggestion(ownerId, weeklySuggestion.weekKey);
                     setDismissedWeek(weeklySuggestion.weekKey);
@@ -318,7 +318,7 @@ export function ReviewView({
                 {onOpenArchitect && (
                   <Button
                     size="sm"
-                    className="min-h-[44px] px-4 rounded-full"
+                    className="min-h-[40px] px-4 rounded-lg"
                     onClick={onOpenArchitect}
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -422,7 +422,7 @@ export function ReviewView({
                 description="Add tasks, projects, or events across your focus areas to visualize balance here."
                 action={
                   onNavigate ? (
-                    <Button variant="outline" size="sm" className="min-h-[40px] rounded-full px-5" onClick={() => onNavigate('tasks')}>
+                    <Button variant="outline" size="sm" className="min-h-[40px] rounded-lg px-4" onClick={() => onNavigate('tasks')}>
                       Open Work
                     </Button>
                   ) : undefined
@@ -587,7 +587,7 @@ export function ReviewView({
               description="Add a tiny daily habit to illuminate your 30-day consistency grid."
               action={
                 onNavigate ? (
-                  <Button variant="outline" size="sm" className="min-h-[40px] rounded-full px-5" onClick={() => onNavigate('habits')}>
+                  <Button variant="outline" size="sm" className="min-h-[40px] rounded-lg px-4" onClick={() => onNavigate('habits')}>
                     Add a habit
                   </Button>
                 ) : undefined
@@ -614,7 +614,7 @@ export function ReviewView({
               description="Create a project or quarterly goal in Work to track completion rings here."
               action={
                 onNavigate ? (
-                  <Button variant="outline" size="sm" className="min-h-[40px] rounded-full px-5" onClick={() => onNavigate('projects')}>
+                  <Button variant="outline" size="sm" className="min-h-[40px] rounded-lg px-4" onClick={() => onNavigate('projects')}>
                     Create a project
                   </Button>
                 ) : undefined
@@ -634,7 +634,13 @@ export function ReviewView({
                       {proj.dueDate ? ` · Due ${proj.dueDate}` : ''}
                     </p>
                   </div>
-                  <MiniRing percent={progress} size={44} stroke={4.5} />
+                  {progress === null ? (
+                    <span className="h-11 w-11 rounded-full border border-rule bg-surface inline-flex items-center justify-center font-mono text-xs text-ink-muted shrink-0" title="No steps or linked tasks yet">
+                      —
+                    </span>
+                  ) : (
+                    <MiniRing percent={progress} size={44} stroke={4.5} />
+                  )}
                 </li>
               ))}
             </ul>

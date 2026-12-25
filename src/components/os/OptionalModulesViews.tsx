@@ -76,14 +76,24 @@ export function AcademicsView({
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [credits, setCredits] = useState('3');
-  const [gradePoints, setGradePoints] = useState('4.0');
+  const maxGrade = gpaScale === '4.0' ? 4.0 : 5.0;
+  const [gradePoints, setGradePoints] = useState(gpaScale === '4.0' ? '4.0' : '1.25');
   const [letter, setLetter] = useState('A');
   const [semester, setSemester] = useState('Spring 2027');
 
   // What-If GPA Simulator state (non-destructive until user adds)
   const [simOpen, setSimOpen] = useState(false);
   const [simCredits, setSimCredits] = useState(3);
-  const [simGrade, setSimGrade] = useState(gpaScale === '4.0' ? 4.0 : 1.25);
+  const [simGradeState, setSimGradeState] = useState(() => ({
+    scale: gpaScale,
+    value: gpaScale === '4.0' ? 4.0 : 1.25,
+  }));
+  const simGrade =
+    simGradeState.scale === gpaScale
+      ? Math.max(0, Math.min(maxGrade, simGradeState.value))
+      : gpaScale === '4.0'
+      ? 4.0
+      : 1.25;
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
 
@@ -119,7 +129,7 @@ export function AcademicsView({
       instructor: 'TBD',
       schedule: 'TBD',
       credits: Math.max(0.5, Number(credits) || 3),
-      gradePoints: Math.max(0, Math.min(5, Number(gradePoints) || 0)),
+      gradePoints: Math.max(0, Math.min(maxGrade, Number(gradePoints) || 0)),
       letterGrade: letter.trim() || 'A',
       semester: semester.trim() || 'Spring 2027',
     });
@@ -204,10 +214,12 @@ export function AcademicsView({
                   <input
                     type="range"
                     min="0"
-                    max={gpaScale === '4.0' ? 4.0 : 5.0}
+                    max={maxGrade}
                     step="0.1"
                     value={simGrade}
-                    onChange={(e) => setSimGrade(Number(e.target.value))}
+                    onChange={(e) =>
+                      setSimGradeState({ scale: gpaScale, value: Number(e.target.value) })
+                    }
                     className="w-24 accent-ink"
                   />
                 </label>
@@ -231,7 +243,7 @@ export function AcademicsView({
           <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Code (CS 301)" />
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Course title" />
           <Input value={credits} onChange={(e) => setCredits(e.target.value)} type="number" step="0.5" placeholder="Credits" aria-label="Credits" />
-          <Input value={gradePoints} onChange={(e) => setGradePoints(e.target.value)} type="number" step="0.1" placeholder="Grade pts" aria-label="Grade points" />
+          <Input value={gradePoints} onChange={(e) => setGradePoints(e.target.value)} type="number" min="0" max={maxGrade} step="0.1" placeholder={`Grade pts (0–${maxGrade})`} aria-label="Grade points" />
           <Input value={letter} onChange={(e) => setLetter(e.target.value)} placeholder="Grade" aria-label="Letter grade" />
           <Input value={semester} onChange={(e) => setSemester(e.target.value)} placeholder="Term" aria-label="Semester" />
           <Button onClick={() => void handleAdd()} disabled={!code.trim() || !name.trim()} className="whitespace-nowrap">
@@ -267,11 +279,14 @@ export function AcademicsView({
                     type="number"
                     step="0.1"
                     min="0"
-                    max="5"
+                    max={maxGrade}
                     aria-label={`Grade points for ${c.code}`}
                     value={c.gradePoints}
                     onChange={(e) =>
-                      void onUpdateCourse({ ...c, gradePoints: Math.max(0, Math.min(5, Number(e.target.value) || 0)) })
+                      void onUpdateCourse({
+                        ...c,
+                        gradePoints: Math.max(0, Math.min(maxGrade, Number(e.target.value) || 0)),
+                      })
                     }
                     className="w-16 h-8 rounded-full border border-rule bg-canvas px-2.5 text-center font-mono text-xs text-ink"
                   />
@@ -488,7 +503,7 @@ export function AgencyView({
                     <p className="text-sm font-semibold text-ink">{cl.company}</p>
                     {cl.nextAction && <p className="text-xs text-ink-secondary mt-0.5">Next: {cl.nextAction}</p>}
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <span className="font-mono text-xs font-semibold text-ink tabular-nums pr-1">
                       {formatCurrency(cl.monthlyValue, currencyCode)}/mo
                     </span>
@@ -667,29 +682,29 @@ export function FinanceView({
         description={`Accounts, monthly savings rate, 6-month cashflow trend, and recurring subscriptions in ${currencyCode}.`}
       />
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <SpotlightCard inverted className="p-5">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <SpotlightCard inverted className="p-4 sm:p-5 min-w-0">
           <p className="font-mono text-[10px] uppercase text-invert-muted">Total Balance</p>
-          <p className="mt-1.5 font-display text-3xl font-semibold text-invert-ink tabular-nums">
+          <p className="mt-1.5 font-display text-2xl sm:text-3xl font-semibold text-invert-ink tabular-nums truncate">
             {formatCurrency(summary.totalBalance, currencyCode)}
           </p>
           <p className="text-[11px] text-invert-muted mt-0.5">Savings rate: {savingsRate}%</p>
         </SpotlightCard>
-        <SpotlightCard className="p-5">
+        <SpotlightCard className="p-4 sm:p-5 min-w-0">
           <p className="font-mono text-[10px] uppercase text-ink-muted">Month Income</p>
-          <p className="mt-1.5 font-display text-3xl font-semibold text-ink tabular-nums">
+          <p className="mt-1.5 font-display text-2xl sm:text-3xl font-semibold text-ink tabular-nums truncate">
             {formatCurrency(summary.monthlyIncome, currencyCode)}
           </p>
         </SpotlightCard>
-        <SpotlightCard className="p-5">
+        <SpotlightCard className="p-4 sm:p-5 min-w-0">
           <p className="font-mono text-[10px] uppercase text-ink-muted">Month Expense</p>
-          <p className="mt-1.5 font-display text-3xl font-semibold text-ink tabular-nums">
+          <p className="mt-1.5 font-display text-2xl sm:text-3xl font-semibold text-ink tabular-nums truncate">
             {formatCurrency(summary.monthlyExpense, currencyCode)}
           </p>
         </SpotlightCard>
-        <SpotlightCard className="p-5">
+        <SpotlightCard className="p-4 sm:p-5 min-w-0">
           <p className="font-mono text-[10px] uppercase text-ink-muted">Recurring / mo</p>
-          <p className="mt-1.5 font-display text-3xl font-semibold text-ink tabular-nums">
+          <p className="mt-1.5 font-display text-2xl sm:text-3xl font-semibold text-ink tabular-nums truncate">
             {formatCurrency(summary.monthlySubscriptions, currencyCode)}
           </p>
         </SpotlightCard>
@@ -697,13 +712,13 @@ export function FinanceView({
 
       {/* 6-Month Cashflow Bar Chart */}
       <div data-tour="module-finance">
-      <SpotlightCard className="p-6">
-        <div className="flex items-center justify-between mb-3">
+      <SpotlightCard className="p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
             <h2 className="font-display text-lg font-semibold text-ink">6-Month Cashflow</h2>
             <p className="text-xs text-ink-muted">Income vs expenses across the last six months.</p>
           </div>
-          <div className="flex items-center gap-3 font-mono text-[10px] text-ink-muted">
+          <div className="flex items-center gap-3 font-mono text-[10px] text-ink-muted shrink-0">
             <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-accent inline-block" /> Income</span>
             <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-ink-muted/60 inline-block" /> Expense</span>
           </div>
@@ -721,7 +736,7 @@ export function FinanceView({
               <BarChart data={cashflowSeries}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--forma-rule)" />
                 <XAxis dataKey="label" tick={{ fontSize: 10, fill: 'var(--forma-ink-muted)' }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 10, fill: 'var(--forma-ink-muted)' }} axisLine={false} tickLine={false} />
+                <YAxis width={44} tick={{ fontSize: 10, fill: 'var(--forma-ink-muted)' }} axisLine={false} tickLine={false} />
                 <Tooltip contentStyle={TOOLTIP_STYLE} />
                 <Bar dataKey="income" fill="var(--forma-chart-1)" radius={[6, 6, 0, 0]} />
                 <Bar dataKey="expense" fill="var(--forma-chart-3)" radius={[6, 6, 0, 0]} />
@@ -732,13 +747,13 @@ export function FinanceView({
       </SpotlightCard>
       </div>
 
-      <SpotlightCard className="p-5">
+      <SpotlightCard className="p-4 sm:p-5">
         <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
-          <div className="flex gap-2.5 shrink-0">
+          <div className="grid grid-cols-2 sm:flex gap-2 shrink-0">
             <select
               value={entryType}
               onChange={(e) => setEntryType(e.target.value as FinanceEntryType)}
-              className={cn(SELECT_CLS, 'min-w-[132px]')}
+              className={cn(SELECT_CLS, 'w-full sm:w-auto sm:min-w-[132px]', entryType === 'account' && 'col-span-2 sm:col-span-1')}
               aria-label="Entry type"
             >
               <option value="transaction">Transaction</option>
@@ -749,7 +764,7 @@ export function FinanceView({
               <select
                 value={txType}
                 onChange={(e) => setTxType(e.target.value as FinanceTxType)}
-                className={cn(SELECT_CLS, 'min-w-[110px]')}
+                className={cn(SELECT_CLS, 'w-full sm:w-auto sm:min-w-[110px]')}
                 aria-label="Transaction flow"
               >
                 <option value="expense">Expense</option>
@@ -760,7 +775,7 @@ export function FinanceView({
               <select
                 value={cadence}
                 onChange={(e) => setCadence(e.target.value as '' | 'monthly' | 'yearly')}
-                className={cn(SELECT_CLS, 'min-w-[110px]')}
+                className={cn(SELECT_CLS, 'w-full sm:w-auto sm:min-w-[110px]')}
                 aria-label="Billing cadence"
               >
                 <option value="monthly">Monthly</option>
@@ -768,11 +783,11 @@ export function FinanceView({
               </select>
             )}
           </div>
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Description *" className="flex-1 min-w-[180px]" />
-          <div className="flex gap-2.5 shrink-0">
-            <Input value={amount} onChange={(e) => setAmount(e.target.value)} type="number" step="0.01" placeholder={`Amount (${currencyCode})`} className="w-36" />
-            <Input value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Category" className="w-32" />
-            <Button onClick={() => void handleAdd()} disabled={!title.trim() || !amount} className="px-5 shrink-0">
+          <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Description *" className="flex-1 min-w-0" />
+          <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
+            <Input value={amount} onChange={(e) => setAmount(e.target.value)} type="number" step="0.01" placeholder={`Amount (${currencyCode})`} className="w-full sm:w-32" />
+            <Input value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Category" className="w-full sm:w-28" />
+            <Button onClick={() => void handleAdd()} disabled={!title.trim() || !amount} className="col-span-2 sm:col-span-1 px-5 shrink-0 h-11 sm:h-10 justify-center">
               <Plus className="w-3.5 h-3.5" />
               Log
             </Button>

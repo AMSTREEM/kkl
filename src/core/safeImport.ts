@@ -253,6 +253,14 @@ export function validateImportPayload(rawJson: string): ImportValidationResult {
       priority: VALID_TASK_PRIORITY.has(r.priority as TaskItem['priority']) ? (r.priority as TaskItem['priority']) : 'normal',
       dueDate: typeof r.dueDate === 'string' ? r.dueDate : '',
       dueTime: typeof r.dueTime === 'string' ? r.dueTime : '',
+      recurrence:
+        r.recurrence === 'daily' ||
+        r.recurrence === 'weekdays' ||
+        r.recurrence === 'weekly' ||
+        r.recurrence === 'monthly' ||
+        r.recurrence === 'none'
+          ? r.recurrence
+          : 'none',
       areaId: sanitizeText(r.areaId, 64) || 'personal_dev',
       projectId,
       courseId,

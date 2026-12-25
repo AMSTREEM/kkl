@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { AlertTriangle, CheckCircle2, Feather, Keyboard, Loader2, RefreshCw, Trash2 } from 'lucide-react';
+import { ANIME_EASE, useAnimePulse, useAnimeSvgDraw } from '../../lib/animeMotion';
 import { CollectionPageState, FailedOp } from '../../types/os';
 import { Button } from '../ui/button';
 import {
@@ -27,7 +28,7 @@ export function RoomCard({
   return (
     <div
       className={cn(
-        'rounded-[26px] border p-5 sm:p-6 transition-[transform,colors,border-color,box-shadow] duration-150',
+        'rounded-2xl border p-5 sm:p-6 transition-[transform,colors,border-color] duration-150',
         inverted
           ? 'bg-invert border-invert-rule text-invert-ink'
           : 'bg-surface border-rule text-ink',
@@ -87,7 +88,7 @@ export function LightDaySwitch({
       aria-pressed={active}
       title={active ? 'Return to full view' : 'Narrow today to 1 habit and 1 priority without losing anything'}
       className={cn(
-        'inline-flex items-center gap-2 min-h-[44px] px-4 rounded-full border text-xs font-medium whitespace-nowrap shrink-0 transition-[transform,colors] duration-150 active:scale-[0.98] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
+        'inline-flex items-center gap-2 min-h-[36px] px-3.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-[transform,colors] duration-150 active:scale-[0.98] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
         active
           ? inverted
             ? 'bg-invert-ink text-invert border-invert-ink'
@@ -153,6 +154,15 @@ export function MiniRing({
   label?: string;
 }) {
   const safe = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0));
+  const { ref: ringRef, pulse } = useAnimePulse<HTMLDivElement>({ scale: 1.07, duration: 340 });
+  const prevSafeRef = useRef(safe);
+
+  useEffect(() => {
+    const prev = prevSafeRef.current;
+    prevSafeRef.current = safe;
+    if (safe >= 100 && prev < 100) pulse();
+  }, [safe, pulse]);
+
   const r = (size - stroke) / 2;
   const circ = 2 * Math.PI * r;
   const offset = circ - (safe / 100) * circ;
@@ -166,22 +176,12 @@ export function MiniRing({
     : 'var(--forma-accent)';
 
   return (
-    <div className="relative inline-flex items-center justify-center shrink-0" style={{ width: size, height: size }}>
+    <div ref={ringRef} className="relative inline-flex items-center justify-center shrink-0" style={{ width: size, height: size }}>
       <svg
         width={size}
         height={size}
         viewBox={`0 0 ${size} ${size}`}
-        className="-rotate-90 transition-[filter] duration-200"
-        style={
-          highLuminance
-            ? {
-                filter:
-                  safe >= 100
-                    ? 'drop-shadow(0 0 6px var(--forma-emerald-soft))'
-                    : 'drop-shadow(0 0 6px var(--forma-cobalt-halo))',
-              }
-            : undefined
-        }
+        className="-rotate-90"
         aria-hidden="true"
       >
         <circle
@@ -221,8 +221,19 @@ export function MiniRing({
 export type EmptyStateVariant = 'default' | 'tasks' | 'habits' | 'projects' | 'inbox' | 'search' | 'review' | 'gym';
 
 function EmptyStateIllustration({ variant }: { variant: EmptyStateVariant }) {
+  const svgRef = useRef<SVGSVGElement>(null);
+
+  useAnimeSvgDraw(svgRef, [variant], {
+    selector: 'path, circle, rect',
+    duration: 560,
+    staggerMs: 65,
+    delay: 40,
+    ease: ANIME_EASE.outQuart,
+  });
+
   return (
     <svg
+      ref={svgRef}
       width="56"
       height="44"
       viewBox="0 0 56 44"
@@ -232,47 +243,47 @@ function EmptyStateIllustration({ variant }: { variant: EmptyStateVariant }) {
     >
       {variant === 'habits' ? (
         <>
-          <circle cx="28" cy="22" r="14" stroke="currentColor" strokeWidth="1.25" strokeDasharray="3 3" />
-          <path d="M22.5 22.5L26.2 26.2L33.8 18" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="28" cy="22" r="14" stroke="currentColor" strokeWidth="1.2" />
+          <path d="M22.5 22.5L26.2 26.2L33.8 18" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
         </>
       ) : variant === 'tasks' ? (
         <>
-          <rect x="10" y="9" width="36" height="26" rx="6" stroke="currentColor" strokeWidth="1.25" />
-          <path d="M17 18h14M17 26h9" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
-          <circle cx="38" cy="22" r="3.5" stroke="currentColor" strokeWidth="1.25" />
+          <rect x="10" y="9" width="36" height="26" rx="6" stroke="currentColor" strokeWidth="1.2" />
+          <path d="M17 18h14M17 26h9" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+          <circle cx="38" cy="22" r="3.5" stroke="currentColor" strokeWidth="1.2" />
         </>
       ) : variant === 'projects' ? (
         <>
-          <circle cx="19" cy="24" r="9" stroke="currentColor" strokeWidth="1.25" />
-          <circle cx="37" cy="20" r="9" stroke="currentColor" strokeWidth="1.25" strokeDasharray="2.5 2.5" />
+          <circle cx="19" cy="24" r="9" stroke="currentColor" strokeWidth="1.2" />
+          <circle cx="37" cy="20" r="9" stroke="currentColor" strokeWidth="1.2" opacity="0.6" />
           <path d="M28 16v12" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
         </>
       ) : variant === 'inbox' ? (
         <>
-          <path d="M11 24l4.5-11h25L45 24v9a4 4 0 0 1-4 4H15a4 4 0 0 1-4-4v-9z" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" />
-          <path d="M11 24h10l2.5 4h9L35 24h10" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M11 24l4.5-11h25L45 24v9a4 4 0 0 1-4 4H15a4 4 0 0 1-4-4v-9z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+          <path d="M11 24h10l2.5 4h9L35 24h10" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
         </>
       ) : variant === 'search' ? (
         <>
-          <circle cx="25" cy="20" r="10" stroke="currentColor" strokeWidth="1.25" />
-          <path d="M32.5 27.5L40 35" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          <circle cx="25" cy="20" r="10" stroke="currentColor" strokeWidth="1.2" />
+          <path d="M32.5 27.5L40 35" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
         </>
       ) : variant === 'review' ? (
         <>
-          <path d="M12 30l8-9 7 5 9-12 8 7" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M12 30l8-9 7 5 9-12 8 7" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
           <circle cx="36" cy="14" r="2.2" fill="currentColor" />
         </>
       ) : variant === 'gym' ? (
         <>
-          <path d="M18 22h20" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-          <rect x="13" y="14" width="5" height="16" rx="1.8" stroke="currentColor" strokeWidth="1.3" />
-          <rect x="38" y="14" width="5" height="16" rx="1.8" stroke="currentColor" strokeWidth="1.3" />
-          <path d="M9 17.5v9M47 17.5v9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          <path d="M18 22h20" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+          <rect x="13" y="14" width="5" height="16" rx="1.8" stroke="currentColor" strokeWidth="1.25" />
+          <rect x="38" y="14" width="5" height="16" rx="1.8" stroke="currentColor" strokeWidth="1.25" />
+          <path d="M9 17.5v9M47 17.5v9" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
         </>
       ) : (
         <>
-          <rect x="12" y="10" width="32" height="24" rx="7" stroke="currentColor" strokeWidth="1.25" strokeDasharray="3 3" />
-          <path d="M28 17v10M23 22h10" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+          <rect x="12" y="10" width="32" height="24" rx="7" stroke="currentColor" strokeWidth="1.2" />
+          <path d="M28 17v10M23 22h10" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
         </>
       )}
     </svg>
@@ -291,7 +302,7 @@ export function EmptyState({
   variant?: EmptyStateVariant;
 }) {
   return (
-    <div className="rounded-[26px] border border-dashed border-rule-strong bg-surface p-7 sm:p-8 text-center">
+    <div className="rounded-2xl border border-rule bg-surface p-7 sm:p-8 text-center">
       <EmptyStateIllustration variant={variant} />
       <p className="font-display text-base font-semibold text-ink">{title}</p>
       <p className="mt-1.5 text-sm text-ink-secondary max-w-md mx-auto leading-relaxed">{description}</p>

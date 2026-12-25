@@ -72,6 +72,7 @@ interface FormaAiDrawerProps {
   onStartTour?: () => void;
   isAuthenticated?: boolean;
   onOpenAuth?: () => void;
+  handoffPrompt?: { id: number; text: string } | null;
   onExecuteAction: (action: AiProposedAction) => Promise<AiActionExecutionResult>;
 }
 
@@ -176,6 +177,7 @@ export function FormaAiDrawer({
   onStartTour,
   isAuthenticated = true,
   onOpenAuth,
+  handoffPrompt,
   onExecuteAction,
 }: FormaAiDrawerProps) {
   const effectiveLifeProfile = userLifeProfile ?? config.userLifeProfile;
@@ -186,10 +188,19 @@ export function FormaAiDrawer({
   });
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
+  const [consumedHandoffId, setConsumedHandoffId] = useState(0);
   const [sending, setSending] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [activeTab, setActiveTab] = useState<'chat' | 'activity'>('chat');
   const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  if (handoffPrompt && handoffPrompt.id !== consumedHandoffId) {
+    setConsumedHandoffId(handoffPrompt.id);
+    if (handoffPrompt.text.trim()) {
+      setDraft(handoffPrompt.text.trim());
+      setActiveTab('chat');
+    }
+  }
 
   const sendMessage = async (textInput?: string) => {
     const clean = (textInput ?? draft).trim();
@@ -758,9 +769,12 @@ export function FormaAiDrawer({
                 <Input
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
+                  autoFocus={open && isAuthenticated}
                   placeholder={
                     isAuthenticated
                       ? 'Ask FORMA AI to plan, draft, organise, or adapt…'
+                      : draft.trim()
+                      ? `Sign in with Google to ask: “${draft.trim()}”`
                       : 'Sign in with Google to send live AI requests'
                   }
                   className="flex-1 h-11 text-xs"

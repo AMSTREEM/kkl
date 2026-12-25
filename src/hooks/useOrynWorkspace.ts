@@ -27,20 +27,24 @@ import {
   emptyOsPagination,
   loadPreviewOsWorkspace,
   readCloudSessionHint,
+  readPreviewSessionHint,
   readThemePreference,
   resetPreviewOsWorkspace,
   savePreviewOsWorkspace,
   writeCloudSessionHint,
+  writePreviewSessionHint,
   writeThemePreference,
 } from '../lib/osLocalStore';
 import {
   clearRefField,
+  computeNextRecurrenceDate,
   DEFAULT_ENABLED_MODULES,
   mergeRecordsById,
   resolveDisplayedAmount,
+  toLocalIsoDate,
 } from '../core/osEngine';
 import { createStarterOsWorkspace } from '../core/osSeed';
-import { generateSafeId, validateEntityReferences } from '../core/osValidation';
+import { generateSafeId, validateEntityReferences, validateEventTimeRange } from '../core/osValidation';
 import {
   detectRemoteConflicts,
   OS_COLLECTIONS,
@@ -128,9 +132,10 @@ const EMPTY_PROFILE: UserProfileData = {
 
 function computeInitialBootState() {
   const hasCloudHint = typeof window !== 'undefined' && readCloudSessionHint();
+  const hasPreviewHint = typeof window !== 'undefined' && readPreviewSessionHint();
   const wantsAutostart =
     typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('autostart') === '1';
-  if (!hasCloudHint && wantsAutostart) {
+  if (!hasCloudHint && (wantsAutostart || hasPreviewHint)) {
     const snap = loadPreviewOsWorkspace();
     return {
       authReady: true,
@@ -242,7 +247,26 @@ export function useOrynWorkspace(
   const formatErr = useCallback((err: unknown, fallback: string) => {
     if (isQuotaError(err)) return 'Daily Firestore quota exceeded. Try again after midnight Pacific.';
     if (typeof navigator !== 'undefined' && !navigator.onLine) return 'You appear to be offline.';
-    if (err instanceof Error && err.message && err.message.length < 180) return err.message;
+    if (err instanceof Error && err.message) {
+      let msg = err.message;
+      if (msg.startsWith('{') && msg.includes('"error"')) {
+        try {
+          const parsed = JSON.parse(msg) as { error?: unknown };
+          if (typeof parsed.error === 'string' && parsed.error.trim()) {
+            msg = parsed.error.trim();
+          }
+        } catch {
+          // Keep original message
+        }
+      }
+      if (msg.toLowerCase().includes('quota exceeded')) {
+        return 'Daily Firestore quota exceeded. Try again after midnight Pacific.';
+      }
+      if (msg.toLowerCase().includes('permission-denied') || msg.toLowerCase().includes('insufficient permissions')) {
+        return 'Permission denied while saving to your account. Please sign in again or retry.';
+      }
+      if (msg.length < 180) return msg;
+    }
     return fallback;
   }, []);
 
@@ -527,6 +551,7 @@ export function useOrynWorkspace(
           setUser(nextUser);
           if (nextUser) {
             writeCloudSessionHint(true);
+            writePreviewSessionHint(false);
             prevSignedInUidRef.current = nextUser.uid;
             setLoadingCloud(true);
             try {
@@ -564,7 +589,9 @@ export function useOrynWorkspace(
           } else {
             writeCloudSessionHint(false);
             // Clear any previously authenticated user's in-memory records on external sign-out/session loss
-            if (prevSignedInUidRef.current !== null) {
+            const wasSignedIn = prevSignedInUidRef.current !== null;
+            if (wasSignedIn) {
+              writePreviewSessionHint(false);
               prevSignedInUidRef.current = null;
               pendingVaultMapRef.current.clear();
               pendingProfilePatchRef.current = null;
@@ -595,7 +622,7 @@ export function useOrynWorkspace(
               setMode('landing');
               setSaveState('saved');
             }
-            if (wantsAutostart && modeRef.current !== 'preview') {
+            if (!wasSignedIn && (wantsAutostart || readPreviewSessionHint()) && modeRef.current !== 'preview') {
               const snap = loadPreviewOsWorkspace();
               setProfile(snap);
               setTasks(snap.tasks);
@@ -735,6 +762,7 @@ export function useOrynWorkspace(
     setPagination(emptyOsPagination());
     retryMapRef.current.clear();
     setFailedOps([]);
+    writePreviewSessionHint(true);
     setMode('preview');
     setSaveState('saved');
   }, []);
@@ -772,6 +800,7 @@ export function useOrynWorkspace(
       const { signOutFirebase } = await getFirebaseAuth();
       await signOutFirebase();
       writeCloudSessionHint(false);
+      writePreviewSessionHint(false);
       const resetProf: UserProfileData = { ...EMPTY_PROFILE, theme: readThemePreference() };
       profileRef.current = resetProf;
       tasksRef.current = [];
@@ -1029,9 +1058,47 @@ export function useOrynWorkspace(
     async (id: string, status: TaskStatus) => {
       const target = tasksRef.current.find((t) => t.id === id);
       if (!target) return false;
-      return updateTask({ ...target, status });
+      const ok = await updateTask({ ...target, status });
+      if (
+        ok &&
+        status === 'done' &&
+        target.status !== 'done' &&
+        target.recurrence &&
+        target.recurrence !== 'none'
+      ) {
+        const anchorDate = target.dueDate || toLocalIsoDate();
+        const nextDue = computeNextRecurrenceDate(anchorDate, target.recurrence);
+        const alreadyScheduled = tasksRef.current.some(
+          (t) =>
+            t.status !== 'done' &&
+            t.title.trim().toLowerCase() === target.title.trim().toLowerCase() &&
+            t.dueDate === nextDue &&
+            t.recurrence === target.recurrence
+        );
+        if (!alreadyScheduled) {
+          const spawned = await createTask({
+            title: target.title,
+            domain: target.domain,
+            status: 'todo',
+            priority: target.priority,
+            dueDate: nextDue,
+            dueTime: target.dueTime,
+            recurrence: target.recurrence,
+            areaId: target.areaId,
+            projectId: target.projectId,
+            courseId: target.courseId,
+            clientId: target.clientId,
+            isExam: target.isExam,
+            notes: target.notes,
+          });
+          if (spawned) {
+            pushToast(`Next occurrence scheduled for ${nextDue}.`, 'positive');
+          }
+        }
+      }
+      return ok;
     },
-    [updateTask]
+    [updateTask, createTask, pushToast]
   );
 
   const deleteTask = useCallback(
@@ -1645,13 +1712,20 @@ export function useOrynWorkspace(
   const createEvent = useCallback(
     async (input: Omit<OsCalendarEvent, 'id' | 'ownerId'>) => {
       const isAllDay = input.allDay ?? !input.startTime;
+      const startTime = isAllDay ? '' : input.startTime;
+      const endTime = isAllDay || !startTime ? '' : input.endTime;
+      const rangeErr = validateEventTimeRange(isAllDay, startTime, endTime);
+      if (rangeErr) {
+        pushToast(rangeErr, 'danger');
+        return false;
+      }
       const evt: OsCalendarEvent = {
         ...input,
         id: generateSafeId('evt'),
         ownerId,
         allDay: isAllDay,
-        startTime: isAllDay ? '' : input.startTime,
-        endTime: isAllDay || !input.startTime ? '' : input.endTime,
+        startTime,
+        endTime,
       };
       return runMutation({
         opId: `evt_add:${evt.id}`,
@@ -1676,18 +1750,25 @@ export function useOrynWorkspace(
         successMessage: `Scheduled “${evt.title}”.`,
       });
     },
-    [ownerId, runMutation]
+    [ownerId, runMutation, pushToast]
   );
 
   const updateEvent = useCallback(
     async (next: OsCalendarEvent) => {
       const prev = eventsRef.current.find((e) => e.id === next.id);
       const isAllDay = next.allDay ?? !next.startTime;
+      const startTime = isAllDay ? '' : next.startTime;
+      const endTime = isAllDay || !startTime ? '' : next.endTime;
+      const rangeErr = validateEventTimeRange(isAllDay, startTime, endTime);
+      if (rangeErr) {
+        pushToast(rangeErr, 'danger');
+        return false;
+      }
       const norm: OsCalendarEvent = {
         ...next,
         allDay: isAllDay,
-        startTime: isAllDay ? '' : next.startTime,
-        endTime: isAllDay || !next.startTime ? '' : next.endTime,
+        startTime,
+        endTime,
       };
       return runMutation({
         opId: `evt_upd:${next.id}`,
@@ -1711,7 +1792,7 @@ export function useOrynWorkspace(
         successMessage: `Updated “${next.title}”.`,
       });
     },
-    [ownerId, runMutation]
+    [ownerId, runMutation, pushToast]
   );
 
   const deleteEvent = useCallback(

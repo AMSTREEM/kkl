@@ -32,6 +32,7 @@ import {
   QuickSetupAreaCardId,
   TINY_HABIT_OPTIONS,
 } from '../../core/onboarding';
+import { readLandingSeed } from '../../lib/osLocalStore';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { cn } from '../../lib/utils';
@@ -111,7 +112,7 @@ export function OnboardingTour({
     <AnimatePresence>
       {open && (
         <QuickSetupDialogBody
-          key={initialName || 'setup'}
+          key={`${initialName || 'setup'}-open`}
           initialName={initialName}
           onClose={onClose}
           onFinishQuickSetup={onFinishQuickSetup}
@@ -133,13 +134,14 @@ function QuickSetupDialogBody({
   OnboardingTourProps,
   'initialName' | 'onClose' | 'onFinishQuickSetup' | 'onQuickCreateTask' | 'onQuickCreateHabit'
 >) {
+  const [seedTask] = useState<string>(() => readLandingSeed()?.customTaskText ?? '');
   const [step, setStep] = useState(0);
   const [name, setName] = useState(initialName);
   const [selectedAreas, setSelectedAreas] = useState<QuickSetupAreaCardId[]>([
     'work_goals',
     'daily_habits',
   ]);
-  const [focusGoal, setFocusGoal] = useState('');
+  const [focusGoal, setFocusGoal] = useState(() => seedTask);
   const [selectedHabitIds, setSelectedHabitIds] = useState<string[]>(['water']);
   const [customHabit, setCustomHabit] = useState('');
   const [saving, setSaving] = useState(false);
@@ -369,7 +371,9 @@ function QuickSetupDialogBody({
                         Your main 30-day focus?
                       </h2>
                       <p className="text-sm text-ink-secondary">
-                        This anchors Today&apos;s One Thing.
+                        {seedTask
+                          ? 'Pre-filled from your folio — edit anytime.'
+                          : "This anchors Today's One Thing."}
                       </p>
                     </div>
                     <form

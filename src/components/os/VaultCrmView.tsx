@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, BookOpen, CheckCircle2, Link2, Plus, Search, SlidersHorizontal, Star, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, BookOpen, CheckCircle2, Link2, Pencil, Plus, Search, SlidersHorizontal, Star, Trash2, Users, X } from 'lucide-react';
 import {
   CollectionPageState,
   EditorFontPreference,
@@ -89,6 +89,17 @@ export function VaultCrmView({
   const [cPhone, setCPhone] = useState('');
   const [cFollowUp, setCFollowUp] = useState('');
   const [cTags, setCTags] = useState('');
+  const [editingContactId, setEditingContactId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState({
+    title: '',
+    org: '',
+    role: '',
+    email: '',
+    phone: '',
+    followUp: '',
+    tags: '',
+    notes: '',
+  });
 
   const allNotes = useMemo(() => vault.filter((v) => v.kind !== 'contact'), [vault]);
 
@@ -221,6 +232,41 @@ export function VaultCrmView({
     setCPhone('');
     setCFollowUp('');
     setCTags('');
+  };
+
+  const startEditContact = (person: VaultEntry) => {
+    setEditingContactId(person.id);
+    setEditDraft({
+      title: person.title,
+      org: person.contactOrganization ?? '',
+      role: person.contactRole ?? '',
+      email: person.contactEmail ?? '',
+      phone: person.contactPhone ?? '',
+      followUp: person.contactFollowUpDate ?? '',
+      tags: (person.contactTags ?? []).join(', '),
+      notes: person.body ?? '',
+    });
+  };
+
+  const saveEditContact = (person: VaultEntry) => {
+    const clean = editDraft.title.trim();
+    if (!clean) return;
+    onUpdateVault({
+      ...person,
+      title: clean,
+      contactOrganization: editDraft.org.trim(),
+      contactRole: editDraft.role.trim(),
+      contactEmail: editDraft.email.trim(),
+      contactPhone: editDraft.phone.trim(),
+      contactFollowUpDate: editDraft.followUp,
+      contactTags: editDraft.tags
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .slice(0, 12),
+      body: editDraft.notes,
+    });
+    setEditingContactId(null);
   };
 
   return (
@@ -519,7 +565,10 @@ export function VaultCrmView({
                               <button
                                 key={bl.id}
                                 type="button"
-                                onClick={() => setSelectedId(bl.id)}
+                                onClick={() => {
+                                  setSelectedId(bl.id);
+                                  setMobileEditing(true);
+                                }}
                                 className="px-2.5 py-0.5 rounded-full bg-surface-muted text-ink font-mono text-[10px] hover:bg-accent hover:text-accent-ink transition-colors cursor-pointer"
                               >
                                 {bl.title}
@@ -559,13 +608,13 @@ export function VaultCrmView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
+              <div className="relative flex-1 min-w-[180px] sm:flex-initial">
                 <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <Input
                   value={crmSearch}
                   onChange={(e) => setCrmSearch(e.target.value)}
                   placeholder="Search contacts or tags…"
-                  className="h-9 pl-8 w-56 text-xs"
+                  className="h-10 sm:h-9 pl-8 w-full sm:w-56 text-xs"
                   aria-label="Search contacts"
                 />
               </div>
@@ -590,73 +639,119 @@ export function VaultCrmView({
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {contacts.map((person) => {
                   const isDue = Boolean(person.contactFollowUpDate) && person.contactFollowUpDate! <= todayIso;
+                  const isEditing = editingContactId === person.id;
                   return (
                     <div key={person.id}>
                       <SpotlightCard
-                        hoverLift
+                        hoverLift={!isEditing}
                         className={cn(
                           'h-full p-5 flex flex-col justify-between gap-4',
                           focusedRecordId === person.id && 'ring-2 ring-accent'
                         )}
                       >
-                        <div>
-                          <div className="flex items-start justify-between gap-2">
+                        {isEditing ? (
+                          <div className="space-y-2.5">
+                            <div className="flex items-center justify-between">
+                              <span className="font-mono text-[10px] uppercase text-ink-muted">Edit contact</span>
+                              <button
+                                type="button"
+                                onClick={() => setEditingContactId(null)}
+                                aria-label="Cancel editing contact"
+                                className="h-7 w-7 rounded-full inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-canvas cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                            <Input value={editDraft.title} onChange={(e) => setEditDraft((d) => ({ ...d, title: e.target.value }))} placeholder="Full name *" className="h-9 text-xs" />
+                            <div className="grid grid-cols-2 gap-2">
+                              <Input value={editDraft.org} onChange={(e) => setEditDraft((d) => ({ ...d, org: e.target.value }))} placeholder="Organization" className="h-9 text-xs" />
+                              <Input value={editDraft.role} onChange={(e) => setEditDraft((d) => ({ ...d, role: e.target.value }))} placeholder="Role" className="h-9 text-xs" />
+                            </div>
+                            <Input value={editDraft.email} onChange={(e) => setEditDraft((d) => ({ ...d, email: e.target.value }))} placeholder="Email" type="email" className="h-9 text-xs" />
+                            <div className="grid grid-cols-2 gap-2">
+                              <Input value={editDraft.phone} onChange={(e) => setEditDraft((d) => ({ ...d, phone: e.target.value }))} placeholder="Phone" className="h-9 text-xs" />
+                              <Input value={editDraft.followUp} onChange={(e) => setEditDraft((d) => ({ ...d, followUp: e.target.value }))} type="date" aria-label="Follow-up date" className="h-9 text-xs" />
+                            </div>
+                            <Input value={editDraft.tags} onChange={(e) => setEditDraft((d) => ({ ...d, tags: e.target.value }))} placeholder="Tags (comma-separated)" className="h-9 text-xs" />
+                            <Textarea value={editDraft.notes} onChange={(e) => setEditDraft((d) => ({ ...d, notes: e.target.value }))} placeholder="Relationship notes & context…" rows={2} className="text-xs rounded-xl" />
+                            <div className="flex justify-end gap-2 pt-1">
+                              <Button variant="ghost" size="sm" onClick={() => setEditingContactId(null)}>Cancel</Button>
+                              <Button size="sm" disabled={!editDraft.title.trim()} onClick={() => saveEditContact(person)}>Save</Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
                             <div>
-                              <h3 className="font-display text-lg font-semibold text-ink">{person.title}</h3>
-                              <p className="text-xs text-ink-secondary">
-                                {[person.contactRole, person.contactOrganization].filter(Boolean).join(' · ') || 'Personal Contact'}
-                              </p>
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <h3 className="font-display text-lg font-semibold text-ink">{person.title}</h3>
+                                  <p className="text-xs text-ink-secondary">
+                                    {[person.contactRole, person.contactOrganization].filter(Boolean).join(' · ') || 'Personal Contact'}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-0.5 shrink-0">
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-8 w-8 text-ink-muted hover:text-ink"
+                                    aria-label={`Edit ${person.title}`}
+                                    onClick={() => startEditContact(person)}
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-8 w-8 text-ink-muted hover:text-danger"
+                                    aria-label={`Delete ${person.title}`}
+                                    onClick={() =>
+                                      setDeleteTarget({
+                                        id: person.id,
+                                        title: person.title,
+                                        label: 'Remove contact?',
+                                      })
+                                    }
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </Button>
+                                </div>
+                              </div>
+
+                              <div className="mt-3 space-y-1 text-xs text-ink-secondary">
+                                {person.contactEmail && <p className="font-mono text-[11px] truncate">{person.contactEmail}</p>}
+                                {person.contactPhone && <p className="font-mono text-[11px]">{person.contactPhone}</p>}
+                                {person.body && <p className="pt-1 text-xs text-ink-muted line-clamp-2">{person.body}</p>}
+                              </div>
+
+                              {(person.contactTags?.length ?? 0) > 0 && (
+                                <div className="mt-3 flex flex-wrap gap-1">
+                                  {person.contactTags?.map((tag) => (
+                                    <span key={tag} className="px-2 py-0.5 rounded-full bg-canvas border border-rule font-mono text-[10px] text-ink-muted">
+                                      #{tag}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                             </div>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8 text-ink-muted hover:text-danger"
-                              aria-label={`Delete ${person.title}`}
-                              onClick={() =>
-                                setDeleteTarget({
-                                  id: person.id,
-                                  title: person.title,
-                                  label: 'Remove contact?',
-                                })
-                              }
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </Button>
-                          </div>
 
-                          <div className="mt-3 space-y-1 text-xs text-ink-secondary">
-                            {person.contactEmail && <p className="font-mono text-[11px] truncate">{person.contactEmail}</p>}
-                            {person.contactPhone && <p className="font-mono text-[11px]">{person.contactPhone}</p>}
-                            {person.body && <p className="pt-1 text-xs text-ink-muted line-clamp-2">{person.body}</p>}
-                          </div>
-
-                          {(person.contactTags?.length ?? 0) > 0 && (
-                            <div className="mt-3 flex flex-wrap gap-1">
-                              {person.contactTags?.map((tag) => (
-                                <span key={tag} className="px-2 py-0.5 rounded-full bg-canvas border border-rule font-mono text-[10px] text-ink-muted">
-                                  #{tag}
-                                </span>
-                              ))}
+                            <div className="pt-3 border-t border-rule flex items-center justify-between gap-2">
+                              <div className="font-mono text-[10px] text-ink-muted">
+                                <p>Last: {person.contactLastContacted || '—'}</p>
+                                <p className={cn(isDue && 'text-danger font-semibold')}>
+                                  Next: {person.contactFollowUpDate || '—'}{isDue ? ' (Due)' : ''}
+                                </p>
+                              </div>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => onUpdateVault({ ...person, contactLastContacted: todayIso })}
+                              >
+                                <CheckCircle2 className="w-3 h-3" />
+                                Log Today
+                              </Button>
                             </div>
-                          )}
-                        </div>
-
-                        <div className="pt-3 border-t border-rule flex items-center justify-between gap-2">
-                          <div className="font-mono text-[10px] text-ink-muted">
-                            <p>Last: {person.contactLastContacted || '—'}</p>
-                            <p className={cn(isDue && 'text-danger font-semibold')}>
-                              Next: {person.contactFollowUpDate || '—'}{isDue ? ' (Due)' : ''}
-                            </p>
-                          </div>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => onUpdateVault({ ...person, contactLastContacted: todayIso })}
-                          >
-                            <CheckCircle2 className="w-3 h-3" />
-                            Log Today
-                          </Button>
-                        </div>
+                          </>
+                        )}
                       </SpotlightCard>
                     </div>
                   );

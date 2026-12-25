@@ -10,6 +10,7 @@ import {
   ProjectOrGoal,
   StudentCourse,
   TaskItem,
+  TaskRecurrence,
 } from '../types/os';
 
 export const OPTIONAL_MODULE_IDS: OptionalModuleId[] = ['academics', 'agency', 'finance'];
@@ -725,3 +726,55 @@ export function daysUntilIso(targetIso: string, anchorIso: string): number | nul
   return Math.round((t - a) / 86_400_000);
 }
 
+export const TASK_RECURRENCE_OPTIONS: {
+  id: TaskRecurrence;
+  label: string;
+  shortLabel: string;
+}[] = [
+  { id: 'none', label: 'No repeat', shortLabel: 'Once' },
+  { id: 'daily', label: 'Every day', shortLabel: 'Daily' },
+  { id: 'weekdays', label: 'Weekdays (Mon–Fri)', shortLabel: 'Weekdays' },
+  { id: 'weekly', label: 'Every week', shortLabel: 'Weekly' },
+  { id: 'monthly', label: 'Every month', shortLabel: 'Monthly' },
+];
+
+export function formatTaskRecurrenceLabel(recurrence?: TaskRecurrence): string {
+  const match = TASK_RECURRENCE_OPTIONS.find((opt) => opt.id === recurrence);
+  return match ? match.shortLabel : 'Once';
+}
+
+export function computeNextRecurrenceDate(
+  fromIso: string,
+  recurrence: TaskRecurrence
+): string {
+  const base = /^\d{4}-\d{2}-\d{2}$/.test(fromIso) ? fromIso : toLocalIsoDate();
+  if (recurrence === 'daily') {
+    return addDaysIso(base, 1);
+  }
+  if (recurrence === 'weekdays') {
+    let cursor = addDaysIso(base, 1);
+    for (let i = 0; i < 7; i += 1) {
+      const day = new Date(`${cursor}T12:00:00`).getDay();
+      if (day >= 1 && day <= 5) return cursor;
+      cursor = addDaysIso(cursor, 1);
+    }
+    return cursor;
+  }
+  if (recurrence === 'weekly') {
+    return addDaysIso(base, 7);
+  }
+  if (recurrence === 'monthly') {
+    const [y, m, d] = base.split('-').map(Number);
+    const targetMonthStart = new Date(y, (m || 1), 1);
+    const daysInTargetMonth = new Date(
+      targetMonthStart.getFullYear(),
+      targetMonthStart.getMonth() + 1,
+      0
+    ).getDate();
+    const clampedDay = Math.min(d || 1, daysInTargetMonth);
+    return toLocalIsoDate(
+      new Date(targetMonthStart.getFullYear(), targetMonthStart.getMonth(), clampedDay)
+    );
+  }
+  return base;
+}

@@ -7,6 +7,8 @@ import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import Stripe from 'stripe';
+import * as webpush from 'web-push';
 
 const PORT = Number(process.env.PORT) || 3000;
 const MODEL = 'gemini-helium';
@@ -341,10 +343,321 @@ function formatTranscript(rawMessages: unknown): Array<{ role: 'user' | 'assista
     .filter((m) => m.content.length > 0);
 }
 
+function resolveAppBaseUrl(req: express.Request): string {
+  const configured = process.env.APP_URL?.trim();
+  if (configured) {
+    try {
+      const u = new URL(configured);
+      if (u.protocol === 'https:' || u.protocol === 'http:') {
+        return u.origin;
+      }
+    } catch {
+      // Fall back to request host
+    }
+  }
+  const rawProto = req.headers['x-forwarded-proto'];
+  const proto =
+    typeof rawProto === 'string' && (rawProto.startsWith('https') || rawProto.startsWith('http'))
+      ? rawProto.split(',')[0].trim()
+      : req.protocol || 'http';
+  const host = (typeof req.headers['x-forwarded-host'] === 'string'
+    ? req.headers['x-forwarded-host'].split(',')[0].trim()
+    : req.get('host')) || `localhost:${PORT}`;
+  return `${proto}://${host}`;
+}
+
+// ---------------------------------------------------------
+// Web Push (VAPID) Configuration & Morning Dispatcher
+// ---------------------------------------------------------
+interface StoredPushSub {
+  subscription: webpush.PushSubscription;
+  timeHHMM: string;
+  timeZone: string;
+  enabled: boolean;
+  lastSentLocalDate?: string;
+}
+
+const pushSubscriptionsByUid = new Map<string, StoredPushSub[]>();
+
+function isSafeWebPushEndpoint(rawUrl: unknown): rawUrl is string {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 1024) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      !host ||
+      host === 'localhost' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host.startsWith('127.') ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      host.startsWith('169.254.')
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeTimeZone(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim()) return 'UTC';
+  const candidate = raw.trim().slice(0, 64);
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: candidate });
+    return candidate;
+  } catch {
+    return 'UTC';
+  }
+}
+
+function getLocalClockForZone(timeZone: string, now = new Date()): { dateIso: string; hhmm: string } {
+  try {
+    const fmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    const parts = fmt.formatToParts(now);
+    const get = (type: string) => parts.find((p) => p.type === type)?.value || '00';
+    const hh = get('hour') === '24' ? '00' : get('hour');
+    return {
+      dateIso: `${get('year')}-${get('month')}-${get('day')}`,
+      hhmm: `${hh}:${get('minute')}`,
+    };
+  } catch {
+    return {
+      dateIso: now.toISOString().slice(0, 10),
+      hhmm: `${String(now.getUTCHours()).padStart(2, '0')}:${String(now.getUTCMinutes()).padStart(2, '0')}`,
+    };
+  }
+}
+
+const envVapidPub = process.env.VAPID_PUBLIC_KEY?.trim() || '';
+const envVapidPriv = process.env.VAPID_PRIVATE_KEY?.trim() || '';
+const envVapidSub = process.env.VAPID_SUBJECT?.trim() || 'mailto:hello@forma.amstreem.com';
+const vapidPersistent = Boolean(envVapidPub && envVapidPriv);
+let activeVapidPublicKey = envVapidPub;
+let webPushReady = false;
+
+try {
+  const keys = vapidPersistent
+    ? { publicKey: envVapidPub, privateKey: envVapidPriv }
+    : webpush.generateVAPIDKeys();
+  webpush.setVapidDetails(envVapidSub, keys.publicKey, keys.privateKey);
+  activeVapidPublicKey = keys.publicKey;
+  webPushReady = true;
+} catch {
+  webPushReady = false;
+}
+
+// ---------------------------------------------------------
+// Stripe Billing & HMAC Pro Entitlement Verification
+// ---------------------------------------------------------
+type BillingStatusCode = 'free' | 'active' | 'trialing' | 'past_due' | 'canceled';
+
+interface StoredEntitlement {
+  isPro: boolean;
+  planInterval: 'monthly' | 'yearly' | null;
+  status: BillingStatusCode;
+  currentPeriodEnd: string | null;
+  stripeCustomerId?: string;
+}
+
+const stripeSecretKey = process.env.STRIPE_SECRET_KEY?.trim() || '';
+const stripeWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim() || '';
+const stripeMonthlyPriceId = process.env.STRIPE_PRICE_MONTHLY_ID?.trim() || '';
+const stripeYearlyPriceId = process.env.STRIPE_PRICE_YEARLY_ID?.trim() || '';
+
+const stripeClient = stripeSecretKey
+  ? new Stripe(stripeSecretKey, { apiVersion: '2025-02-24.acacia' as Stripe.LatestApiVersion })
+  : null;
+
+const ENTITLEMENT_SECRET =
+  process.env.FORMA_ENTITLEMENT_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+
+const entitlementsByUid = new Map<string, StoredEntitlement>();
+const stripeCustomerByUid = new Map<string, string>();
+
+function signEntitlementToken(uid: string, ent: StoredEntitlement): string {
+  const payload = {
+    uid,
+    isPro: ent.isPro,
+    planInterval: ent.planInterval,
+    status: ent.status,
+    currentPeriodEnd: ent.currentPeriodEnd,
+    exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', ENTITLEMENT_SECRET).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifyEntitlementToken(token: unknown, expectedUid: string): StoredEntitlement | null {
+  if (typeof token !== 'string' || !token.includes('.') || token.length > 2048) return null;
+  const [encoded, sig] = token.split('.');
+  if (!encoded || !sig) return null;
+  const expectedSig = crypto.createHmac('sha256', ENTITLEMENT_SECRET).update(encoded).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
+      uid?: string;
+      isPro?: boolean;
+      planInterval?: 'monthly' | 'yearly' | null;
+      status?: BillingStatusCode;
+      currentPeriodEnd?: string | null;
+      exp?: number;
+    };
+    if (parsed.uid !== expectedUid) return null;
+    if (typeof parsed.exp !== 'number' || parsed.exp < Date.now()) return null;
+    return {
+      isPro: Boolean(parsed.isPro),
+      planInterval: parsed.planInterval === 'yearly' ? 'yearly' : parsed.planInterval === 'monthly' ? 'monthly' : null,
+      status: parsed.status || 'free',
+      currentPeriodEnd: typeof parsed.currentPeriodEnd === 'string' ? parsed.currentPeriodEnd : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function resolvePriceInterval(priceId: string | undefined): 'monthly' | 'yearly' | null {
+  if (!priceId) return null;
+  if (priceId === stripeYearlyPriceId) return 'yearly';
+  if (priceId === stripeMonthlyPriceId) return 'monthly';
+  return 'monthly';
+}
+
+function recordStripeEntitlement(
+  uid: string,
+  sub: Stripe.Subscription,
+  fallbackInterval: 'monthly' | 'yearly' | null = null
+): StoredEntitlement {
+  const status: BillingStatusCode =
+    sub.status === 'active'
+      ? 'active'
+      : sub.status === 'trialing'
+      ? 'trialing'
+      : sub.status === 'past_due'
+      ? 'past_due'
+      : 'canceled';
+  const isPro = status === 'active' || status === 'trialing';
+  const firstPriceId = sub.items?.data?.[0]?.price?.id;
+  const planInterval = resolvePriceInterval(firstPriceId) || fallbackInterval;
+  const periodEndUnix = (sub as unknown as { current_period_end?: number }).current_period_end;
+  const currentPeriodEnd =
+    typeof periodEndUnix === 'number' ? new Date(periodEndUnix * 1000).toISOString() : null;
+  const customerId = typeof sub.customer === 'string' ? sub.customer : sub.customer?.id;
+  if (customerId) stripeCustomerByUid.set(uid, customerId);
+  const ent: StoredEntitlement = {
+    isPro,
+    planInterval,
+    status,
+    currentPeriodEnd,
+    stripeCustomerId: customerId,
+  };
+  entitlementsByUid.set(uid, ent);
+  return ent;
+}
+
 async function createServer() {
   const app = express();
   app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+
+  // Stripe Webhook MUST be mounted with raw body BEFORE express.json()
+  app.post(
+    '/api/billing/webhook',
+    express.raw({ type: 'application/json', limit: '256kb' }),
+    (req, res) => {
+      if (!stripeClient || !stripeWebhookSecret) {
+        res.status(503).json({ error: 'Stripe webhook is not configured.' });
+        return;
+      }
+      const sig = req.headers['stripe-signature'];
+      if (typeof sig !== 'string' || !sig) {
+        res.status(400).json({ error: 'Missing Stripe signature.' });
+        return;
+      }
+      let event: Stripe.Event;
+      try {
+        event = stripeClient.webhooks.constructEvent(req.body as Buffer, sig, stripeWebhookSecret);
+      } catch {
+        res.status(400).json({ error: 'Invalid Stripe webhook signature.' });
+        return;
+      }
+
+      if (
+        event.type === 'customer.subscription.created' ||
+        event.type === 'customer.subscription.updated' ||
+        event.type === 'customer.subscription.deleted'
+      ) {
+        const sub = event.data.object as Stripe.Subscription;
+        const uid = typeof sub.metadata?.uid === 'string' ? sub.metadata.uid : '';
+        if (uid) {
+          recordStripeEntitlement(uid, sub);
+        }
+      } else if (event.type === 'checkout.session.completed') {
+        const session = event.data.object as Stripe.Checkout.Session;
+        const uid =
+          (typeof session.client_reference_id === 'string' && session.client_reference_id) ||
+          (typeof session.metadata?.uid === 'string' && session.metadata.uid) ||
+          '';
+        const customerId =
+          typeof session.customer === 'string' ? session.customer : session.customer?.id;
+        if (uid && customerId) {
+          stripeCustomerByUid.set(uid, customerId);
+        }
+      }
+
+      res.json({ received: true });
+    }
+  );
+
   app.use(express.json({ limit: '128kb' }));
+  app.use(
+    (
+      err: { status?: number; statusCode?: number; type?: string } & Error,
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (!err) {
+        next();
+        return;
+      }
+      if (err.type === 'entity.too.large' || err.status === 413 || err.statusCode === 413) {
+        res.status(413).json({ error: 'Request payload is too large.' });
+        return;
+      }
+      if (err instanceof SyntaxError && 'body' in err) {
+        res.status(400).json({ error: 'Invalid JSON request body.' });
+        return;
+      }
+      const status = typeof err.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 500;
+      res.status(status).json({ error: 'Unexpected server error.' });
+    }
+  );
 
   app.set('trust proxy', 1);
 
@@ -353,7 +666,320 @@ async function createServer() {
       ok: true,
       aiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim() && adminApp),
       requiresAuth: true,
+      stripeConfigured: Boolean(stripeClient),
+      pushConfigured: webPushReady,
     });
+  });
+
+  // ---------------------------------------------------------
+  // Web Push Routes
+  // ---------------------------------------------------------
+  app.get('/api/push/vapid-public-key', (_req, res) => {
+    if (!webPushReady || !activeVapidPublicKey) {
+      res.status(503).json({ error: 'Push notifications are temporarily unavailable.' });
+      return;
+    }
+    res.json({ publicKey: activeVapidPublicKey, persistent: vapidPersistent });
+  });
+
+  app.post('/api/push/subscribe', requireFirebaseAuth, (req: AuthenticatedRequest, res) => {
+    if (!webPushReady) {
+      res.status(503).json({ error: 'Push notifications are not configured.' });
+      return;
+    }
+    const uid = req.verifiedUid!;
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const rawSub = body.subscription as {
+      endpoint?: unknown;
+      keys?: { p256dh?: unknown; auth?: unknown };
+    } | null;
+
+    if (
+      !rawSub ||
+      !isSafeWebPushEndpoint(rawSub.endpoint) ||
+      !rawSub.keys ||
+      typeof rawSub.keys.p256dh !== 'string' ||
+      typeof rawSub.keys.auth !== 'string' ||
+      !rawSub.keys.p256dh.trim() ||
+      !rawSub.keys.auth.trim()
+    ) {
+      res.status(400).json({ error: 'Invalid push subscription payload.' });
+      return;
+    }
+
+    const timeHHMM = isSafeTime(body.timeHHMM) ? String(body.timeHHMM).trim() : '08:30';
+    const timeZone = normalizeTimeZone(body.timeZone);
+    const enabled = typeof body.enabled === 'boolean' ? body.enabled : true;
+
+    const cleanSub: webpush.PushSubscription = {
+      endpoint: rawSub.endpoint.trim(),
+      keys: {
+        p256dh: rawSub.keys.p256dh.trim().slice(0, 256),
+        auth: rawSub.keys.auth.trim().slice(0, 128),
+      },
+    };
+
+    const existing = pushSubscriptionsByUid.get(uid) || [];
+    const filtered = existing.filter((entry) => entry.subscription.endpoint !== cleanSub.endpoint);
+    filtered.push({
+      subscription: cleanSub,
+      timeHHMM,
+      timeZone,
+      enabled,
+    });
+    pushSubscriptionsByUid.set(uid, filtered.slice(-5));
+    res.json({ ok: true, count: Math.min(filtered.length, 5) });
+  });
+
+  app.post('/api/push/unsubscribe', requireFirebaseAuth, (req: AuthenticatedRequest, res) => {
+    const uid = req.verifiedUid!;
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const endpoint = typeof body.endpoint === 'string' ? body.endpoint.trim() : '';
+    const existing = pushSubscriptionsByUid.get(uid) || [];
+    const next = endpoint
+      ? existing.filter((entry) => entry.subscription.endpoint !== endpoint)
+      : [];
+    if (next.length === 0) pushSubscriptionsByUid.delete(uid);
+    else pushSubscriptionsByUid.set(uid, next);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/push/test', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    if (!webPushReady) {
+      res.status(503).json({ error: 'Push notifications are temporarily unavailable.' });
+      return;
+    }
+    const uid = req.verifiedUid!;
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const targetEndpoint = typeof body.endpoint === 'string' ? body.endpoint.trim() : '';
+    const subs = pushSubscriptionsByUid.get(uid) || [];
+    const targets = targetEndpoint
+      ? subs.filter((s) => s.subscription.endpoint === targetEndpoint)
+      : subs;
+
+    if (targets.length === 0) {
+      res.status(404).json({
+        error: 'No active push subscription found for this device yet.',
+      });
+      return;
+    }
+
+    const payload = JSON.stringify({
+      title: 'FORMA by Amstreem',
+      body: 'Background push active — your morning clarity briefing is ready.',
+      url: '/?autostart=1',
+      tag: 'forma-push-test',
+    });
+
+    let sentCount = 0;
+    const validSubs: StoredPushSub[] = [];
+    for (const entry of subs) {
+      if (!targets.includes(entry)) {
+        validSubs.push(entry);
+        continue;
+      }
+      try {
+        await webpush.sendNotification(entry.subscription, payload);
+        sentCount += 1;
+        validSubs.push(entry);
+      } catch (err) {
+        const statusCode = (err as { statusCode?: number }).statusCode;
+        if (statusCode !== 404 && statusCode !== 410) {
+          validSubs.push(entry);
+        }
+      }
+    }
+    if (validSubs.length === 0) pushSubscriptionsByUid.delete(uid);
+    else pushSubscriptionsByUid.set(uid, validSubs);
+
+    res.json({
+      sentCount,
+      message:
+        sentCount > 0
+          ? `Delivered background notification to ${sentCount} device${sentCount === 1 ? '' : 's'}.`
+          : 'Push service rejected the expired subscription — please re-enable notifications.',
+    });
+  });
+
+  // ---------------------------------------------------------
+  // Stripe Billing & Entitlement Routes
+  // ---------------------------------------------------------
+  app.get('/api/billing/config', (_req, res) => {
+    res.json({
+      stripeConfigured: Boolean(stripeClient),
+      monthlyConfigured: Boolean(stripeClient && stripeMonthlyPriceId),
+      yearlyConfigured: Boolean(stripeClient && stripeYearlyPriceId),
+      webhookConfigured: Boolean(stripeClient && stripeWebhookSecret),
+    });
+  });
+
+  app.post('/api/billing/status', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    const uid = req.verifiedUid!;
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    let ent = entitlementsByUid.get(uid) || null;
+
+    if (!ent && body.entitlementToken) {
+      const verified = verifyEntitlementToken(body.entitlementToken, uid);
+      if (verified && verified.isPro) {
+        ent = verified;
+        entitlementsByUid.set(uid, ent);
+      }
+    }
+
+    if (!ent && stripeClient) {
+      const customerId = stripeCustomerByUid.get(uid);
+      if (customerId) {
+        try {
+          const list = await stripeClient.subscriptions.list({
+            customer: customerId,
+            status: 'all',
+            limit: 5,
+          });
+          const activeSub =
+            list.data.find((s) => s.status === 'active' || s.status === 'trialing') ||
+            list.data[0];
+          if (activeSub) {
+            ent = recordStripeEntitlement(uid, activeSub);
+          }
+        } catch {
+          // Return stored or free status if Stripe lookup temporarily fails
+        }
+      }
+    }
+
+    if (!ent) {
+      res.json({
+        isPro: false,
+        planInterval: null,
+        status: 'free',
+        currentPeriodEnd: null,
+      });
+      return;
+    }
+
+    res.json({
+      isPro: ent.isPro,
+      planInterval: ent.planInterval,
+      status: ent.status,
+      currentPeriodEnd: ent.currentPeriodEnd,
+      entitlementToken: ent.isPro ? signEntitlementToken(uid, ent) : undefined,
+    });
+  });
+
+  app.post('/api/billing/checkout', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    if (!stripeClient) {
+      res.status(503).json({
+        error: 'Stripe Checkout is not configured on this server yet.',
+        code: 'stripe_unconfigured',
+      });
+      return;
+    }
+    const uid = req.verifiedUid!;
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const interval: 'monthly' | 'yearly' = body.interval === 'yearly' ? 'yearly' : 'monthly';
+    const priceId = interval === 'yearly' ? stripeYearlyPriceId : stripeMonthlyPriceId;
+    if (!priceId) {
+      res.status(503).json({
+        error: `Stripe ${interval} price ID is not configured yet.`,
+        code: 'price_unconfigured',
+      });
+      return;
+    }
+
+    try {
+      const baseUrl = resolveAppBaseUrl(req);
+      const existingCustomerId = stripeCustomerByUid.get(uid);
+      const session = await stripeClient.checkout.sessions.create({
+        mode: 'subscription',
+        line_items: [{ price: priceId, quantity: 1 }],
+        client_reference_id: uid,
+        ...(existingCustomerId ? { customer: existingCustomerId } : {}),
+        metadata: { uid, interval },
+        subscription_data: {
+          metadata: { uid, interval },
+        },
+        allow_promotion_codes: true,
+        success_url: `${baseUrl}/?autostart=1&checkout=success&session_id={CHECKOUT_SESSION_ID}`,
+        cancel_url: `${baseUrl}/?autostart=1&checkout=canceled`,
+      });
+      if (!session.url) {
+        res.status(502).json({ error: 'Stripe Checkout did not return a redirect URL.' });
+        return;
+      }
+      res.json({ url: session.url });
+    } catch {
+      res.status(502).json({ error: 'Could not initialize Stripe Checkout session.' });
+    }
+  });
+
+  app.post('/api/billing/verify-session', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    if (!stripeClient) {
+      res.status(503).json({ error: 'Stripe billing is not configured on this server.' });
+      return;
+    }
+    const uid = req.verifiedUid!;
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+    if (!sessionId || !sessionId.startsWith('cs_') || sessionId.length > 200) {
+      res.status(400).json({ error: 'Invalid Stripe session identifier.' });
+      return;
+    }
+    try {
+      const session = await stripeClient.checkout.sessions.retrieve(sessionId, {
+        expand: ['subscription'],
+      });
+      const ownerMatch =
+        session.client_reference_id === uid || session.metadata?.uid === uid;
+      if (!ownerMatch) {
+        res.status(403).json({ error: 'This checkout session belongs to another account.' });
+        return;
+      }
+      const subObj =
+        session.subscription && typeof session.subscription !== 'string'
+          ? session.subscription
+          : null;
+      if (!subObj) {
+        res.status(400).json({ error: 'Checkout subscription is not active yet.' });
+        return;
+      }
+      const fallbackInterval = session.metadata?.interval === 'yearly' ? 'yearly' : 'monthly';
+      const ent = recordStripeEntitlement(uid, subObj, fallbackInterval);
+      res.json({
+        isPro: ent.isPro,
+        planInterval: ent.planInterval,
+        status: ent.status,
+        currentPeriodEnd: ent.currentPeriodEnd,
+        entitlementToken: ent.isPro ? signEntitlementToken(uid, ent) : undefined,
+      });
+    } catch {
+      res.status(502).json({ error: 'Could not verify Stripe session status.' });
+    }
+  });
+
+  app.post('/api/billing/portal', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    if (!stripeClient) {
+      res.status(503).json({ error: 'Stripe billing is not configured on this server.' });
+      return;
+    }
+    const uid = req.verifiedUid!;
+    const customerId =
+      stripeCustomerByUid.get(uid) || entitlementsByUid.get(uid)?.stripeCustomerId;
+    if (!customerId) {
+      res.status(400).json({
+        error: 'No Stripe customer record is linked to this session yet.',
+      });
+      return;
+    }
+    try {
+      const baseUrl = resolveAppBaseUrl(req);
+      const portal = await stripeClient.billingPortal.sessions.create({
+        customer: customerId,
+        return_url: `${baseUrl}/?autostart=1`,
+      });
+      res.json({ url: portal.url });
+    } catch {
+      res.status(502).json({ error: 'Could not create billing portal session.' });
+    }
   });
 
   // ---------------------------------------------------------
@@ -733,9 +1359,12 @@ async function createServer() {
         ? `Recent conversation:\n${history.map((m) => `${m.role === 'user' ? 'User' : 'FORMA AI'}: ${m.content}`).join('\n')}`
         : '';
 
+      const localTodayMatch = contextSummary.match(/Local today date:\s*(\d{4}-\d{2}-\d{2})/);
+      const effectiveToday = localTodayMatch ? localTodayMatch[1] : new Date().toISOString().slice(0, 10);
+
       const userPrompt = [
         `Active destination: ${destination} (view: ${activeView})`,
-        `Today: ${new Date().toISOString().slice(0, 10)}`,
+        `Today: ${effectiveToday}`,
         `Enabled capabilities: ${enabledCaps.join(', ') || 'none'}`,
         contextSummary ? `Workspace snapshot:\n${contextSummary}` : '',
         historyBlock,
@@ -905,10 +1534,10 @@ async function createServer() {
             taskId: clampString(item.taskId, 100),
             title: clampString(item.title, 200),
           });
-        } else if (type === 'create_event' && clampString(item.title, 180) && isSafeDate(item.date)) {
+        } else if (type === 'create_event' && clampString(item.title, 160) && isSafeDate(item.date)) {
           actions.push({
             ...makeBase(type, desc || 'Schedules an event on your calendar.'),
-            title: clampString(item.title, 180),
+            title: clampString(item.title, 160),
             date: item.date.trim(),
             startTime: isSafeTime(item.startTime) ? item.startTime : undefined,
             endTime: isSafeTime(item.endTime) ? item.endTime : undefined,
@@ -989,7 +1618,7 @@ async function createServer() {
             ...makeBase(type, desc || 'Adds a recurring habit inside Growth.'),
             title: clampString(item.title, 140),
             cue: clampString(item.cue, 200) || undefined,
-            category: clampString(item.category, 60) || 'Rhythm',
+            category: clampString(item.category, 48) || 'Rhythm',
           });
         } else if (type === 'toggle_habit_today' && clampString(item.habitId, 100) && clampString(item.title, 140)) {
           if (!effectiveCaps.has('habits')) {
@@ -1016,7 +1645,7 @@ async function createServer() {
             blockedNotes.push('Academics is currently turned off. Enable it in Personalise my FORMA first.');
             continue;
           }
-          const credits = typeof item.credits === 'number' && Number.isFinite(item.credits) ? Math.min(20, Math.max(0.5, item.credits)) : 3;
+          const credits = typeof item.credits === 'number' && Number.isFinite(item.credits) ? Math.min(15, Math.max(0.5, item.credits)) : 3;
           actions.push({
             ...makeBase(type, desc || 'Adds a course inside Knowledge › Academics.'),
             code: clampString(item.code, 24).toUpperCase(),
@@ -1086,6 +1715,11 @@ async function createServer() {
     }
   });
 
+  // Ensure unknown /api/* routes return JSON 404 in both dev and production
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API route not found.' });
+  });
+
   const httpServer = http.createServer(app);
 
   // Mount Vite middleware in dev or static dist/ in production
@@ -1106,10 +1740,46 @@ async function createServer() {
     const distDir = path.resolve(process.cwd(), 'dist');
     if (fs.existsSync(distDir)) {
       app.use(express.static(distDir));
-      app.get('*', (_req, res) => {
+      app.get('*', (req, res) => {
+        if (req.path.startsWith('/api/')) {
+          res.status(404).json({ error: 'API route not found.' });
+          return;
+        }
         res.sendFile(path.join(distDir, 'index.html'));
       });
     }
+  }
+
+  // Morning Briefing Background Push Dispatcher (checks every 60s when VAPID is active)
+  if (webPushReady) {
+    setInterval(() => {
+      const now = new Date();
+      for (const [uid, subs] of pushSubscriptionsByUid.entries()) {
+        for (const entry of subs) {
+          if (!entry.enabled) continue;
+          const clock = getLocalClockForZone(entry.timeZone, now);
+          if (clock.hhmm >= entry.timeHHMM && entry.lastSentLocalDate !== clock.dateIso) {
+            entry.lastSentLocalDate = clock.dateIso;
+            const payload = JSON.stringify({
+              title: 'FORMA Morning Briefing',
+              body: 'Open your workspace to review today’s focus priorities and habits.',
+              url: '/?autostart=1',
+              tag: `forma-morning-${clock.dateIso}`,
+            });
+            void webpush.sendNotification(entry.subscription, payload).catch((err) => {
+              const statusCode = (err as { statusCode?: number }).statusCode;
+              if (statusCode === 404 || statusCode === 410) {
+                const remaining = (pushSubscriptionsByUid.get(uid) || []).filter(
+                  (item) => item.subscription.endpoint !== entry.subscription.endpoint
+                );
+                if (remaining.length === 0) pushSubscriptionsByUid.delete(uid);
+                else pushSubscriptionsByUid.set(uid, remaining);
+              }
+            });
+          }
+        }
+      }
+    }, 60_000);
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {

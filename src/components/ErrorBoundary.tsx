@@ -38,6 +38,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             <div className="flex items-center gap-2.5 text-ink-muted">
               <Compass size={16} strokeWidth={1.6} aria-hidden="true" />
               <span className="font-display text-xs tracking-[0.2em] uppercase">FORMA</span>
+              <span className="font-mono text-[10px] tracking-[0.08em] text-ink-muted uppercase">by Amstreem</span>
             </div>
             <h1 className="mt-5 font-display text-2xl sm:text-[28px] font-medium tracking-tight text-ink leading-tight text-balance">
               {copy.title}

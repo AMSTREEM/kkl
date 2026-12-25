@@ -7,8 +7,14 @@ const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
 export { auth, googleProvider };
 
+const firebaseAppConfig = firebaseConfig as typeof firebaseConfig & {
+  firestoreDatabaseId?: string;
+};
+const resolvedDatabaseId =
+  firebaseAppConfig.firestoreDatabaseId || 'ai-studio-2257517d-b120-4245-9c1f-3300ac8a3fd5';
+
 // Always pass the provisioned database ID explicitly — never rely on (default).
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = getFirestore(app, resolvedDatabaseId);
 
 export enum OperationType {
   CREATE = 'create',

@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { animate, stagger } from 'animejs';
+import { ANIME_EASE, prefersReducedMotion } from '../../lib/animeMotion';
 import {
   Area,
   AreaChart,
@@ -784,6 +786,34 @@ export function HabitConsistencyHeatmap30({
   legendItems?: HeatmapLegendItem[];
 }) {
   const [hovered, setHovered] = useState<HabitHeatmap30Cell | null>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!grid || prefersReducedMotion()) return;
+    const btns = Array.from(grid.querySelectorAll<HTMLButtonElement>('[data-hm30-cell]'));
+    if (!btns.length) return;
+    const anim = animate(btns, {
+      opacity: [0, 1],
+      scale: [0.76, 1],
+      duration: 300,
+      delay: stagger(14, { grid: [10, 3], from: 'first' }),
+      ease: ANIME_EASE.outQuart,
+      onComplete: () => {
+        for (const el of btns) {
+          el.style.removeProperty('opacity');
+          el.style.removeProperty('transform');
+        }
+      },
+    });
+    return () => {
+      anim.cancel();
+      for (const el of btns) {
+        el.style.removeProperty('opacity');
+        el.style.removeProperty('transform');
+      }
+    };
+  }, []);
 
   const colorByLevel: Record<HabitHeatmap30Cell['level'], string> = {
     0: 'var(--forma-surface-muted)',
@@ -800,26 +830,20 @@ export function HabitConsistencyHeatmap30({
 
   return (
     <div className="space-y-4" data-testid="habit-heatmap-30">
-      <div className="grid grid-cols-10 gap-1.5 sm:gap-2">
-        {cells.map((cell, idx) => {
-          const isHovered = hovered?.isoDate === cell.isoDate;
+      <div ref={gridRef} className="grid grid-cols-10 gap-1.5 sm:gap-2">
+        {cells.map((cell) => {
           return (
-            <motion.button
+            <button
               key={cell.isoDate}
+              data-hm30-cell=""
               type="button"
               aria-label={describeCell(cell)}
               onMouseEnter={() => setHovered(cell)}
               onMouseLeave={() => setHovered(null)}
               onFocus={() => setHovered(cell)}
               onBlur={() => setHovered(null)}
-              initial={{ scale: 0.72, opacity: 0 }}
-              animate={{ scale: isHovered ? 1.12 : 1, opacity: 1 }}
-              transition={{
-                scale: { duration: 0.14, ease: MOTION_EASE },
-                opacity: { duration: 0.2, delay: Math.min(idx * 0.005, 0.14) },
-              }}
               style={{ backgroundColor: colorByLevel[cell.level] }}
-              className="aspect-square w-full rounded-lg cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+              className="aspect-square w-full rounded-lg cursor-pointer transition-transform duration-150 hover:scale-[1.12] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
             />
           );
         })}

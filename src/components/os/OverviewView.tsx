@@ -17,6 +17,7 @@ import {
   Timer,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import {
   AgencyClient,
@@ -50,12 +51,14 @@ import {
   writeGymState,
 } from '../../core/gymTraining';
 import { resolveGreetingForRhythm } from '../../core/lifeProfile';
-import { addDaysIso, toLocalIsoDate } from '../../core/osEngine';
+import { addDaysIso, formatTaskRecurrenceLabel, toLocalIsoDate } from '../../core/osEngine';
 import { getFocusSessionsStorageKey } from '../../core/onboarding';
 import { recordFocusMinutesForDate } from '../../core/reviewAnalytics';
 import {
   buildHabit7DayRhythm,
   calculate14DayMomentum,
+  collectDailyRolloverTasks,
+  computeRemainingSeconds,
   DailyMomentumPoint,
   evaluateGoalGradient,
   FORMA_ANCHORS_UPDATED_EVENT,
@@ -74,6 +77,7 @@ import {
   writeTaskAnchor,
 } from '../../core/todayMomentum';
 import { AnimatedCheck, AnimatedCounter } from '../MotionPrimitives';
+import { ANIME_EASE, useAnimePulse, useAnimeStagger, useAnimeSvgDraw } from '../../lib/animeMotion';
 import { PendingSyncBanner } from './LoadingAndEmptyStates';
 import { LightDaySwitch, MiniRing } from './OsPrimitives';
 import { Button } from '../ui/button';
@@ -237,6 +241,23 @@ const MomentumWave14 = memo(function MomentumWave14({
   todayScore: number;
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const waveLineRef = useRef<SVGPathElement>(null);
+
+  useAnimeSvgDraw(waveLineRef, [points.length], {
+    duration: 720,
+    delay: 80,
+    ease: ANIME_EASE.outExpo,
+  });
+
+  const { ref: liveDotRef, pulse: pulseDot } = useAnimePulse<HTMLSpanElement>({ scale: 1.5, duration: 360 });
+  const prevScoreRef = useRef(todayScore);
+  useEffect(() => {
+    const prev = prevScoreRef.current;
+    prevScoreRef.current = todayScore;
+    if (todayScore > prev) {
+      pulseDot();
+    }
+  }, [todayScore, pulseDot]);
 
   const coords = useMemo(() => {
     const innerW = SPARK_W - SPARK_PAD_X * 2;
@@ -317,19 +338,18 @@ const MomentumWave14 = memo(function MomentumWave14({
         >
           <defs>
             <linearGradient id="formaMomentumFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={strokeColor} stopOpacity={isHighMomentum || todayScore >= 100 ? '0.36' : '0.24'} />
-              <stop offset="100%" stopColor={strokeColor} stopOpacity="0.02" />
+              <stop offset="0%" stopColor={strokeColor} stopOpacity={isHighMomentum || todayScore >= 100 ? '0.18' : '0.12'} />
+              <stop offset="100%" stopColor={strokeColor} stopOpacity="0.01" />
             </linearGradient>
           </defs>
 
-          {/* Subtle baseline and 100% guide hairlines */}
+          {/* Subtle solid guide hairlines */}
           <line
             x1={SPARK_PAD_X}
             x2={SPARK_W - SPARK_PAD_X}
             y1={SPARK_PAD_TOP}
             y2={SPARK_PAD_TOP}
             stroke="var(--forma-rule)"
-            strokeDasharray="2 5"
             vectorEffect="non-scaling-stroke"
           />
           <line
@@ -347,24 +367,15 @@ const MomentumWave14 = memo(function MomentumWave14({
           {/* Smooth consistency line */}
           {linePath && (
             <path
+              ref={waveLineRef}
               d={linePath}
               fill="none"
               stroke={strokeColor}
-              strokeWidth={isHighMomentum || todayScore >= 100 ? '2.4' : '2'}
+              strokeWidth={isHighMomentum || todayScore >= 100 ? '2.1' : '1.75'}
               strokeLinecap="round"
               strokeLinejoin="round"
               vectorEffect="non-scaling-stroke"
-              style={
-                isHighMomentum || todayScore >= 100
-                  ? {
-                      filter:
-                        todayScore >= 100
-                          ? 'drop-shadow(0 0 6px var(--forma-emerald-soft))'
-                          : 'drop-shadow(0 0 6px var(--forma-cobalt-halo))',
-                    }
-                  : undefined
-              }
-              className="transition-[stroke,stroke-width,filter] duration-200"
+              className="transition-[stroke,stroke-width] duration-200"
             />
           )}
 
@@ -376,7 +387,6 @@ const MomentumWave14 = memo(function MomentumWave14({
               y1={SPARK_PAD_TOP - 2}
               y2={SPARK_H - SPARK_PAD_BOT}
               stroke="var(--forma-rule-strong)"
-              strokeDasharray="2 3"
               vectorEffect="non-scaling-stroke"
             />
           )}
@@ -385,18 +395,13 @@ const MomentumWave14 = memo(function MomentumWave14({
         {/* Live endpoint dot & hover dot rendered as HTML circles so they stay perfectly round at any aspect ratio */}
         {lastCoord && (
           <span
+            ref={liveDotRef}
             aria-hidden="true"
-            className="pointer-events-none absolute w-3 h-3 rounded-full -translate-x-1/2 -translate-y-1/2 transition-[transform,background-color,box-shadow] duration-200"
+            className="pointer-events-none absolute w-2.5 h-2.5 rounded-full -translate-x-1/2 -translate-y-1/2 ring-2 ring-surface transition-[transform,background-color] duration-200"
             style={{
               left: `${(lastCoord.x / SPARK_W) * 100}%`,
               top: `${(lastCoord.y / SPARK_H) * 100}%`,
               backgroundColor: strokeColor,
-              boxShadow:
-                todayScore > 0
-                  ? todayScore >= 100
-                    ? '0 0 0 4px var(--forma-emerald-soft), 0 0 12px var(--forma-emerald)'
-                    : '0 0 0 4px var(--forma-cobalt-soft), 0 0 10px var(--forma-cobalt-halo)'
-                  : '0 0 0 3px var(--forma-cobalt-soft)',
             }}
           />
         )}
@@ -440,6 +445,17 @@ const DualProgressHalo = memo(function DualProgressHalo({
   subLabel: string;
 }) {
   const safe = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0));
+  const { ref: haloRef, pulse: pulseHalo } = useAnimePulse<HTMLDivElement>({ scale: 1.07, duration: 360 });
+  const prevHaloRef = useRef(safe);
+
+  useEffect(() => {
+    const prev = prevHaloRef.current;
+    prevHaloRef.current = safe;
+    if ((safe >= 100 && prev < 100) || (safe >= 75 && prev < 75)) {
+      pulseHalo();
+    }
+  }, [safe, pulseHalo]);
+
   const size = 82;
   const outerR = 37;
   const innerR = 30.5;
@@ -456,6 +472,7 @@ const DualProgressHalo = memo(function DualProgressHalo({
   return (
     <div className="flex items-center gap-3.5 shrink-0">
       <div
+        ref={haloRef}
         className="relative flex items-center justify-center shrink-0"
         style={{ width: size, height: size }}
       >
@@ -463,17 +480,7 @@ const DualProgressHalo = memo(function DualProgressHalo({
           width={size}
           height={size}
           viewBox={`0 0 ${size} ${size}`}
-          className="-rotate-90 transition-[filter] duration-200"
-          style={
-            isHighLuminance || safe >= 100
-              ? {
-                  filter:
-                    safe >= 100
-                      ? 'drop-shadow(0 0 8px var(--forma-emerald-soft))'
-                      : 'drop-shadow(0 0 8px var(--forma-cobalt-halo))',
-                }
-              : undefined
-          }
+          className="-rotate-90"
           aria-hidden="true"
         >
           {/* Outer delicate ambient halo */}
@@ -526,6 +533,8 @@ interface InlineFocusDrawerProps {
   ownerId: string;
   todayIso: string;
   externalStartSignal: number;
+  activeTaskTitle?: string;
+  onCompleteActiveTask?: () => void;
   onFocusStarted?: () => void;
 }
 
@@ -538,6 +547,8 @@ const InlineFocusDrawer = memo(function InlineFocusDrawer({
   ownerId,
   todayIso,
   externalStartSignal,
+  activeTaskTitle,
+  onCompleteActiveTask,
   onFocusStarted,
 }: InlineFocusDrawerProps) {
   const [durationSecs, setDurationSecs] = useState(25 * 60);
@@ -555,6 +566,7 @@ const InlineFocusDrawer = memo(function InlineFocusDrawer({
   const chimeRef = useRef(chimeEnabled);
   const secondsRef = useRef(secondsLeft);
   const logRef = useRef(logState);
+  const targetEndMsRef = useRef<number | null>(null);
 
   useEffect(() => {
     chimeRef.current = chimeEnabled;
@@ -575,6 +587,7 @@ const InlineFocusDrawer = memo(function InlineFocusDrawer({
         secondsRef.current = durationSecs;
         setSecondsLeft(durationSecs);
       }
+      targetEndMsRef.current = Date.now() + secondsRef.current * 1000;
       setRunning(true);
       onFocusStarted?.();
     }, 40);
@@ -582,11 +595,18 @@ const InlineFocusDrawer = memo(function InlineFocusDrawer({
   }, [externalStartSignal, durationSecs, onFocusStarted]);
 
   useEffect(() => {
-    if (!running) return;
-    const id = window.setInterval(() => {
-      const next = secondsRef.current - 1;
+    if (!running) {
+      targetEndMsRef.current = null;
+      return;
+    }
+    if (targetEndMsRef.current === null) {
+      targetEndMsRef.current = Date.now() + secondsRef.current * 1000;
+    }
+    const syncRemaining = () => {
+      if (targetEndMsRef.current === null) return;
+      const next = computeRemainingSeconds(targetEndMsRef.current);
       if (next <= 0) {
-        window.clearInterval(id);
+        targetEndMsRef.current = null;
         secondsRef.current = 0;
         setSecondsLeft(0);
         setRunning(false);
@@ -608,9 +628,12 @@ const InlineFocusDrawer = memo(function InlineFocusDrawer({
         setLogState({ key: focusLogKey, record: nextRecord });
         return;
       }
-      secondsRef.current = next;
-      setSecondsLeft(next);
-    }, 1000);
+      if (next !== secondsRef.current) {
+        secondsRef.current = next;
+        setSecondsLeft(next);
+      }
+    };
+    const id = window.setInterval(syncRemaining, 250);
     return () => window.clearInterval(id);
   }, [running, durationSecs, ownerId, todayIso, focusLogKey]);
 
@@ -666,6 +689,7 @@ const InlineFocusDrawer = memo(function InlineFocusDrawer({
                 key={mins}
                 type="button"
                 onClick={() => {
+                  targetEndMsRef.current = null;
                   setRunning(false);
                   setDurationSecs(mins * 60);
                   setSecondsLeft(mins * 60);
@@ -681,21 +705,40 @@ const InlineFocusDrawer = memo(function InlineFocusDrawer({
               </button>
             ))}
           </div>
+          {activeTaskTitle && (
+            <p className="text-xs text-ink-secondary truncate max-w-[260px]">
+              Focusing on <span className="font-medium text-ink">{activeTaskTitle}</span>
+            </p>
+          )}
           <p className="text-xs text-ink-muted font-mono tabular-nums">
             {focusLog.sessions} done · {focusLog.minutes}m today
           </p>
         </div>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex flex-wrap items-center gap-2 shrink-0">
+        {activeTaskTitle && onCompleteActiveTask && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onCompleteActiveTask}
+            className="min-h-[44px] px-3.5 text-xs"
+          >
+            <Check className="w-3.5 h-3.5" />
+            Complete task
+          </Button>
+        )}
         <Button
           size="sm"
           onClick={() => {
             if (running) {
+              targetEndMsRef.current = null;
               setRunning(false);
               return;
             }
+            const baseSecs = secondsLeft <= 0 ? durationSecs : secondsLeft;
             if (secondsLeft <= 0) setSecondsLeft(durationSecs);
+            targetEndMsRef.current = Date.now() + baseSecs * 1000;
             setRunning(true);
             onFocusStarted?.();
           }}
@@ -709,6 +752,7 @@ const InlineFocusDrawer = memo(function InlineFocusDrawer({
           size="icon"
           aria-label="Reset focus timer"
           onClick={() => {
+            targetEndMsRef.current = null;
             setRunning(false);
             setSecondsLeft(durationSecs);
           }}
@@ -751,10 +795,33 @@ export const OverviewView = memo(function OverviewView({
   onRetrySync,
   lightDayActive = false,
   onToggleLightDay,
+  missedDismissedIso,
+  onDismissMissedCard,
+  onMoveAllMissedToToday,
+  freshStartDays = 0,
+  onPickFreshStartTask,
+  onDismissFreshStart,
   currentHour,
 }: OverviewViewProps) {
   const [hourNow, setHourNow] = useState(() => new Date().getHours());
   const [todayIso, setTodayIso] = useState(() => toLocalIsoDate());
+  const gymWeekGridRef = useRef<HTMLDivElement>(null);
+  const captureTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (captureTimerRef.current !== null) {
+        window.clearTimeout(captureTimerRef.current);
+      }
+    };
+  }, []);
+
+  useAnimeStagger(gymWeekGridRef, '[data-gym-slot]', [todayIso], {
+    y: 6,
+    duration: 320,
+    step: 28,
+    startDelay: 60,
+  });
 
   useEffect(() => {
     if (typeof currentHour === 'number') return;
@@ -770,7 +837,11 @@ export const OverviewView = memo(function OverviewView({
   const readableDate = useMemo(() => formatReadableToday(todayIso), [todayIso]);
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [lastCompletedTitle, setLastCompletedTitle] = useState<string | null>(null);
+  const [lastCompletedTask, setLastCompletedTask] = useState<{
+    id: string;
+    title: string;
+    prevStatus: TaskStatus;
+  } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [focusState, setFocusState] = useState<{ open: boolean; signal: number }>({
     open: false,
@@ -783,6 +854,7 @@ export const OverviewView = memo(function OverviewView({
   const [captureDraft, setCaptureDraft] = useState('');
   const [captureSaving, setCaptureSaving] = useState(false);
   const [captureSavedMsg, setCaptureSavedMsg] = useState<string | null>(null);
+  const [movingRollover, setMovingRollover] = useState(false);
 
   const greeting = useMemo(
     () => resolveGreetingForRhythm(effectiveHour, userLifeProfile),
@@ -942,6 +1014,11 @@ export const OverviewView = memo(function OverviewView({
       });
   }, [tasks]);
 
+  const rolloverTasks = useMemo(
+    () => collectDailyRolloverTasks(tasks, todayIso),
+    [tasks, todayIso]
+  );
+
   const oneThingTask = useMemo(() => {
     if (selectedTaskId) {
       const match = sortedOpenTasks.find((t) => t.id === selectedTaskId);
@@ -954,7 +1031,7 @@ export const OverviewView = memo(function OverviewView({
     return sortedOpenTasks[0] ?? null;
   }, [sortedOpenTasks, selectedTaskId, preferredFocusTaskId]);
 
-  const oneThingDoneState = Boolean(lastCompletedTitle && !selectedTaskId);
+  const oneThingDoneState = Boolean(lastCompletedTask && !selectedTaskId);
 
   const goodHabits = useMemo(
     () => habits.filter((h) => h.polarity !== 'bad'),
@@ -1082,13 +1159,20 @@ export const OverviewView = memo(function OverviewView({
 
   const handleCompleteOneThing = useCallback(
     (task: TaskItem) => {
-      setLastCompletedTitle(task.title);
+      setLastCompletedTask({ id: task.id, title: task.title, prevStatus: task.status });
       setSelectedTaskId(null);
       setPickerOpen(false);
       onSetTaskStatus(task.id, 'done');
     },
     [onSetTaskStatus]
   );
+
+  const handleUndoCompletedOneThing = useCallback(() => {
+    if (!lastCompletedTask) return;
+    onSetTaskStatus(lastCompletedTask.id, lastCompletedTask.prevStatus);
+    setSelectedTaskId(lastCompletedTask.id);
+    setLastCompletedTask(null);
+  }, [lastCompletedTask, onSetTaskStatus]);
 
   const handleAddOneThing = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1099,7 +1183,7 @@ export const OverviewView = memo(function OverviewView({
       const ok = await onQuickCreateTask(title);
       if (ok) {
         setOneThingDraft('');
-        setLastCompletedTitle(null);
+        setLastCompletedTask(null);
       }
     } finally {
       setOneThingSaving(false);
@@ -1118,12 +1202,27 @@ export const OverviewView = memo(function OverviewView({
       if (ok) {
         setCaptureDraft('');
         setCaptureSavedMsg(onQuickCaptureInbox ? 'Saved to Inbox.' : 'Saved to Tasks.');
-        window.setTimeout(() => {
-          setCaptureSavedMsg((curr) => (curr ? null : curr));
+        if (captureTimerRef.current !== null) {
+          window.clearTimeout(captureTimerRef.current);
+        }
+        captureTimerRef.current = window.setTimeout(() => {
+          setCaptureSavedMsg(null);
+          captureTimerRef.current = null;
         }, 2600);
       }
     } finally {
       setCaptureSaving(false);
+    }
+  };
+
+  const handleMoveRolloverToToday = async () => {
+    if (movingRollover || rolloverTasks.length === 0 || !onMoveAllMissedToToday) return;
+    setMovingRollover(true);
+    try {
+      await onMoveAllMissedToToday(rolloverTasks, []);
+      onDismissMissedCard?.(todayIso);
+    } finally {
+      setMovingRollover(false);
     }
   };
 
@@ -1135,22 +1234,22 @@ export const OverviewView = memo(function OverviewView({
 
   return (
     <div className="space-y-6 pb-8">
-      {/* 1. Full-Width Atmospheric Identity & Momentum Hero */}
+      {/* 1. Architectural Identity & Momentum Hero */}
       <section
         aria-label="Daily identity and momentum"
-        className="col-span-full forma-sanctuary-hero rounded-[26px] border border-rule p-5 sm:p-6"
+        className="col-span-full rounded-2xl border border-rule bg-surface p-5 sm:p-7"
       >
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
-            <p className="text-xs text-ink-muted tabular-nums">
+            <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-ink-muted tabular-nums">
               {readableDate}
               <span aria-hidden="true"> · </span>
               {greeting}
             </p>
-            <h1 className="mt-1.5 font-display text-3xl sm:text-[2.35rem] font-semibold tracking-[-0.035em] text-ink leading-[1.08] text-balance">
+            <h1 className="mt-2 font-display text-3xl sm:text-[2.3rem] font-semibold tracking-[-0.035em] text-ink leading-[1.08] text-balance">
               Today, {safeDisplayName}.
             </h1>
-            <p className="mt-2 text-sm text-ink-secondary max-w-[54ch] leading-relaxed">
+            <p className="mt-2 text-sm text-ink-secondary max-w-[56ch] leading-relaxed">
               {identity.headline}
             </p>
           </div>
@@ -1188,22 +1287,13 @@ export const OverviewView = memo(function OverviewView({
               className="mt-4 pt-3.5 border-t border-rule flex items-center justify-between gap-3 text-xs"
             >
               <span
-                className="inline-flex items-center gap-2 font-medium"
+                className="font-medium"
                 style={{
                   color: goalGradient.isHighMomentum
-                    ? 'oklch(0.62 0.16 210)'
+                    ? 'var(--forma-ink)'
                     : 'var(--forma-cobalt)',
                 }}
               >
-                <span
-                  aria-hidden="true"
-                  className="w-1.5 h-1.5 rounded-full shrink-0"
-                  style={{
-                    backgroundColor: goalGradient.isHighMomentum
-                      ? 'oklch(0.62 0.16 210)'
-                      : 'var(--forma-cobalt)',
-                  }}
-                />
                 {goalGradient.todayCue}
               </span>
               <span className="font-mono text-[11px] text-ink-muted tabular-nums shrink-0">
@@ -1218,22 +1308,111 @@ export const OverviewView = memo(function OverviewView({
         <PendingSyncBanner syncing={retryingSync} onRetry={() => void onRetrySync()} />
       )}
 
+      {/* Calm Zero-Guilt Fresh Start OR Earlier Carryover Triage */}
+      {freshStartDays >= 2 && sortedOpenTasks.length > 0 && onPickFreshStartTask ? (
+        <section
+          aria-label="Fresh start"
+          className="rounded-2xl border border-rule bg-surface px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="min-w-0 space-y-1">
+            <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+              Welcome back · {freshStartDays} days away
+            </p>
+            <p className="text-sm font-medium text-ink">
+              Older items can wait. Pick one grounded task for today, or ease in cleanly.
+            </p>
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {sortedOpenTasks.slice(0, 3).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => void onPickFreshStartTask(t.id)}
+                  className="min-h-[34px] px-3 rounded-xl border border-rule bg-canvas text-xs font-medium text-ink hover:border-rule-strong transition-colors truncate max-w-[240px] cursor-pointer"
+                >
+                  {t.title}
+                </button>
+              ))}
+            </div>
+          </div>
+          {onDismissFreshStart && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onDismissFreshStart}
+              className="min-h-[38px] px-3.5 shrink-0 self-start sm:self-center"
+            >
+              Start blank
+            </Button>
+          )}
+        </section>
+      ) : (
+        rolloverTasks.length > 0 &&
+        missedDismissedIso !== todayIso &&
+        onMoveAllMissedToToday && (
+          <section
+            aria-label="Earlier carryover tasks"
+            className="rounded-2xl border border-rule bg-surface px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-medium text-ink">
+                {rolloverTasks.length} {rolloverTasks.length === 1 ? 'task' : 'tasks'} carried over from earlier
+              </p>
+              <p className="text-xs text-ink-muted truncate mt-0.5">
+                {rolloverTasks
+                  .slice(0, 2)
+                  .map((t) => t.title)
+                  .join(' · ')}
+                {rolloverTasks.length > 2 ? ` · +${rolloverTasks.length - 2} more` : ''}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Button
+                size="sm"
+                onClick={() => void handleMoveRolloverToToday()}
+                disabled={movingRollover}
+                className="min-h-[36px] px-3.5 text-xs"
+              >
+                {movingRollover ? 'Moving…' : 'Move to Today'}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onNavigate('tasks')}
+                className="min-h-[36px] px-3 text-xs"
+              >
+                Review
+              </Button>
+              {onDismissMissedCard && (
+                <button
+                  type="button"
+                  onClick={() => onDismissMissedCard(todayIso)}
+                  aria-label="Dismiss carryover reminder for today"
+                  className="h-9 w-9 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas inline-flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </section>
+        )
+      )}
+
       {/* 2. Asymmetric 2-Column Executive Grid (7 / 5 on desktop, clean stack on mobile) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left Primary Column (lg:col-span-7): Today's One Thing + Daily Tiny Habits */}
-        <div className="lg:col-span-7 space-y-6 min-w-0">
-          {/* Centerpiece Today's One Thing (with emerald completion glow & collapsible Focus Timer) */}
+        <div className="lg:col-span-7 space-y-5 min-w-0">
+          {/* Centerpiece Today's One Thing (with clean emerald border on completion & collapsible Focus Timer) */}
           <div data-tour="hero-today">
             <div data-tour="next-actions">
               <section
                 aria-label="Today's One Thing"
-            className={cn(
-              'rounded-[26px] border p-5 sm:p-6 transition-[border-color,box-shadow,background-color] duration-200',
-              oneThingDoneState
-                ? 'forma-one-thing-done'
-                : 'bg-surface border-rule forma-card-shadow'
-            )}
-          >
+                className={cn(
+                  'rounded-2xl border p-5 sm:p-6 bg-surface transition-colors duration-200',
+                  oneThingDoneState
+                    ? 'border-[var(--forma-emerald-border)]'
+                    : 'border-rule'
+                )}
+              >
             <div className="flex items-center justify-between gap-3 mb-4">
               <p className="text-xs font-medium text-ink-muted">
                 Today&apos;s One Thing
@@ -1271,7 +1450,7 @@ export const OverviewView = memo(function OverviewView({
               </div>
             </div>
 
-            {oneThingDoneState ? (
+            {oneThingDoneState && lastCompletedTask ? (
               <motion.div
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -1279,10 +1458,7 @@ export const OverviewView = memo(function OverviewView({
                 className="space-y-3"
               >
                 <div className="flex items-start gap-3.5">
-                  <span
-                    className="mt-0.5 w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-white"
-                    style={{ backgroundColor: 'var(--forma-emerald)' }}
-                  >
+                  <span className="mt-0.5 w-8 h-8 rounded-full flex items-center justify-center shrink-0 bg-accent text-accent-ink">
                     <AnimatedCheck checked className="w-4 h-4" />
                   </span>
                   <div className="min-w-0">
@@ -1290,22 +1466,32 @@ export const OverviewView = memo(function OverviewView({
                       One thing done.
                     </p>
                     <p className="text-sm text-ink-secondary mt-0.5 leading-relaxed">
-                      “{lastCompletedTitle}” is complete. Anything else today is a bonus.
+                      “{lastCompletedTask.title}” is complete. Anything else today is a bonus.
                     </p>
                   </div>
                 </div>
-                {oneThingTask && (
+                <div className="flex flex-wrap items-center gap-4">
                   <button
                     type="button"
-                    onClick={() => {
-                      setLastCompletedTitle(null);
-                      setSelectedTaskId(oneThingTask.id);
-                    }}
-                    className="text-xs font-medium text-ink-secondary hover:text-ink underline underline-offset-4 cursor-pointer"
+                    onClick={handleUndoCompletedOneThing}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
                   >
-                    Pick next task: {oneThingTask.title}
+                    <RotateCcw className="w-3 h-3" />
+                    Undo
                   </button>
-                )}
+                  {oneThingTask && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLastCompletedTask(null);
+                        setSelectedTaskId(oneThingTask.id);
+                      }}
+                      className="text-xs font-medium text-ink-secondary hover:text-ink underline underline-offset-4 cursor-pointer"
+                    >
+                      Pick next task: {oneThingTask.title}
+                    </button>
+                  )}
+                </div>
               </motion.div>
             ) : oneThingTask ? (
               <div className="space-y-3.5">
@@ -1338,13 +1524,21 @@ export const OverviewView = memo(function OverviewView({
                           <span>Due {oneThingTask.dueDate}</span>
                         </>
                       )}
+                      {oneThingTask.recurrence && oneThingTask.recurrence !== 'none' && (
+                        <>
+                          <span aria-hidden="true"> · </span>
+                          <span className="font-medium text-ink-secondary">
+                            Repeats {formatTaskRecurrenceLabel(oneThingTask.recurrence)}
+                          </span>
+                        </>
+                      )}
                     </p>
                   </div>
                 </div>
 
                 {/* Implementation Intention: 1-tap Time-of-Day Rhythm Anchor */}
-                <div className="flex flex-wrap items-center gap-1.5 pl-13">
-                  <span className="text-[11px] text-ink-muted mr-1">When:</span>
+                <div className="grid grid-cols-4 sm:flex sm:flex-wrap items-center gap-1.5 sm:pl-13">
+                  <span className="col-span-4 sm:col-span-1 text-[11px] text-ink-muted sm:mr-1">When:</span>
                   {RHYTHM_ANCHOR_OPTIONS.map((opt) => {
                     const active = oneThingAnchor === opt.id;
                     return (
@@ -1353,10 +1547,10 @@ export const OverviewView = memo(function OverviewView({
                         type="button"
                         onClick={() => handleSetTaskAnchor(oneThingTask.id, opt.id)}
                         className={cn(
-                          'min-h-[28px] px-2.5 rounded-full border text-[11px] font-medium transition-colors duration-150 cursor-pointer',
+                          'min-h-[34px] sm:min-h-[28px] px-1.5 sm:px-2.5 rounded-md border text-[11px] font-medium transition-colors duration-150 cursor-pointer text-center',
                           active
-                            ? 'bg-[var(--forma-cobalt-soft)] text-[var(--forma-cobalt)] border-[var(--forma-cobalt-border)]'
-                            : 'bg-canvas text-ink-muted border-rule hover:text-ink hover:border-rule-strong'
+                            ? 'bg-accent text-accent-ink border-accent'
+                            : 'bg-canvas/60 text-ink-muted border-rule hover:text-ink hover:border-rule-strong'
                         )}
                       >
                         {opt.label}
@@ -1366,18 +1560,18 @@ export const OverviewView = memo(function OverviewView({
                 </div>
               </div>
             ) : (
-              <form onSubmit={(e) => void handleAddOneThing(e)} className="flex items-center gap-2.5">
+              <form onSubmit={(e) => void handleAddOneThing(e)} className="flex items-center gap-2">
                 <input
                   value={oneThingDraft}
                   onChange={(e) => setOneThingDraft(e.target.value)}
-                  placeholder="What is the one thing that matters today?"
+                  placeholder="What matters most today?"
                   aria-label="Today's one thing"
-                  className="h-12 px-4 text-sm sm:text-base rounded-xl bg-canvas border border-rule text-ink placeholder:text-ink-muted flex-1 min-w-0 focus:outline-none focus:border-[var(--forma-cobalt-border)] focus:ring-2 focus:ring-[var(--forma-cobalt-halo)] transition-all"
+                  className="h-12 px-3.5 sm:px-4 text-sm sm:text-base rounded-xl bg-canvas border border-rule text-ink placeholder:text-ink-muted flex-1 min-w-0 focus:outline-none focus:border-[var(--forma-cobalt-border)] focus:ring-2 focus:ring-[var(--forma-cobalt-halo)] transition-all"
                 />
                 <Button
                   type="submit"
                   disabled={!oneThingDraft.trim() || oneThingSaving}
-                  className="min-h-[48px] px-4 shrink-0 whitespace-nowrap"
+                  className="min-h-[48px] px-3.5 sm:px-4 shrink-0 whitespace-nowrap"
                 >
                   <Plus className="w-4 h-4" />
                   Set
@@ -1402,11 +1596,11 @@ export const OverviewView = memo(function OverviewView({
                         <li key={task.id}>
                           <button
                             type="button"
-                            onClick={() => {
-                              setLastCompletedTitle(null);
-                              setSelectedTaskId(task.id);
-                              setPickerOpen(false);
-                            }}
+                              onClick={() => {
+                                setLastCompletedTask(null);
+                                setSelectedTaskId(task.id);
+                                setPickerOpen(false);
+                              }}
                             className={cn(
                               'w-full min-h-[44px] px-3.5 py-2 rounded-xl border text-left flex items-center justify-between gap-2 text-sm transition-colors cursor-pointer',
                               active
@@ -1446,6 +1640,12 @@ export const OverviewView = memo(function OverviewView({
                     ownerId={safeOwnerId}
                     todayIso={todayIso}
                     externalStartSignal={focusStartSignal}
+                    activeTaskTitle={!oneThingDoneState ? oneThingTask?.title : undefined}
+                    onCompleteActiveTask={
+                      !oneThingDoneState && oneThingTask
+                        ? () => handleCompleteOneThing(oneThingTask)
+                        : undefined
+                    }
                     onFocusStarted={handleFocusStartedCallback}
                   />
                 </motion.div>
@@ -1460,7 +1660,7 @@ export const OverviewView = memo(function OverviewView({
         <div data-tour="overview-habits">
           <section
             aria-label="Daily Tiny Habits"
-            className="rounded-[26px] border border-rule bg-surface p-5 sm:p-6 space-y-4"
+            className="rounded-2xl border border-rule bg-surface p-5 sm:p-6 space-y-4"
           >
             <div className="flex items-center justify-between gap-3">
               <div className="space-y-0.5 min-w-0">
@@ -1540,10 +1740,10 @@ export const OverviewView = memo(function OverviewView({
                           <li key={h.id} className="first:pt-0 last:pb-0 py-1.5">
                             <div
                               className={cn(
-                                'w-full min-h-[60px] rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2.5 transition-[colors,background-color] duration-150',
+                                'w-full min-h-[58px] rounded-xl px-3 py-2 flex items-center justify-between gap-2.5 transition-colors duration-150',
                                 done
-                                  ? 'bg-[var(--forma-emerald-soft)]'
-                                  : 'hover:bg-canvas/80'
+                                  ? 'bg-[var(--forma-emerald-soft)]/80'
+                                  : 'hover:bg-canvas/70'
                               )}
                             >
                               <button
@@ -1556,10 +1756,9 @@ export const OverviewView = memo(function OverviewView({
                                   className={cn(
                                     'w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 transition-[colors,background-color,border-color] duration-150',
                                     done
-                                      ? 'text-white border-transparent'
+                                      ? 'bg-accent text-accent-ink border-accent'
                                       : 'border-rule-strong bg-surface'
                                   )}
-                                  style={done ? { backgroundColor: 'var(--forma-emerald)' } : undefined}
                                 >
                                   <AnimatedCheck checked={done} className="w-3.5 h-3.5" />
                                 </span>
@@ -1580,7 +1779,7 @@ export const OverviewView = memo(function OverviewView({
                                   type="button"
                                   onClick={() => handleCycleHabitAnchor(h.id, anchor)}
                                   title="Tap to change time-of-day rhythm"
-                                  className="hidden sm:inline-flex min-h-[26px] px-2 rounded-full border border-rule bg-surface text-[10px] font-medium text-ink-muted hover:text-ink hover:border-rule-strong transition-colors cursor-pointer whitespace-nowrap"
+                                  className="hidden sm:inline-flex items-center min-h-[26px] px-2 rounded-md border border-rule bg-surface text-[10px] font-medium text-ink-muted hover:text-ink hover:border-rule-strong transition-colors cursor-pointer whitespace-nowrap"
                                 >
                                   {formatRhythmAnchorLabel(anchor)}
                                 </button>
@@ -1652,12 +1851,12 @@ export const OverviewView = memo(function OverviewView({
         </div>
 
         {/* Right Companion Column (lg:col-span-5): Gym Split + Quick Capture + Consistency Summary */}
-        <div className="lg:col-span-5 space-y-6 min-w-0">
+        <div className="lg:col-span-5 space-y-5 min-w-0">
           {/* 4. 7-Day Gym Split Visual Strip (when Gym is enabled) */}
           {healthEnabled && (
             <section
               aria-label="Weekly Gym split timeline"
-              className="rounded-[26px] border border-rule bg-surface p-5 sm:p-6 space-y-4"
+              className="rounded-2xl border border-rule bg-surface p-5 sm:p-6 space-y-4"
             >
           <div className="space-y-3">
             <div className="flex items-start justify-between gap-2.5">
@@ -1666,16 +1865,11 @@ export const OverviewView = memo(function OverviewView({
                   className={cn(
                     'w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 transition-colors duration-150',
                     todayWorkoutStatus === 'done'
-                      ? 'text-white border-transparent'
+                      ? 'bg-accent text-accent-ink border-accent'
                       : todayWorkoutStatus === 'rest' || todayWorkoutSchedule.isRest
                       ? 'bg-canvas text-ink-secondary border-rule'
-                      : 'bg-[var(--forma-cobalt-soft)] text-[var(--forma-cobalt)] border-[var(--forma-cobalt-border)]'
+                      : 'bg-accent-soft text-ink border-rule-strong'
                   )}
-                  style={
-                    todayWorkoutStatus === 'done'
-                      ? { backgroundColor: 'var(--forma-emerald)' }
-                      : undefined
-                  }
                 >
                   {todayWorkoutStatus === 'done' ? (
                     <AnimatedCheck checked className="w-4 h-4" />
@@ -1725,21 +1919,16 @@ export const OverviewView = memo(function OverviewView({
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => handleToggleTodayWorkout('done')}
                 className={cn(
-                  'min-h-[38px] px-3.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-[transform,colors,background-color,border-color] duration-150 active:scale-[0.97] cursor-pointer',
+                  'min-h-[42px] flex-1 sm:flex-initial justify-center px-3.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-[transform,colors,background-color,border-color] duration-150 active:scale-[0.97] cursor-pointer',
                   todayWorkoutStatus === 'done'
-                    ? 'text-white border-transparent'
+                    ? 'bg-accent text-accent-ink border-accent'
                     : 'bg-canvas text-ink border-rule hover:border-rule-strong'
                 )}
-                style={
-                  todayWorkoutStatus === 'done'
-                    ? { backgroundColor: 'var(--forma-emerald)' }
-                    : undefined
-                }
               >
                 <Check className="w-3.5 h-3.5" />
                 {todayWorkoutStatus === 'done' ? 'Workout Done' : 'Mark Workout Done'}
@@ -1748,7 +1937,7 @@ export const OverviewView = memo(function OverviewView({
                 type="button"
                 onClick={() => handleToggleTodayWorkout('rest')}
                 className={cn(
-                  'min-h-[38px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-[transform,colors] duration-150 active:scale-[0.97] cursor-pointer',
+                  'min-h-[42px] px-3.5 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-[transform,colors] duration-150 active:scale-[0.97] cursor-pointer',
                   todayWorkoutStatus === 'rest'
                     ? 'bg-accent text-accent-ink border-accent'
                     : 'bg-canvas text-ink-secondary border-rule hover:text-ink hover:border-rule-strong'
@@ -1803,10 +1992,9 @@ export const OverviewView = memo(function OverviewView({
                             className={cn(
                               'w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors duration-150',
                               checked
-                                ? 'border-transparent text-white'
+                                ? 'bg-accent text-accent-ink border-accent'
                                 : 'border-rule-strong bg-surface'
                             )}
-                            style={checked ? { backgroundColor: 'var(--forma-emerald)' } : undefined}
                           >
                             <AnimatedCheck checked={checked} className="w-3 h-3" />
                           </span>
@@ -1833,7 +2021,7 @@ export const OverviewView = memo(function OverviewView({
           )}
 
           {/* Mon–Sun Split Pill Timeline */}
-          <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+          <div ref={gymWeekGridRef} className="grid grid-cols-7 gap-1 sm:gap-2">
             {weekSlots.map((slot) => {
               const plan = gymState.split[slot.weekday];
               const log = gymState.logs[slot.isoDate];
@@ -1854,6 +2042,7 @@ export const OverviewView = memo(function OverviewView({
               return (
                 <button
                   key={slot.isoDate}
+                  data-gym-slot=""
                   type="button"
                   onClick={handlePillClick}
                   title={
@@ -1863,11 +2052,11 @@ export const OverviewView = memo(function OverviewView({
                   }
                   aria-label={`${slot.shortDay}: ${isDone ? 'completed' : isRestState ? 'rest day' : isMissed ? 'missed' : formatSessionLabel(plan)}${isToday ? ' (today)' : ''}`}
                   className={cn(
-                    'min-h-[58px] rounded-2xl border px-1 py-2 flex flex-col items-center justify-center gap-1 text-center transition-[transform,border-color,background-color,box-shadow] duration-150 active:scale-[0.96] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--forma-cobalt)]',
+                    'min-h-[54px] sm:min-h-[56px] min-w-0 rounded-xl border px-0.5 sm:px-1 py-2 flex flex-col items-center justify-center gap-1 text-center transition-[transform,border-color,background-color] duration-150 active:scale-[0.96] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--forma-cobalt)]',
                     isDone
                       ? 'border-[var(--forma-emerald-border)] bg-[var(--forma-emerald-soft)] text-ink'
                       : isToday
-                      ? 'bg-[var(--forma-cobalt-soft)] border-[var(--forma-cobalt-border)] text-ink shadow-[0_0_0_1px_var(--forma-cobalt-border)]'
+                      ? 'bg-[var(--forma-cobalt-soft)] border-[var(--forma-cobalt-border)] text-ink'
                       : isRestState
                       ? 'bg-canvas/60 border-rule text-ink-muted hover:border-rule-strong'
                       : isMissed
@@ -1878,7 +2067,7 @@ export const OverviewView = memo(function OverviewView({
                   <span className="text-[11px] font-medium text-ink-muted">
                     {slot.shortDay.slice(0, 1)}
                   </span>
-                  <span className="flex items-center justify-center h-4">
+                  <span className="flex items-center justify-center h-4 w-full px-0.5">
                     {isDone ? (
                       <Check
                         className="w-3.5 h-3.5"
@@ -1889,7 +2078,7 @@ export const OverviewView = memo(function OverviewView({
                     ) : (
                       <span
                         className={cn(
-                          'text-[10px] font-medium truncate max-w-[44px] sm:max-w-[68px]',
+                          'text-[9.5px] sm:text-[10px] font-medium truncate w-full',
                           isToday ? 'text-[var(--forma-cobalt)]' : 'text-ink-secondary'
                         )}
                       >
@@ -1904,11 +2093,11 @@ export const OverviewView = memo(function OverviewView({
         </section>
       )}
 
-          {/* 5. Floating-Feel Zero-Friction Quick Capture Command Bar */}
+          {/* 5. Quiet Hairline Quick Capture Command Bar */}
           <form
             onSubmit={(e) => void handleQuickCapture(e)}
             aria-label="Quick capture"
-            className="forma-float-shadow forma-command-halo rounded-2xl border border-rule bg-surface px-3.5 sm:px-4 py-2.5 transition-[border-color,box-shadow] duration-150"
+            className="rounded-2xl border border-rule bg-surface px-3.5 sm:px-4 py-2 transition-colors duration-150 focus-within:border-rule-strong"
           >
             <div className="flex items-center gap-2.5">
               <input
@@ -1959,7 +2148,7 @@ export const OverviewView = memo(function OverviewView({
           {/* 6. Daily Momentum & Consistency Summary */}
           <section
             aria-label="Daily momentum and consistency summary"
-            className="rounded-[26px] border border-rule bg-surface p-5 sm:p-6 space-y-5"
+            className="rounded-2xl border border-rule bg-surface p-5 sm:p-6 space-y-5"
           >
             <div className="flex items-center justify-between gap-3">
               <div>

@@ -8,10 +8,14 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns3,
+  Download,
+  ExternalLink,
   FolderKanban,
   ListTodo,
   Pencil,
   Plus,
+  RefreshCw,
+  Repeat,
   Search,
   SlidersHorizontal,
   Trash2,
@@ -31,16 +35,24 @@ import {
   StudentCourse,
   TaskItem,
   TaskPriority,
+  TaskRecurrence,
   TaskStatus,
 } from '../../types/os';
 import {
   addDaysIso,
   calculateProjectProgress,
   daysUntilIso,
+  formatTaskRecurrenceLabel,
   getProjectActionStepIds,
   LIFE_AREAS,
+  TASK_RECURRENCE_OPTIONS,
   toLocalIsoDate,
 } from '../../core/osEngine';
+import {
+  buildGoogleCalendarUrl,
+  buildIcsCalendar,
+  downloadIcsFile,
+} from '../../core/calendarSync';
 import {
   applyRhythmAnchorToCue,
   FORMA_ANCHORS_UPDATED_EVENT,
@@ -49,6 +61,7 @@ import {
   resolveTaskRhythmAnchor,
   RHYTHM_ANCHOR_OPTIONS,
   RhythmAnchor,
+  stripRhythmAnchor,
   writeTaskAnchor,
 } from '../../core/todayMomentum';
 import { validateEventTimeRange } from '../../core/osValidation';
@@ -58,6 +71,7 @@ import {
   SpotlightCard,
   SpringProgressBar,
 } from '../MotionPrimitives';
+import { useAnimeStagger } from '../../lib/animeMotion';
 import { ConfirmActionDialog, EmptyState, LoadMoreBar, MiniRing, SectionHeading } from './OsPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -107,6 +121,12 @@ interface WorkViewProps {
   onCreateEvent: (input: Omit<OsCalendarEvent, 'id' | 'ownerId'>) => Promise<boolean>;
   onUpdateEvent: (next: OsCalendarEvent) => Promise<boolean>;
   onDeleteEvent: (id: string) => Promise<boolean>;
+  canSyncGoogle?: boolean;
+  googleConnected?: boolean;
+  googleNeedsReconnect?: boolean;
+  syncingGoogle?: boolean;
+  lastGoogleSyncAt?: string | null;
+  onSyncGoogleCalendar?: () => void;
 }
 
 
@@ -166,10 +186,17 @@ export function WorkView({
   onCreateEvent,
   onUpdateEvent,
   onDeleteEvent,
+  canSyncGoogle = false,
+  googleConnected = false,
+  googleNeedsReconnect = false,
+  syncingGoogle = false,
+  lastGoogleSyncAt = null,
+  onSyncGoogleCalendar,
 }: WorkViewProps) {
   const safeOwnerId = ownerId || 'preview';
   const todayIso = toLocalIsoDate();
   const quickTaskInputRef = useRef<HTMLInputElement>(null);
+  const weekGridRef = useRef<HTMLDivElement>(null);
 
   const [taskAnchorBundle, setTaskAnchorBundle] = useState<{
     owner: string;
@@ -223,11 +250,24 @@ export function WorkView({
   const [quickTaskPriority, setQuickTaskPriority] = useState<TaskPriority>('normal');
   const [quickTaskDomain, setQuickTaskDomain] = useState<DomainType>('life');
   const [quickTaskDue, setQuickTaskDue] = useState(todayIso);
+  const [quickTaskRecurrence, setQuickTaskRecurrence] = useState<TaskRecurrence>('none');
   const [quickTaskExam, setQuickTaskExam] = useState(false);
   const [quickTaskProject, setQuickTaskProject] = useState('');
   const [quickTaskAnchor, setQuickTaskAnchor] = useState<RhythmAnchor>('anytime');
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editingTaskTitle, setEditingTaskTitle] = useState('');
+  const [editingDetailsTask, setEditingDetailsTask] = useState<TaskItem | null>(null);
+  const [tEditTitle, setTEditTitle] = useState('');
+  const [tEditDueDate, setTEditDueDate] = useState('');
+  const [tEditPriority, setTEditPriority] = useState<TaskPriority>('normal');
+  const [tEditDomain, setTEditDomain] = useState<DomainType>('life');
+  const [tEditRecurrence, setTEditRecurrence] = useState<TaskRecurrence>('none');
+  const [tEditProjectId, setTEditProjectId] = useState('');
+  const [tEditIsExam, setTEditIsExam] = useState(false);
+  const [tEditAnchor, setTEditAnchor] = useState<RhythmAnchor>('anytime');
+  const [tEditNotes, setTEditNotes] = useState('');
+  const [tEditSaving, setTEditSaving] = useState(false);
+  const [rollingOverBusy, setRollingOverBusy] = useState(false);
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<{ kind: 'project' | 'task'; id: string; title: string } | null>(null);
@@ -235,6 +275,13 @@ export function WorkView({
 
   // Calendar state
   const [calMode, setCalMode] = useState<CalendarMode>('month');
+
+  useAnimeStagger(weekGridRef, '[data-cal-week-card]', [calMode, activeTab], {
+    y: 8,
+    duration: 320,
+    step: 32,
+    startDelay: 30,
+  });
   const [calAnchor, setCalAnchor] = useState(todayIso);
   const [selectedDayIso, setSelectedDayIso] = useState<string | null>(null);
   const [evtModalOpen, setEvtModalOpen] = useState(false);
@@ -414,6 +461,9 @@ export function WorkView({
         projectId: eProjectId,
         courseId: eCourseId,
         clientId: eClientId,
+        ...(editingEvt?.googleEventId ? { googleEventId: editingEvt.googleEventId } : {}),
+        ...(editingEvt?.syncSource ? { syncSource: editingEvt.syncSource } : {}),
+        ...(editingEvt?.googleUpdatedAt ? { googleUpdatedAt: editingEvt.googleUpdatedAt } : {}),
       };
       const ok = editingEvt
         ? await onUpdateEvent({ ...editingEvt, ...payload })
@@ -490,6 +540,7 @@ export function WorkView({
         status: 'todo',
         priority: quickTaskPriority,
         dueDate: quickTaskDue,
+        recurrence: quickTaskRecurrence,
         areaId:
           quickTaskDomain === 'agency'
             ? 'business_agency'
@@ -502,6 +553,7 @@ export function WorkView({
       });
       if (!ok) return;
       setQuickTaskTitle('');
+      setQuickTaskRecurrence('none');
       setQuickTaskExam(false);
       setQuickTaskAnchor('anytime');
     } finally {
@@ -517,6 +569,13 @@ export function WorkView({
     setTaskAnchorBundle({ owner: safeOwnerId, map: nextMap });
   };
 
+  const handleCycleTaskRecurrence = (task: TaskItem) => {
+    const order: TaskRecurrence[] = ['none', 'daily', 'weekdays', 'weekly', 'monthly'];
+    const curr = task.recurrence ?? 'none';
+    const next = order[(order.indexOf(curr) + 1) % order.length];
+    void onUpdateTask({ ...task, recurrence: next });
+  };
+
   const commitInlineEdit = async (task: TaskItem) => {
     const clean = editingTaskTitle.trim();
     if (!clean || clean === task.title) {
@@ -525,6 +584,62 @@ export function WorkView({
     }
     const ok = await onUpdateTask({ ...task, title: clean });
     if (ok) setEditingTaskId(null);
+  };
+
+  const openEditTaskModal = (task: TaskItem) => {
+    setEditingDetailsTask(task);
+    setTEditTitle(task.title);
+    setTEditDueDate(task.dueDate || '');
+    setTEditPriority(task.priority);
+    setTEditDomain(task.domain);
+    setTEditRecurrence(task.recurrence ?? 'none');
+    setTEditProjectId(task.projectId || '');
+    setTEditIsExam(Boolean(task.isExam));
+    setTEditAnchor(resolveTaskRhythmAnchor(task, taskAnchors));
+    setTEditNotes(stripRhythmAnchor(task.notes));
+  };
+
+  const handleSaveTaskDetails = async () => {
+    if (!editingDetailsTask || tEditSaving) return;
+    const cleanTitle = tEditTitle.trim();
+    if (!cleanTitle) return;
+    setTEditSaving(true);
+    try {
+      const cleanNotes = stripRhythmAnchor(tEditNotes);
+      const nextNotes =
+        tEditAnchor === 'anytime'
+          ? cleanNotes
+          : cleanNotes
+          ? `${formatRhythmAnchorLabel(tEditAnchor)} · ${cleanNotes}`
+          : formatRhythmAnchorLabel(tEditAnchor);
+      const nextAreaId =
+        tEditDomain === 'agency'
+          ? 'business_agency'
+          : tEditDomain === 'student'
+          ? 'studies'
+          : editingDetailsTask.areaId === 'business_agency' || editingDetailsTask.areaId === 'studies'
+          ? 'personal_dev'
+          : editingDetailsTask.areaId;
+      const ok = await onUpdateTask({
+        ...editingDetailsTask,
+        title: cleanTitle,
+        dueDate: tEditDueDate,
+        priority: tEditPriority,
+        domain: tEditDomain,
+        areaId: nextAreaId,
+        recurrence: tEditRecurrence,
+        projectId: tEditProjectId,
+        isExam: tEditIsExam,
+        notes: nextNotes,
+      });
+      if (ok) {
+        const nextMap = writeTaskAnchor(safeOwnerId, editingDetailsTask.id, tEditAnchor);
+        setTaskAnchorBundle({ owner: safeOwnerId, map: nextMap });
+        setEditingDetailsTask(null);
+      }
+    } finally {
+      setTEditSaving(false);
+    }
   };
 
   const shiftAnchor = (dir: -1 | 1) => {
@@ -546,10 +661,24 @@ export function WorkView({
     return 'Upcoming Agenda';
   }, [calAnchor, calMode, weekDays]);
 
-  const overdueCount = useMemo(
-    () => tasks.filter((t) => t.status !== 'done' && Boolean(t.dueDate) && t.dueDate < todayIso).length,
+  const overdueTasks = useMemo(
+    () => tasks.filter((t) => t.status !== 'done' && Boolean(t.dueDate) && t.dueDate < todayIso),
     [tasks, todayIso]
   );
+  const overdueCount = overdueTasks.length;
+
+  const handleMoveOverdueToToday = async () => {
+    if (overdueTasks.length === 0 || rollingOverBusy) return;
+    setRollingOverBusy(true);
+    try {
+      await Promise.all(
+        overdueTasks.map((t) => onUpdateTask({ ...t, dueDate: todayIso }))
+      );
+      setTaskQuickFilter('today');
+    } finally {
+      setRollingOverBusy(false);
+    }
+  };
 
   const activeAdvancedFilterCount =
     (taskStatusFilter !== 'all' && taskLayout === 'list' ? 1 : 0) +
@@ -628,7 +757,8 @@ export function WorkView({
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
                 {filteredProjects.map((proj) => {
-                  const progress = calculateProjectProgress(proj, tasks) ?? 0;
+                  const rawProgress = calculateProjectProgress(proj, tasks);
+                  const progress = rawProgress ?? 0;
                   const stepIds = getProjectActionStepIds(proj);
                   const linkedTasksCount = linkedTasksCountByProject.get(proj.id) ?? 0;
                   const dLeft = daysUntilIso(proj.dueDate, todayIso);
@@ -637,7 +767,7 @@ export function WorkView({
                       <SpotlightCard
                         hoverLift
                         className={cn(
-                          'rounded-[26px] p-5 sm:p-6 h-full flex flex-col justify-between gap-4',
+                          'rounded-2xl p-5 sm:p-6 h-full flex flex-col justify-between gap-4',
                           focusedRecordId === proj.id && 'ring-2 ring-[var(--forma-cobalt)]'
                         )}
                       >
@@ -650,7 +780,13 @@ export function WorkView({
                               <h2 className="mt-1 font-display text-xl font-semibold text-ink">{proj.title}</h2>
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
-                              <MiniRing percent={progress} size={44} stroke={4} />
+                              {rawProgress === null ? (
+                                <span className="h-11 w-11 rounded-full border border-rule bg-canvas inline-flex items-center justify-center font-mono text-xs text-ink-muted shrink-0" title="No steps or linked tasks yet">
+                                  —
+                                </span>
+                              ) : (
+                                <MiniRing percent={progress} size={44} stroke={4} />
+                              )}
                               <Button
                                 variant="ghost"
                                 size="icon"
@@ -675,7 +811,9 @@ export function WorkView({
                           <div className="mt-4">
                             <div className="flex items-center justify-between text-xs text-ink-muted mb-1.5">
                               <span>Execution Progress</span>
-                              <span className="tabular-nums font-medium text-ink">{progress}%</span>
+                              <span className="tabular-nums font-medium text-ink">
+                                {rawProgress === null ? 'No steps yet' : `${progress}%`}
+                              </span>
                             </div>
                             <SpringProgressBar percent={progress} heightClass="h-2" />
                           </div>
@@ -791,7 +929,7 @@ export function WorkView({
         {activeTab === 'tasks' && (
           <div className="space-y-6">
             <div data-tour="work-tasks">
-            <SpotlightCard className="rounded-[26px] p-5 sm:p-6">
+            <SpotlightCard className="rounded-2xl p-5 sm:p-6">
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 <Input
                   ref={quickTaskInputRef}
@@ -803,18 +941,18 @@ export function WorkView({
                   className="flex-1 bg-canvas"
                   aria-label="New task title"
                 />
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
                   <Button
                     type="button"
                     variant="outline"
                     onClick={() => setTaskOptionsOpen((v) => !v)}
                     aria-expanded={taskOptionsOpen}
-                    className="h-10 px-3.5"
+                    className="h-11 sm:h-10 px-3.5 justify-center"
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5" />
                     Options
                   </Button>
-                  <Button onClick={() => void handleAddTask()} disabled={!quickTaskTitle.trim() || taskSaving} className="h-10">
+                  <Button onClick={() => void handleAddTask()} disabled={!quickTaskTitle.trim() || taskSaving} className="h-11 sm:h-10 justify-center">
                     <Plus className="w-3.5 h-3.5" />
                     {taskSaving ? 'Adding…' : 'Add Task'}
                   </Button>
@@ -830,7 +968,7 @@ export function WorkView({
                     transition={DRAWER_TRANSITION}
                     className="overflow-hidden"
                   >
-                    <div className="mt-3 pt-3 border-t border-rule grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <div className="mt-3 pt-3 border-t border-rule grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                       <TactileSelect
                         value={quickTaskPriority}
                         onValueChange={(next) => setQuickTaskPriority(next as TaskPriority)}
@@ -857,6 +995,16 @@ export function WorkView({
                         value={quickTaskDue}
                         onChange={(e) => setQuickTaskDue(e.target.value)}
                         aria-label="Task due date"
+                        className="col-span-2 sm:col-span-1"
+                      />
+                      <TactileSelect
+                        value={quickTaskRecurrence}
+                        onValueChange={(next) => setQuickTaskRecurrence(next as TaskRecurrence)}
+                        ariaLabel="Task repeat cadence"
+                        options={TASK_RECURRENCE_OPTIONS.map((opt) => ({
+                          value: opt.id,
+                          label: opt.id === 'none' ? 'No repeat' : `Repeats ${opt.shortLabel}`,
+                        }))}
                       />
                       <TactileSelect
                         value={quickTaskProject}
@@ -867,9 +1015,9 @@ export function WorkView({
                           ...projects.map((p) => ({ value: p.id, label: p.title })),
                         ]}
                       />
-                      <div className="col-span-2 sm:col-span-4 pt-1 flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[11px] font-medium text-ink-muted mr-1">When:</span>
+                      <div className="col-span-2 sm:col-span-5 pt-1 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 sm:gap-3">
+                        <div className="grid grid-cols-4 sm:flex sm:flex-wrap items-center gap-1.5 w-full sm:w-auto">
+                          <span className="col-span-4 sm:col-span-1 text-[11px] font-medium text-ink-muted sm:mr-1">When:</span>
                           {RHYTHM_ANCHOR_OPTIONS.map((opt) => {
                             const active = quickTaskAnchor === opt.id;
                             return (
@@ -879,7 +1027,7 @@ export function WorkView({
                                 onClick={() => setQuickTaskAnchor(opt.id)}
                                 aria-pressed={active}
                                 className={cn(
-                                  'min-h-[30px] px-2.5 rounded-full border text-[11px] font-medium transition-colors cursor-pointer',
+                                  'min-h-[36px] sm:min-h-[30px] px-1.5 sm:px-2.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer text-center',
                                   active
                                     ? 'bg-accent text-accent-ink border-accent'
                                     : 'bg-canvas text-ink-secondary border-rule hover:text-ink hover:border-rule-strong'
@@ -919,48 +1067,67 @@ export function WorkView({
 
             {/* Filter + Search + List/Board Switcher */}
             <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <Input
-                      value={taskSearch}
-                      onChange={(e) => setTaskSearch(e.target.value)}
-                      placeholder="Search tasks…"
-                      className="h-9 pl-8 w-44 sm:w-52 text-xs"
-                      aria-label="Search tasks"
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 min-w-0">
+                  <div className="flex items-center gap-2 w-full sm:w-auto">
+                    <div className="relative flex-1 sm:flex-initial">
+                      <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <Input
+                        value={taskSearch}
+                        onChange={(e) => setTaskSearch(e.target.value)}
+                        placeholder="Search tasks…"
+                        className="h-10 sm:h-9 pl-8 w-full sm:w-52 text-xs"
+                        aria-label="Search tasks"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setTaskFiltersOpen((v) => !v)}
+                      className={cn(
+                        'h-10 sm:h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors',
+                        taskFiltersOpen || activeAdvancedFilterCount > 0
+                          ? 'bg-accent text-accent-ink border-accent'
+                          : 'bg-surface text-ink-secondary border-rule hover:text-ink'
+                      )}
+                    >
+                      <SlidersHorizontal className="w-3 h-3" />
+                      Filters{activeAdvancedFilterCount > 0 ? ` (${activeAdvancedFilterCount})` : ''}
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 w-full sm:w-auto">
+                    <div className="max-w-full overflow-x-auto forma-scroll">
+                      <SlidingPillTabs
+                        layoutId="forma-task-quickfilter"
+                        size="sm"
+                        className="flex-nowrap"
+                        value={taskQuickFilter}
+                        onChange={setTaskQuickFilter}
+                        options={[
+                          { id: 'all', label: 'All' },
+                          { id: 'today', label: 'Today' },
+                          { id: 'overdue', label: 'Overdue', badge: overdueCount > 0 ? overdueCount : undefined },
+                          { id: 'exams', label: 'Exams' },
+                        ]}
+                      />
+                    </div>
+                    <SlidingPillTabs
+                      layoutId="forma-task-layout-pill-mobile"
+                      size="sm"
+                      className="lg:hidden shrink-0"
+                      value={taskLayout}
+                      onChange={setTaskLayout}
+                      options={[
+                        { id: 'list', label: 'List', icon: ListTodo },
+                        { id: 'board', label: 'Board', icon: Columns3 },
+                      ]}
                     />
                   </div>
-                  <SlidingPillTabs
-                    layoutId="forma-task-quickfilter"
-                    size="sm"
-                    value={taskQuickFilter}
-                    onChange={setTaskQuickFilter}
-                    options={[
-                      { id: 'all', label: 'All' },
-                      { id: 'today', label: 'Today' },
-                      { id: 'overdue', label: 'Overdue', badge: overdueCount > 0 ? overdueCount : undefined },
-                      { id: 'exams', label: 'Exams' },
-                    ]}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setTaskFiltersOpen((v) => !v)}
-                    className={cn(
-                      'h-9 px-3 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors',
-                      taskFiltersOpen || activeAdvancedFilterCount > 0
-                        ? 'bg-accent text-accent-ink border-accent'
-                        : 'bg-surface text-ink-secondary border-rule hover:text-ink'
-                    )}
-                  >
-                    <SlidersHorizontal className="w-3 h-3" />
-                    Filters{activeAdvancedFilterCount > 0 ? ` (${activeAdvancedFilterCount})` : ''}
-                  </button>
                 </div>
 
                 <SlidingPillTabs
                   layoutId="forma-task-layout-pill"
                   size="sm"
+                  className="hidden lg:inline-flex shrink-0"
                   value={taskLayout}
                   onChange={setTaskLayout}
                   options={[
@@ -979,11 +1146,11 @@ export function WorkView({
                     transition={DRAWER_TRANSITION}
                     className="overflow-hidden"
                   >
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 pt-1">
                       {taskLayout === 'list' && (
                         <TactileSelect
                           size="sm"
-                          className="w-auto min-w-[136px]"
+                          className="w-full sm:w-auto sm:min-w-[136px]"
                           value={taskStatusFilter}
                           onValueChange={(next) => setTaskStatusFilter(next as TaskStatus | 'open' | 'all')}
                           ariaLabel="Filter by task status"
@@ -998,7 +1165,7 @@ export function WorkView({
                       )}
                       <TactileSelect
                         size="sm"
-                        className="w-auto min-w-[132px]"
+                        className="w-full sm:w-auto sm:min-w-[132px]"
                         value={taskDomainFilter}
                         onValueChange={(next) => setTaskDomainFilter(next as DomainType | 'all')}
                         ariaLabel="Filter by task domain"
@@ -1011,7 +1178,7 @@ export function WorkView({
                       />
                       <TactileSelect
                         size="sm"
-                        className="w-auto min-w-[144px]"
+                        className="w-full sm:w-auto sm:min-w-[144px]"
                         value={taskProjectFilter}
                         onValueChange={setTaskProjectFilter}
                         ariaLabel="Filter by project"
@@ -1025,6 +1192,28 @@ export function WorkView({
                 )}
               </AnimatePresence>
             </div>
+
+              {taskQuickFilter === 'overdue' && overdueTasks.length > 0 && (
+                <SpotlightCard className="rounded-2xl p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-ink">
+                      {overdueTasks.length} earlier {overdueTasks.length === 1 ? 'task needs' : 'tasks need'} a home
+                    </p>
+                    <p className="text-xs text-ink-muted mt-0.5">
+                      Bring them cleanly into today or adjust individual due dates below.
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={rollingOverBusy}
+                    onClick={() => void handleMoveOverdueToToday()}
+                    className="shrink-0 h-9"
+                  >
+                    {rollingOverBusy ? 'Moving…' : `Move ${overdueTasks.length} to Today`}
+                  </Button>
+                </SpotlightCard>
+              )}
 
               {taskLayout === 'list' ? (
                 <div>
@@ -1042,7 +1231,7 @@ export function WorkView({
                           <Button
                             variant="outline"
                             size="sm"
-                            className="min-h-[40px] rounded-full px-5"
+                            className="min-h-[40px] rounded-lg px-4"
                             onClick={() => {
                               setTaskQuickFilter('all');
                               setTaskSearch('');
@@ -1057,7 +1246,7 @@ export function WorkView({
                           <Button
                             variant="outline"
                             size="sm"
-                            className="min-h-[40px] rounded-full px-5"
+                            className="min-h-[40px] rounded-lg px-4"
                             onClick={() => quickTaskInputRef.current?.focus()}
                           >
                             <Plus className="w-3.5 h-3.5" />
@@ -1067,7 +1256,7 @@ export function WorkView({
                       }
                     />
                   ) : (
-                    <SpotlightCard className="rounded-[26px] divide-y divide-rule overflow-hidden">
+                    <SpotlightCard className="rounded-2xl divide-y divide-rule overflow-hidden">
                       {filteredTasks.map((t) => {
                         const projName = t.projectId ? projectTitleById.get(t.projectId) ?? null : null;
                         const courseName = t.courseId ? courseCodeById.get(t.courseId) ?? null : null;
@@ -1130,7 +1319,7 @@ export function WorkView({
                                   >
                                     <span
                                       className={cn(
-                                        'text-sm font-medium transition-colors truncate',
+                                        'text-sm font-medium transition-colors line-clamp-2 sm:truncate',
                                         t.status === 'done' ? 'line-through text-ink-muted' : 'text-ink'
                                       )}
                                     >
@@ -1151,11 +1340,26 @@ export function WorkView({
                                     className={cn(
                                       'inline-flex items-center px-1.5 py-0.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer',
                                       taskAnchor !== 'anytime'
-                                        ? 'border-[var(--forma-cobalt-border)] bg-[var(--forma-cobalt-soft)] text-[var(--forma-cobalt)]'
+                                        ? 'border-rule-strong bg-accent-soft text-ink'
                                         : 'border-rule bg-canvas text-ink-muted hover:text-ink'
                                     )}
                                   >
                                     {formatRhythmAnchorLabel(taskAnchor)}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCycleTaskRecurrence(t)}
+                                    title="Cycle repeat schedule"
+                                    aria-label={`Repeat schedule for ${t.title}: ${formatTaskRecurrenceLabel(t.recurrence)}`}
+                                    className={cn(
+                                      'inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer',
+                                      t.recurrence && t.recurrence !== 'none'
+                                        ? 'border-rule-strong bg-surface-elevated text-ink'
+                                        : 'border-rule bg-canvas text-ink-muted hover:text-ink'
+                                    )}
+                                  >
+                                    <Repeat className="w-2.5 h-2.5" />
+                                    {formatTaskRecurrenceLabel(t.recurrence)}
                                   </button>
                                   {t.isExam && (
                                     <>
@@ -1217,6 +1421,15 @@ export function WorkView({
                               <Button
                                 variant="ghost"
                                 size="icon"
+                                className="h-8 w-8 text-ink-muted hover:text-ink"
+                                aria-label={`Edit details for ${t.title}`}
+                                onClick={() => openEditTaskModal(t)}
+                              >
+                                <SlidersHorizontal className="w-3.5 h-3.5" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
                                 className="h-8 w-8 text-ink-muted hover:text-danger"
                                 aria-label={`Delete ${t.title}`}
                                 onClick={() => setConfirmDelete({ kind: 'task', id: t.id, title: t.title })}
@@ -1251,7 +1464,7 @@ export function WorkView({
                           if (taskId) void onSetTaskStatus(taskId, col.id);
                         }}
                         className={cn(
-                          'rounded-[26px] border p-5 min-h-[260px] transition-colors flex flex-col gap-3',
+                          'rounded-2xl border p-4 sm:p-5 min-h-[260px] transition-colors flex flex-col gap-3',
                           isOver ? 'bg-surface border-accent' : 'bg-surface-elevated border-rule'
                         )}
                       >
@@ -1263,7 +1476,7 @@ export function WorkView({
                         </div>
 
                         {colTasks.length === 0 ? (
-                          <p className="text-xs text-ink-muted text-center py-8 border border-dashed border-rule rounded-xl">
+                          <p className="text-xs text-ink-muted text-center py-8 border border-rule rounded-xl">
                             Drop task here
                           </p>
                         ) : (
@@ -1287,25 +1500,45 @@ export function WorkView({
                                     setDraggedTaskId(null);
                                     setDragOverCol(null);
                                   }}
-                                  className="rounded-xl border border-rule bg-surface p-3.5 forma-card-shadow cursor-grab active:cursor-grabbing space-y-2.5"
+                                  className="rounded-xl border border-rule bg-surface p-3.5 cursor-grab active:cursor-grabbing space-y-2.5 transition-colors hover:border-rule-strong"
                                 >
                                   <div className="flex items-start justify-between gap-2">
-                                    <p className={cn('text-xs font-medium leading-snug', t.status === 'done' ? 'line-through text-ink-muted' : 'text-ink')}>
-                                      {t.title}
-                                    </p>
                                     <button
                                       type="button"
-                                      onClick={() => setConfirmDelete({ kind: 'task', id: t.id, title: t.title })}
-                                      aria-label={`Delete ${t.title}`}
-                                      className="w-7 h-7 rounded-full flex items-center justify-center text-ink-muted hover:text-danger shrink-0 cursor-pointer"
+                                      onClick={() => openEditTaskModal(t)}
+                                      className={cn(
+                                        'text-left text-xs font-medium leading-snug hover:underline cursor-pointer min-w-0 flex-1',
+                                        t.status === 'done' ? 'line-through text-ink-muted' : 'text-ink'
+                                      )}
                                     >
-                                      <Trash2 className="w-3.5 h-3.5" />
+                                      {t.title}
                                     </button>
+                                    <div className="flex items-center gap-0.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditTaskModal(t)}
+                                        aria-label={`Edit details for ${t.title}`}
+                                        className="w-7 h-7 rounded-full flex items-center justify-center text-ink-muted hover:text-ink cursor-pointer"
+                                      >
+                                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDelete({ kind: 'task', id: t.id, title: t.title })}
+                                        aria-label={`Delete ${t.title}`}
+                                        className="w-7 h-7 rounded-full flex items-center justify-center text-ink-muted hover:text-danger cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
                                   </div>
                                   <div className="flex items-center justify-between gap-2">
                                     <p className="text-[11px] text-ink-muted capitalize truncate tabular-nums">
                                       {t.priority} · {t.domain}
                                       {cardAnchor !== 'anytime' ? ` · ${formatRhythmAnchorLabel(cardAnchor)}` : ''}
+                                      {t.recurrence && t.recurrence !== 'none'
+                                        ? ` · ${formatTaskRecurrenceLabel(t.recurrence)}`
+                                        : ''}
                                       {t.dueDate && (
                                         <span className={cn(isOverdue && 'text-danger font-semibold')}>
                                           {' '}· {t.dueDate.slice(5)}
@@ -1352,27 +1585,30 @@ export function WorkView({
 
         {/* CALENDAR TAB */}
         {activeTab === 'calendar' && (
-          <div className="space-y-6">
-            <div data-tour="work-calendar" className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Button variant="outline" size="icon" onClick={() => shiftAnchor(-1)} aria-label="Previous period">
-                  <ChevronLeft className="w-4 h-4" />
-                </Button>
-                <h2 className="font-display text-lg font-semibold text-ink min-w-[180px] text-center tabular-nums">
-                  {headerTitle}
-                </h2>
-                <Button variant="outline" size="icon" onClick={() => shiftAnchor(1)} aria-label="Next period">
-                  <ChevronRight className="w-4 h-4" />
-                </Button>
-                <Button variant="ghost" size="sm" onClick={() => setCalAnchor(todayIso)}>
+          <div className="space-y-5 sm:space-y-6">
+            <div data-tour="work-calendar" className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex items-center justify-between sm:justify-start gap-2 w-full lg:w-auto">
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 sm:flex-initial">
+                  <Button variant="outline" size="icon" className="h-10 w-10 shrink-0" onClick={() => shiftAnchor(-1)} aria-label="Previous period">
+                    <ChevronLeft className="w-4 h-4" />
+                  </Button>
+                  <h2 className="font-display text-base sm:text-lg font-semibold text-ink flex-1 sm:flex-initial sm:min-w-[180px] text-center truncate tabular-nums">
+                    {headerTitle}
+                  </h2>
+                  <Button variant="outline" size="icon" className="h-10 w-10 shrink-0" onClick={() => shiftAnchor(1)} aria-label="Next period">
+                    <ChevronRight className="w-4 h-4" />
+                  </Button>
+                </div>
+                <Button variant="outline" size="sm" className="h-10 px-3 shrink-0" onClick={() => setCalAnchor(todayIso)}>
                   Today
                 </Button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full lg:w-auto">
                 <SlidingPillTabs
                   layoutId="forma-cal-mode-pill"
                   size="sm"
+                  className="w-full sm:w-auto grid grid-cols-4 sm:inline-flex [&>button]:justify-center"
                   value={calMode}
                   onChange={setCalMode}
                   options={[
@@ -1382,32 +1618,74 @@ export function WorkView({
                     { id: 'agenda', label: 'Agenda' },
                   ]}
                 />
-                <Button onClick={() => openNewEventModal(calAnchor)}>
-                  <Plus className="w-3.5 h-3.5" />
-                  New Event
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {onSyncGoogleCalendar && (
+                    <Button
+                      variant="outline"
+                      className="h-10 justify-center"
+                      disabled={syncingGoogle}
+                      onClick={onSyncGoogleCalendar}
+                      title={
+                        !canSyncGoogle
+                          ? 'Sign in with Google to enable live two-way sync'
+                          : lastGoogleSyncAt
+                          ? `Last synced at ${lastGoogleSyncAt}`
+                          : 'Sync events both ways with Google Calendar'
+                      }
+                    >
+                      <RefreshCw className={cn('w-3.5 h-3.5', syncingGoogle && 'animate-spin')} />
+                      <span>
+                        {syncingGoogle
+                          ? 'Syncing…'
+                          : googleNeedsReconnect
+                          ? 'Reconnect Google'
+                          : googleConnected
+                          ? 'Sync Google'
+                          : 'Google Sync'}
+                      </span>
+                    </Button>
+                  )}
+                  <Button
+                    variant="outline"
+                    className="h-10 justify-center"
+                    onClick={() => {
+                      const ics = buildIcsCalendar(events, tasks);
+                      downloadIcsFile(`forma-schedule-${todayIso}.ics`, ics);
+                    }}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export .ics
+                  </Button>
+                  <Button className="h-10 justify-center" onClick={() => openNewEventModal(calAnchor)}>
+                    <Plus className="w-3.5 h-3.5" />
+                    New Event
+                  </Button>
+                </div>
               </div>
             </div>
 
               <div>
                 {calMode === 'month' && (
-                  <div className="space-y-6">
-                    <SpotlightCard className="rounded-[26px] p-4 sm:p-6 overflow-x-auto">
-                      <div className="grid grid-cols-7 gap-1 min-w-[600px]">
+                  <div className="space-y-5 sm:space-y-6">
+                    <SpotlightCard className="rounded-2xl p-2.5 sm:p-6">
+                      <div className="grid grid-cols-7 gap-1">
                         {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
-                          <div key={d} className="pb-2 text-center text-xs font-medium text-ink-muted">
-                            {d}
+                          <div key={d} className="pb-1.5 sm:pb-2 text-center text-[11px] sm:text-xs font-medium text-ink-muted">
+                            <span className="sm:hidden">{d.slice(0, 1)}</span>
+                            <span className="hidden sm:inline">{d}</span>
                           </div>
                         ))}
                         {monthGrid.map((cell) => {
                           const { dayEvts, dayTasks, dayHabits } = itemsForDate(cell.iso);
                           const isToday = cell.iso === todayIso;
                           const isSelected = selectedDayIso === cell.iso;
+                          const totalItems = dayEvts.length + dayTasks.length;
                           return (
                             <div
                               key={cell.iso}
                               role="button"
                               tabIndex={0}
+                              aria-label={`${cell.iso}: ${dayEvts.length} events, ${dayTasks.length} tasks, ${dayHabits.length} habits`}
                               onClick={() => setSelectedDayIso(cell.iso === selectedDayIso ? null : cell.iso)}
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter' || e.key === ' ') {
@@ -1416,14 +1694,19 @@ export function WorkView({
                                 }
                               }}
                               className={cn(
-                                'min-h-[92px] rounded-2xl border p-2 flex flex-col gap-1 transition-colors cursor-pointer',
+                                'min-h-[58px] sm:min-h-[92px] rounded-xl sm:rounded-2xl border p-1 sm:p-2 flex flex-col items-center sm:items-stretch gap-1 transition-colors cursor-pointer min-w-0',
                                 cell.inMonth ? 'bg-canvas border-rule hover:border-rule-strong' : 'bg-surface-elevated border-transparent opacity-50',
                                 isToday && 'ring-1 ring-accent',
                                 isSelected && 'bg-surface border-accent'
                               )}
                             >
-                              <div className="flex items-center justify-between">
-                                <span className={cn('font-mono text-[11px] tabular-nums', isToday ? 'font-bold text-ink' : 'text-ink-muted')}>
+                              <div className="flex items-center justify-center sm:justify-between w-full">
+                                <span
+                                  className={cn(
+                                    'font-mono text-[11px] tabular-nums w-5 h-5 sm:w-auto sm:h-auto inline-flex items-center justify-center rounded-full',
+                                    isToday ? 'font-bold bg-accent text-accent-ink sm:bg-transparent sm:text-ink' : 'text-ink-muted'
+                                  )}
+                                >
                                   {Number(cell.iso.slice(8))}
                                 </span>
                                 <button
@@ -1433,11 +1716,44 @@ export function WorkView({
                                     openNewEventModal(cell.iso);
                                   }}
                                   aria-label={`Add event on ${cell.iso}`}
-                                  className="w-7 h-7 rounded-full flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-muted transition-colors cursor-pointer"
+                                  className="hidden sm:flex w-7 h-7 rounded-full items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-muted transition-colors cursor-pointer"
                                 >
                                   <Plus className="w-3.5 h-3.5" />
                                 </button>
                               </div>
+
+                              {/* Mobile compact indicator dots + count */}
+                              {(totalItems > 0 || dayHabits.length > 0) && (
+                                <div className="sm:hidden mt-auto flex flex-wrap items-center justify-center gap-0.5 pb-0.5">
+                                  {dayEvts.slice(0, 2).map((evt) => (
+                                    <span key={evt.id} className="w-1.5 h-1.5 rounded-full bg-accent" />
+                                  ))}
+                                  {dayTasks.slice(0, 2).map((t) => (
+                                    <span
+                                      key={t.id}
+                                      className={cn(
+                                        'w-1.5 h-1.5 rounded-full border',
+                                        t.status === 'done'
+                                          ? 'border-ink-muted/40 bg-ink-muted/40'
+                                          : 'border-ink bg-surface'
+                                      )}
+                                    />
+                                  ))}
+                                  {dayHabits.length > 0 && (
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full"
+                                      style={{ backgroundColor: 'var(--forma-emerald)' }}
+                                    />
+                                  )}
+                                  {totalItems > 4 && (
+                                    <span className="font-mono text-[8px] leading-none text-ink-muted">
+                                      +{totalItems - 4}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+
+                              {/* Desktop rich pills */}
                               {dayEvts.slice(0, 2).map((evt) => (
                                 <button
                                   key={evt.id}
@@ -1446,20 +1762,31 @@ export function WorkView({
                                     e.stopPropagation();
                                     openEditEventModal(evt);
                                   }}
-                                  className="w-full text-left px-2 py-0.5 rounded-full bg-accent text-accent-ink text-[10px] truncate cursor-pointer"
+                                  className="hidden sm:block w-full text-left px-2 py-0.5 rounded-md bg-accent text-accent-ink text-[10px] truncate cursor-pointer"
                                 >
                                   {evt.startTime ? `${evt.startTime} ` : ''}
                                   {evt.title}
                                 </button>
                               ))}
                               {dayTasks.slice(0, 2).map((t) => (
-                                <div key={t.id} className="px-2 py-0.5 rounded-full bg-surface border border-rule text-[10px] text-ink truncate">
+                                <button
+                                  key={t.id}
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openEditTaskModal(t);
+                                  }}
+                                  className={cn(
+                                    'hidden sm:block w-full text-left px-2 py-0.5 rounded-md bg-surface border border-rule text-[10px] truncate cursor-pointer hover:border-rule-strong transition-colors',
+                                    t.status === 'done' ? 'line-through text-ink-muted' : 'text-ink'
+                                  )}
+                                >
                                   {t.isExam ? 'Exam: ' : ''}
                                   {t.title}
-                                </div>
+                                </button>
                               ))}
                               {dayHabits.length > 0 && (
-                                <span className="mt-auto font-mono text-[9px] text-ink-muted">
+                                <span className="hidden sm:inline mt-auto font-mono text-[9px] text-ink-muted">
                                   {dayHabits.length} habit{dayHabits.length === 1 ? '' : 's'}
                                 </span>
                               )}
@@ -1480,11 +1807,11 @@ export function WorkView({
                             exit={{ opacity: 0, y: 6 }}
                             transition={{ duration: 0.18 }}
                           >
-                            <SpotlightCard className="rounded-[26px] p-5 sm:p-6 space-y-3">
-                              <div className="flex items-center justify-between gap-2">
-                                <div>
+                            <SpotlightCard className="rounded-2xl p-4 sm:p-6 space-y-3">
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                                <div className="min-w-0">
                                   <p className="text-xs font-medium text-ink-muted">Day Detail</p>
-                                  <h3 className="font-display text-lg font-semibold text-ink">
+                                  <h3 className="font-display text-base sm:text-lg font-semibold text-ink">
                                     {new Date(`${selectedDayIso}T12:00:00`).toLocaleDateString('en-US', {
                                       weekday: 'long',
                                       month: 'long',
@@ -1493,7 +1820,7 @@ export function WorkView({
                                     })}
                                   </h3>
                                 </div>
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center justify-between sm:justify-end gap-2">
                                   <Button size="sm" onClick={() => openNewEventModal(selectedDayIso)}>
                                     <Plus className="w-3.5 h-3.5" />
                                     Schedule Here
@@ -1501,7 +1828,7 @@ export function WorkView({
                                   <Button
                                     variant="ghost"
                                     size="icon"
-                                    className="h-8 w-8"
+                                    className="h-9 w-9"
                                     aria-label="Close day detail"
                                     onClick={() => setSelectedDayIso(null)}
                                   >
@@ -1529,10 +1856,37 @@ export function WorkView({
                                   <div className="rounded-xl bg-canvas border border-rule p-3.5 space-y-1.5">
                                     <p className="text-xs font-medium text-ink-muted tabular-nums">Tasks ({dayTasks.length})</p>
                                     {dayTasks.map((tk) => (
-                                      <p key={tk.id} className={cn('truncate', tk.status === 'done' && 'line-through text-ink-muted')}>
-                                        {tk.isExam ? 'Exam: ' : ''}
-                                        {tk.title}
-                                      </p>
+                                      <div key={tk.id} className="flex items-center justify-between gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => void onSetTaskStatus(tk.id, tk.status === 'done' ? 'todo' : 'done')}
+                                          aria-label={`Toggle ${tk.title}`}
+                                          className="flex items-center gap-2 min-w-0 flex-1 text-left py-1 rounded-lg hover:bg-surface px-1.5 -mx-1.5 transition-colors cursor-pointer"
+                                        >
+                                          <span
+                                            className={cn(
+                                              'w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 transition-colors',
+                                              tk.status === 'done'
+                                                ? 'bg-accent border-accent text-accent-ink'
+                                                : 'border-rule-strong'
+                                            )}
+                                          >
+                                            {tk.status === 'done' && <AnimatedCheck checked className="w-2.5 h-2.5" />}
+                                          </span>
+                                          <span className={cn('truncate', tk.status === 'done' ? 'line-through text-ink-muted' : 'text-ink')}>
+                                            {tk.isExam ? 'Exam: ' : ''}
+                                            {tk.title}
+                                          </span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => openEditTaskModal(tk)}
+                                          aria-label={`Edit details for ${tk.title}`}
+                                          className="w-6 h-6 rounded-full flex items-center justify-center text-ink-muted hover:text-ink shrink-0 cursor-pointer"
+                                        >
+                                          <SlidersHorizontal className="w-3 h-3" />
+                                        </button>
+                                      </div>
                                     ))}
                                   </div>
                                   <div className="rounded-xl bg-canvas border border-rule p-3.5 space-y-1.5">
@@ -1552,11 +1906,12 @@ export function WorkView({
                 )}
 
                 {calMode === 'week' && (
-                  <div className="grid grid-cols-1 md:grid-cols-7 gap-3">
+                  <div ref={weekGridRef} className="grid grid-cols-1 md:grid-cols-7 gap-3">
                     {weekDays.map((iso) => {
                       const { dayEvts, dayTasks, dayHabits } = itemsForDate(iso);
                       return (
-                        <SpotlightCard key={iso} className="rounded-[26px] p-4 flex flex-col gap-2">
+                        <div key={iso} data-cal-week-card="">
+                          <SpotlightCard className="rounded-2xl p-4 flex flex-col gap-2 h-full">
                           <div className="flex items-center justify-between border-b border-rule pb-2">
                             <span className="text-xs font-medium text-ink tabular-nums">
                               {new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' })}
@@ -1582,22 +1937,44 @@ export function WorkView({
                             </button>
                           ))}
                           {dayTasks.map((t) => (
-                            <div key={t.id} className="rounded-xl bg-canvas border border-rule p-2 text-[11px]">
-                              <p className="text-ink truncate">{t.title}</p>
-                              <p className="text-[10px] text-ink-muted capitalize">{t.isExam ? 'Exam' : t.priority}</p>
+                            <div key={t.id} className="rounded-xl bg-canvas border border-rule p-2 text-[11px] flex items-start gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void onSetTaskStatus(t.id, t.status === 'done' ? 'todo' : 'done')}
+                                aria-label={`Toggle ${t.title}`}
+                                className={cn(
+                                  'mt-0.5 w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 cursor-pointer transition-colors',
+                                  t.status === 'done'
+                                    ? 'bg-accent border-accent text-accent-ink'
+                                    : 'border-rule-strong hover:border-ink'
+                                )}
+                              >
+                                {t.status === 'done' && <AnimatedCheck checked className="w-2.5 h-2.5" />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditTaskModal(t)}
+                                className="min-w-0 flex-1 text-left cursor-pointer"
+                              >
+                                <p className={cn('truncate', t.status === 'done' ? 'line-through text-ink-muted' : 'text-ink')}>
+                                  {t.title}
+                                </p>
+                                <p className="text-[10px] text-ink-muted capitalize">{t.isExam ? 'Exam' : t.priority}</p>
+                              </button>
                             </div>
                           ))}
                           {dayHabits.length > 0 && (
                             <p className="text-[11px] text-ink-muted mt-auto tabular-nums">{dayHabits.length} habit{dayHabits.length === 1 ? '' : 's'} logged</p>
                           )}
-                        </SpotlightCard>
+                          </SpotlightCard>
+                        </div>
                       );
                     })}
                   </div>
                 )}
 
                 {calMode === 'day' && (
-                  <SpotlightCard className="rounded-[26px] p-5 sm:p-6 space-y-4">
+                  <SpotlightCard className="rounded-2xl p-5 sm:p-6 space-y-4">
                     {(() => {
                       const { dayEvts, dayTasks, dayHabits } = itemsForDate(calAnchor);
                       if (dayEvts.length === 0 && dayTasks.length === 0 && dayHabits.length === 0) {
@@ -1610,7 +1987,7 @@ export function WorkView({
                               <Button
                                 variant="outline"
                                 size="sm"
-                                className="min-h-[40px] rounded-full px-5"
+                                className="min-h-[40px] rounded-lg px-4"
                                 onClick={() => openNewEventModal(calAnchor)}
                               >
                                 <Plus className="w-3.5 h-3.5" />
@@ -1642,13 +2019,45 @@ export function WorkView({
                           ))}
                           {dayTasks.map((t) => (
                             <div key={t.id} className="flex items-center justify-between gap-3 rounded-xl bg-canvas border border-rule px-4 py-3">
-                              <div>
-                                <p className="text-sm font-medium text-ink">{t.title}</p>
-                                <p className="text-xs text-ink-muted capitalize">
-                                  {t.isExam ? 'Exam' : 'Task'} · {t.priority}
-                                </p>
+                              <div className="flex items-center gap-3 min-w-0 flex-1">
+                                <button
+                                  type="button"
+                                  onClick={() => void onSetTaskStatus(t.id, t.status === 'done' ? 'todo' : 'done')}
+                                  aria-label={`Toggle ${t.title}`}
+                                  className={cn(
+                                    'w-5 h-5 rounded-full border flex items-center justify-center shrink-0 cursor-pointer transition-colors',
+                                    t.status === 'done'
+                                      ? 'bg-accent border-accent text-accent-ink'
+                                      : 'border-rule-strong hover:border-ink'
+                                  )}
+                                >
+                                  {t.status === 'done' && <AnimatedCheck checked className="w-3 h-3" />}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditTaskModal(t)}
+                                  className="min-w-0 flex-1 text-left cursor-pointer"
+                                >
+                                  <p className={cn('text-sm font-medium truncate', t.status === 'done' ? 'line-through text-ink-muted' : 'text-ink')}>
+                                    {t.title}
+                                  </p>
+                                  <p className="text-xs text-ink-muted capitalize">
+                                    {t.isExam ? 'Exam' : 'Task'} · {t.priority}
+                                  </p>
+                                </button>
                               </div>
-                              <span className="text-xs text-ink-muted tabular-nums capitalize">{t.dueTime || t.status}</span>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="text-xs text-ink-muted tabular-nums capitalize">{t.dueTime || t.status}</span>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-8 w-8 text-ink-muted hover:text-ink"
+                                  aria-label={`Edit details for ${t.title}`}
+                                  onClick={() => openEditTaskModal(t)}
+                                >
+                                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                                </Button>
+                              </div>
                             </div>
                           ))}
                         </div>
@@ -1667,7 +2076,7 @@ export function WorkView({
                         <Button
                           variant="outline"
                           size="sm"
-                          className="min-h-[40px] rounded-full px-5"
+                          className="min-h-[40px] rounded-lg px-4"
                           onClick={() => openNewEventModal(calAnchor)}
                         >
                           <Plus className="w-3.5 h-3.5" />
@@ -1676,7 +2085,7 @@ export function WorkView({
                       }
                     />
                   ) : (
-                    <SpotlightCard className="rounded-[26px] divide-y divide-rule overflow-hidden">
+                    <SpotlightCard className="rounded-2xl divide-y divide-rule overflow-hidden">
                       {[...events]
                         .sort((a, b) => a.date.localeCompare(b.date) || (a.startTime || '').localeCompare(b.startTime || ''))
                         .map((e) => (
@@ -1686,8 +2095,15 @@ export function WorkView({
                             onClick={() => openEditEventModal(e)}
                             className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-canvas transition-colors cursor-pointer"
                           >
-                            <div>
-                              <p className="text-sm font-medium text-ink">{e.title}</p>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <p className="text-sm font-medium text-ink truncate">{e.title}</p>
+                                {e.googleEventId && (
+                                  <span className="shrink-0 font-mono text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded border border-rule text-ink-muted">
+                                    Google
+                                  </span>
+                                )}
+                              </div>
                               <p className="text-xs text-ink-muted capitalize">
                                 {e.kind} · {e.domain}
                               </p>
@@ -1719,14 +2135,13 @@ export function WorkView({
             <DialogDescription>Tie your outcome to concrete action steps and a target quarter.</DialogDescription>
           </DialogHeader>
           <div className="space-y-3 mt-3">
-            <div>
+            <div className="space-y-1.5">
               <Label htmlFor="proj-title">Title</Label>
               <Input
                 id="proj-title"
                 value={pTitle}
                 onChange={(e) => setPTitle(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && void handleAddProject()}
-                className="mt-1"
               />
             </div>
             <div className="grid grid-cols-3 gap-2">
@@ -1763,7 +2178,7 @@ export function WorkView({
                 ]}
               />
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <TactileSelect
                 value={pAreaId}
                 onValueChange={setPAreaId}
@@ -1795,7 +2210,11 @@ export function WorkView({
         <DialogContent className="p-6 md:p-7">
           <DialogHeader>
             <DialogTitle>{editingEvt ? 'Edit Event' : 'Schedule Event'}</DialogTitle>
-            <DialogDescription>Add time-blocked sessions, classes, deadlines, or reviews.</DialogDescription>
+            <DialogDescription>
+              {editingEvt?.googleEventId
+                ? 'Synced with Google Calendar. Save edits locally and sync to update remotely.'
+                : 'Add time-blocked sessions, classes, deadlines, or reviews.'}
+            </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3 mt-3">
@@ -1821,12 +2240,12 @@ export function WorkView({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <Label htmlFor="evt-date">Date</Label>
                 <Input id="evt-date" type="date" value={eDate} onChange={(e) => setEDate(e.target.value)} className="mt-1" />
               </div>
-              <div className="grid grid-cols-2 gap-1.5 items-end">
+              <div className="grid grid-cols-2 gap-2 items-end">
                 <TactileSelect
                   value={eKind}
                   onValueChange={(next) => setEKind(next as CalendarEventKind)}
@@ -1924,27 +2343,45 @@ export function WorkView({
             />
           </div>
 
-          <DialogFooter className="mt-5">
-            {editingEvt ? (
-              <Button
-                variant="destructiveOutline"
-                disabled={eventDeleting || eventSaving}
-                onClick={async () => {
-                  if (eventDeleting || eventSaving) return;
-                  setEventDeleting(true);
-                  try {
-                    const ok = await onDeleteEvent(editingEvt.id);
-                    if (ok) setEvtModalOpen(false);
-                  } finally {
-                    setEventDeleting(false);
-                  }
-                }}
-              >
-                {eventDeleting ? 'Deleting…' : 'Delete'}
-              </Button>
-            ) : (
-              <span />
-            )}
+          <DialogFooter className="mt-5 flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {editingEvt && (
+                <Button
+                  variant="destructiveOutline"
+                  disabled={eventDeleting || eventSaving}
+                  onClick={async () => {
+                    if (eventDeleting || eventSaving) return;
+                    setEventDeleting(true);
+                    try {
+                      const ok = await onDeleteEvent(editingEvt.id);
+                      if (ok) setEvtModalOpen(false);
+                    } finally {
+                      setEventDeleting(false);
+                    }
+                  }}
+                >
+                  {eventDeleting ? 'Deleting…' : 'Delete'}
+                </Button>
+              )}
+              {eTitle.trim() && (
+                <a
+                  href={buildGoogleCalendarUrl({
+                    title: eTitle.trim(),
+                    date: eDate,
+                    allDay: eAllDay,
+                    startTime: eStart,
+                    endTime: eEnd,
+                    notes: eNotes.trim(),
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-rule bg-canvas text-xs font-medium text-ink-secondary hover:text-ink hover:border-rule-strong transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Google Calendar
+                </a>
+              )}
+            </div>
             <div className="flex gap-2">
               <Button variant="ghost" onClick={() => setEvtModalOpen(false)} disabled={eventSaving || eventDeleting}>
                 Cancel
@@ -1953,6 +2390,174 @@ export function WorkView({
                 {eventSaving ? 'Saving…' : editingEvt ? 'Save Event' : 'Create Event'}
               </Button>
             </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Task Details Modal */}
+      <Dialog
+        open={Boolean(editingDetailsTask)}
+        onOpenChange={(open) => {
+          if (!open && !tEditSaving) setEditingDetailsTask(null);
+        }}
+      >
+        <DialogContent className="p-6 md:p-7">
+          <DialogHeader>
+            <DialogTitle>Edit Task</DialogTitle>
+            <DialogDescription>Refine scheduling, priority, repeat rhythm, or context notes.</DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 mt-3">
+            <div>
+              <Label htmlFor="edit-task-title">Title</Label>
+              <Input
+                id="edit-task-title"
+                value={tEditTitle}
+                onChange={(e) => setTEditTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleSaveTaskDetails();
+                }}
+                className="mt-1"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="edit-task-due">Due Date</Label>
+                  <button
+                    type="button"
+                    onClick={() => setTEditDueDate(todayIso)}
+                    className="text-[11px] font-medium text-ink-muted hover:text-ink transition-colors cursor-pointer"
+                  >
+                    Set Today
+                  </button>
+                </div>
+                <Input
+                  id="edit-task-due"
+                  type="date"
+                  value={tEditDueDate}
+                  onChange={(e) => setTEditDueDate(e.target.value)}
+                  className="mt-1"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 items-end">
+                <div>
+                  <Label className="block mb-1">Priority</Label>
+                  <TactileSelect
+                    value={tEditPriority}
+                    onValueChange={(next) => setTEditPriority(next as TaskPriority)}
+                    ariaLabel="Edit task priority"
+                    options={[
+                      { value: 'now', label: 'Now' },
+                      { value: 'high', label: 'High' },
+                      { value: 'normal', label: 'Normal' },
+                      { value: 'quick', label: 'Quick' },
+                    ]}
+                  />
+                </div>
+                <div>
+                  <Label className="block mb-1">Domain</Label>
+                  <TactileSelect
+                    value={tEditDomain}
+                    onValueChange={(next) => setTEditDomain(next as DomainType)}
+                    ariaLabel="Edit task domain"
+                    options={[
+                      { value: 'life', label: 'Life' },
+                      { value: 'student', label: 'Academics' },
+                      { value: 'agency', label: 'Agency' },
+                    ]}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <TactileSelect
+                value={tEditRecurrence}
+                onValueChange={(next) => setTEditRecurrence(next as TaskRecurrence)}
+                ariaLabel="Edit task repeat cadence"
+                options={TASK_RECURRENCE_OPTIONS.map((opt) => ({
+                  value: opt.id,
+                  label: opt.id === 'none' ? 'No repeat' : `Repeats ${opt.shortLabel}`,
+                }))}
+              />
+              <TactileSelect
+                value={tEditProjectId}
+                onValueChange={setTEditProjectId}
+                ariaLabel="Edit linked project"
+                options={[
+                  { value: '', label: 'No project' },
+                  ...projects.map((p) => ({ value: p.id, label: p.title })),
+                ]}
+              />
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
+              <div className="grid grid-cols-4 sm:flex items-center gap-1.5">
+                {RHYTHM_ANCHOR_OPTIONS.map((opt) => {
+                  const active = tEditAnchor === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setTEditAnchor(opt.id)}
+                      aria-pressed={active}
+                      className={cn(
+                        'min-h-[34px] px-2 rounded-md border text-[11px] font-medium transition-colors cursor-pointer text-center',
+                        active
+                          ? 'bg-accent text-accent-ink border-accent'
+                          : 'bg-canvas text-ink-secondary border-rule hover:text-ink hover:border-rule-strong'
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={tEditIsExam}
+                onClick={() => setTEditIsExam((v) => !v)}
+                className="inline-flex items-center gap-2 min-h-[34px] text-xs font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+              >
+                <span
+                  className={cn(
+                    'w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors',
+                    tEditIsExam
+                      ? 'bg-accent border-accent text-accent-ink'
+                      : 'bg-canvas border-rule-strong'
+                  )}
+                >
+                  <AnimatedCheck checked={tEditIsExam} className="w-2.5 h-2.5" />
+                </span>
+                Mark as Exam
+              </button>
+            </div>
+
+            <div>
+              <Label htmlFor="edit-task-notes">Notes</Label>
+              <Textarea
+                id="edit-task-notes"
+                value={tEditNotes}
+                onChange={(e) => setTEditNotes(e.target.value)}
+                placeholder="Context, links, or next detail…"
+                rows={3}
+                className="mt-1"
+              />
+            </div>
+          </div>
+
+          <DialogFooter className="mt-5">
+            <Button variant="ghost" onClick={() => setEditingDetailsTask(null)} disabled={tEditSaving}>
+              Cancel
+            </Button>
+            <Button onClick={() => void handleSaveTaskDetails()} disabled={!tEditTitle.trim() || tEditSaving}>
+              {tEditSaving ? 'Saving…' : 'Save Changes'}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

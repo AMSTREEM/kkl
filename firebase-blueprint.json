@@ -21,18 +21,35 @@
         "focusMode": { "type": "string", "enum": ["simple", "full"] },
         "onboardingCompleted": { "type": "boolean" },
         "onboardingStepId": { "type": "string", "maxLength": 64 },
-        "onboardingCompletedSteps": { "type": "array" }
+        "onboardingCompletedSteps": { "type": "array" },
+        "environmentConfigJson": { "type": "string", "maxLength": 4000 }
       },
       "required": ["ownerId", "displayName", "theme", "currencyCode", "gpaScale", "studyStreak", "weeklyResetDoneIds", "enabledModules"]
     },
-    "Task": { "title": "Task", "type": "object", "required": ["id", "ownerId", "title", "domain", "status", "priority", "dueDate", "areaId", "isExam"] },
+    "Task": {
+      "title": "Task",
+      "type": "object",
+      "properties": {
+        "recurrence": { "type": "string", "enum": ["none", "daily", "weekdays", "weekly", "monthly"] }
+      },
+      "required": ["id", "ownerId", "title", "domain", "status", "priority", "dueDate", "areaId", "isExam"]
+    },
     "Habit": { "title": "Habit", "type": "object", "required": ["id", "ownerId", "title", "category", "polarity", "targetDaysPerMonth", "completedDates"] },
     "ProjectOrGoal": { "title": "ProjectOrGoal", "type": "object", "required": ["id", "ownerId", "kind", "title", "domain", "areaId", "quarter", "status", "actionSteps", "dueDate"] },
     "Course": { "title": "Course", "type": "object", "required": ["id", "ownerId", "code", "name", "instructor", "schedule", "credits", "gradePoints", "letterGrade", "semester"] },
     "Client": { "title": "Client", "type": "object", "required": ["id", "ownerId", "name", "company", "serviceType", "stage", "monthlyValue", "nextAction", "nextActionDate"] },
     "FinanceEntry": { "title": "FinanceEntry", "type": "object", "required": ["id", "ownerId", "entryType", "title", "amount", "txType", "category", "accountName", "date"] },
     "VaultEntry": { "title": "VaultEntry", "type": "object", "required": ["id", "ownerId", "kind", "title", "body", "topic", "areaId", "favorite", "status", "createdDate"] },
-    "CalendarEvent": { "title": "CalendarEvent", "type": "object", "required": ["id", "ownerId", "title", "notes", "kind", "domain", "date", "allDay", "startTime", "endTime"] }
+    "CalendarEvent": {
+      "title": "CalendarEvent",
+      "type": "object",
+      "properties": {
+        "googleEventId": { "type": "string", "maxLength": 160 },
+        "syncSource": { "type": "string", "enum": ["forma", "google"] },
+        "googleUpdatedAt": { "type": "string", "maxLength": 48 }
+      },
+      "required": ["id", "ownerId", "title", "notes", "kind", "domain", "date", "allDay", "startTime", "endTime"]
+    }
   },
   "firestore": {
     "/users/{userId}": { "schema": "UserProfile", "description": "User workspace preferences" },

@@ -59,6 +59,9 @@ export function AuthModal({
                 <span className="font-display text-sm font-semibold tracking-[0.06em]">
                   FORMA
                 </span>
+                <span className="font-mono text-[10px] text-ink-muted tracking-[0.08em] uppercase">
+                  by Amstreem
+                </span>
               </div>
               <button
                 type="button"

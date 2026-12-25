@@ -13,11 +13,12 @@ import {
   StudentCourse,
   TaskItem,
   TaskPriority,
+  TaskRecurrence,
   VaultEntry,
   WorkspaceView,
 } from '../../types/os';
 import { isCapabilityEnabled } from '../../core/environment';
-import { toLocalIsoDate } from '../../core/osEngine';
+import { TASK_RECURRENCE_OPTIONS, toLocalIsoDate } from '../../core/osEngine';
 import {
   CaptureKind,
   getCaptureKindLabel,
@@ -83,6 +84,7 @@ export function UnifiedCaptureDialog({
   const [date, setDate] = useState(todayIso);
   const [domain, setDomain] = useState<DomainType>('life');
   const [priority, setPriority] = useState<TaskPriority>('normal');
+  const [recurrence, setRecurrence] = useState<TaskRecurrence>('none');
   const [amount, setAmount] = useState('');
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -107,6 +109,7 @@ export function UnifiedCaptureDialog({
           status: 'todo',
           priority,
           dueDate: date,
+          recurrence,
           areaId: domain === 'agency' ? 'business_agency' : domain === 'student' ? 'studies' : 'personal_dev',
           isExam: false,
           notes: meta.trim(),
@@ -179,6 +182,7 @@ export function UnifiedCaptureDialog({
       setTitle('');
       setMeta('');
       setAmount('');
+      setRecurrence('none');
       setDetailsOpen(false);
       setSaveError(null);
       setDate(toLocalIsoDate());
@@ -310,6 +314,17 @@ export function UnifiedCaptureDialog({
                   )}
                 </div>
               )}
+              {kind === 'task' && (
+                <TactileSelect
+                  value={recurrence}
+                  onValueChange={(next) => setRecurrence(next as TaskRecurrence)}
+                  ariaLabel="Repeat cadence"
+                  options={TASK_RECURRENCE_OPTIONS.map((opt) => ({
+                    value: opt.id,
+                    label: opt.id === 'none' ? 'Does not repeat' : `Repeats ${opt.shortLabel}`,
+                  }))}
+                />
+              )}
             </div>
           )}
         </div>
@@ -384,7 +399,7 @@ export function CommandPaletteDialog({
   enabledModules?: OptionalModuleId[];
   environmentConfig?: EnvironmentConfig;
   simpleMode?: boolean;
-  onOpenAi?: () => void;
+  onOpenAi?: (initialPrompt?: string) => void;
   onOpenArchitect?: () => void;
   tasks: TaskItem[];
   projects: ProjectOrGoal[];
@@ -396,6 +411,7 @@ export function CommandPaletteDialog({
   events: OsCalendarEvent[];
 }) {
   const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
 
   const results = useMemo(() => {
     interface PaletteResultItem {
@@ -416,7 +432,7 @@ export function CommandPaletteDialog({
         id: 'action-ai',
         title: 'Ask FORMA AI',
         subtitle: 'Help planning, sorting, or organising',
-        action: onOpenAi,
+        action: () => onOpenAi(query.trim() && !'forma ai assistant ask help'.includes(q) ? query.trim() : undefined),
         ai: true,
       });
     }
@@ -476,6 +492,38 @@ export function CommandPaletteDialog({
   ]);
 
   const trimmedQuery = query.trim();
+  const hasCaptureAction = trimmedQuery.length > 0 && Boolean(onQuickCaptureInbox);
+  const hasAiAction = trimmedQuery.length > 0 && Boolean(onOpenAi);
+  const totalCount = results.length + (hasCaptureAction ? 1 : 0) + (hasAiAction ? 1 : 0);
+  const highlightedIndex = totalCount > 0 ? Math.min(activeIndex, totalCount - 1) : -1;
+
+  const executeEntryAtIndex = (idx: number) => {
+    if (idx < 0 || idx >= totalCount) return;
+    if (idx < results.length) {
+      const r = results[idx];
+      if (r.action) r.action();
+      else if (r.view && r.recordId && onOpenRecord) onOpenRecord(r.view, r.recordId);
+      else if (r.view) onNavigate(r.view);
+      setQuery('');
+      setActiveIndex(0);
+      onClose();
+      return;
+    }
+    const offset = idx - results.length;
+    if (offset === 0 && hasCaptureAction && onQuickCaptureInbox) {
+      void onQuickCaptureInbox(trimmedQuery);
+      setQuery('');
+      setActiveIndex(0);
+      onClose();
+      return;
+    }
+    if (hasAiAction && onOpenAi) {
+      onOpenAi(trimmedQuery);
+      setQuery('');
+      setActiveIndex(0);
+      onClose();
+    }
+  };
 
   return (
     <Dialog
@@ -483,6 +531,7 @@ export function CommandPaletteDialog({
       onOpenChange={(next) => {
         if (!next) {
           setQuery('');
+          setActiveIndex(0);
           onClose();
         }
       }}
@@ -496,11 +545,32 @@ export function CommandPaletteDialog({
           <Search className="w-4 h-4 text-ink-muted shrink-0" />
           <input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActiveIndex(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                if (totalCount === 0) return;
+                e.preventDefault();
+                setActiveIndex((highlightedIndex + 1) % totalCount);
+              } else if (e.key === 'ArrowUp') {
+                if (totalCount === 0) return;
+                e.preventDefault();
+                setActiveIndex((highlightedIndex - 1 + totalCount) % totalCount);
+              } else if (e.key === 'Enter' && highlightedIndex >= 0) {
+                e.preventDefault();
+                executeEntryAtIndex(highlightedIndex);
+              }
+            }}
             placeholder="Search notes, tasks, people, events, or jump to a view…"
             className="flex-1 bg-transparent text-sm text-ink placeholder:text-ink-muted focus:outline-none focus-visible:outline-none"
             autoFocus
+            aria-label="Search workspace"
           />
+          <span className="hidden sm:inline font-mono text-[10px] text-ink-muted shrink-0">
+            ↑↓ · Enter
+          </span>
         </div>
         <div className="mt-2 max-h-80 overflow-y-auto forma-scroll space-y-1">
           {results.length === 0 ? (
@@ -508,42 +578,43 @@ export function CommandPaletteDialog({
               <p className="text-xs text-ink-muted">No saved items match &ldquo;{trimmedQuery}&rdquo;.</p>
             </div>
           ) : (
-            results.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => {
-                  if (r.action) r.action();
-                  else if (r.view && r.recordId && onOpenRecord) onOpenRecord(r.view, r.recordId);
-                  else if (r.view) onNavigate(r.view);
-                  setQuery('');
-                  onClose();
-                }}
-                className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 min-h-[44px] rounded-2xl text-left hover:bg-canvas transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  {r.ai && <Sparkles className="w-3.5 h-3.5 text-ink shrink-0" />}
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-ink truncate">{r.title}</p>
-                    <p className="font-mono text-[10px] uppercase text-ink-muted truncate">{r.subtitle}</p>
+            results.map((r, idx) => {
+              const active = idx === highlightedIndex;
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  onClick={() => executeEntryAtIndex(idx)}
+                  className={cn(
+                    'w-full flex items-center justify-between gap-3 px-3.5 py-2.5 min-h-[44px] rounded-2xl text-left transition-colors cursor-pointer',
+                    active ? 'bg-canvas ring-1 ring-rule-strong' : 'hover:bg-canvas'
+                  )}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {r.ai && <Sparkles className="w-3.5 h-3.5 text-ink shrink-0" />}
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-ink truncate">{r.title}</p>
+                      <p className="font-mono text-[10px] uppercase text-ink-muted truncate">{r.subtitle}</p>
+                    </div>
                   </div>
-                </div>
-                <ArrowRight className="w-3.5 h-3.5 text-ink-muted shrink-0" />
-              </button>
-            ))
+                  <ArrowRight className={cn('w-3.5 h-3.5 shrink-0 transition-colors', active ? 'text-ink' : 'text-ink-muted')} />
+                </button>
+              );
+            })
           )}
 
-          {trimmedQuery.length > 0 && (onQuickCaptureInbox || onOpenAi) && (
+          {trimmedQuery.length > 0 && (hasCaptureAction || hasAiAction) && (
             <div className="pt-2 mt-2 border-t border-rule space-y-1">
-              {onQuickCaptureInbox && (
+              {hasCaptureAction && (
                 <button
                   type="button"
-                  onClick={() => {
-                    void onQuickCaptureInbox(trimmedQuery);
-                    setQuery('');
-                    onClose();
-                  }}
-                  className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 min-h-[44px] rounded-2xl text-left hover:bg-canvas transition-colors cursor-pointer"
+                  onMouseEnter={() => setActiveIndex(results.length)}
+                  onClick={() => executeEntryAtIndex(results.length)}
+                  className={cn(
+                    'w-full flex items-center justify-between gap-3 px-3.5 py-2.5 min-h-[44px] rounded-2xl text-left transition-colors cursor-pointer',
+                    highlightedIndex === results.length ? 'bg-canvas ring-1 ring-rule-strong' : 'hover:bg-canvas'
+                  )}
                 >
                   <span className="inline-flex items-center gap-2.5 text-xs font-medium text-ink truncate">
                     <Inbox className="w-3.5 h-3.5 text-ink-muted shrink-0" />
@@ -552,19 +623,21 @@ export function CommandPaletteDialog({
                   <ArrowRight className="w-3.5 h-3.5 text-ink-muted shrink-0" />
                 </button>
               )}
-              {onOpenAi && (
+              {hasAiAction && (
                 <button
                   type="button"
-                  onClick={() => {
-                    onOpenAi();
-                    setQuery('');
-                    onClose();
-                  }}
-                  className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 min-h-[44px] rounded-2xl text-left hover:bg-canvas transition-colors cursor-pointer"
+                  onMouseEnter={() => setActiveIndex(results.length + (hasCaptureAction ? 1 : 0))}
+                  onClick={() => executeEntryAtIndex(results.length + (hasCaptureAction ? 1 : 0))}
+                  className={cn(
+                    'w-full flex items-center justify-between gap-3 px-3.5 py-2.5 min-h-[44px] rounded-2xl text-left transition-colors cursor-pointer',
+                    highlightedIndex === results.length + (hasCaptureAction ? 1 : 0)
+                      ? 'bg-canvas ring-1 ring-rule-strong'
+                      : 'hover:bg-canvas'
+                  )}
                 >
                   <span className="inline-flex items-center gap-2.5 text-xs font-medium text-ink truncate">
                     <Sparkles className="w-3.5 h-3.5 text-ink-muted shrink-0" />
-                    Ask FORMA AI for help
+                    Ask FORMA AI about &ldquo;{trimmedQuery}&rdquo;
                   </span>
                   <ArrowRight className="w-3.5 h-3.5 text-ink-muted shrink-0" />
                 </button>

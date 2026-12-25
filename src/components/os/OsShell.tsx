@@ -16,6 +16,7 @@ import {
   Plus,
   Search,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -35,6 +36,7 @@ import { isWeekendDate } from '../../core/reviewAnalytics';
 import { FormaMark } from '../FormaMark';
 import { MOTION_SPRING, ScrollProgressRail } from '../MotionPrimitives';
 import { SaveStateBadge } from './SaveStateBadge';
+import { OfflineIndicator, PWAInstallButton } from './PwaControls';
 import { cn } from '../../lib/utils';
 
 interface OsShellProps {
@@ -58,6 +60,8 @@ interface OsShellProps {
   mode: 'preview' | 'cloud';
   failedCount: number;
   inboxCount: number;
+  isPro?: boolean;
+  onOpenBilling?: () => void;
   children: React.ReactNode;
 }
 
@@ -138,6 +142,8 @@ export function OsShell({
   mode,
   failedCount,
   inboxCount,
+  isPro = false,
+  onOpenBilling,
   children,
 }: OsShellProps) {
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
@@ -190,6 +196,28 @@ export function OsShell({
       });
     }
 
+    // Calm default if user hasn't picked focus areas yet: Today + Work (+ Habits when enabled)
+    if (dynamicTabs.length === 0) {
+      seenViews.add('tasks');
+      dynamicTabs.push({
+        id: 'default-work',
+        label: 'Work',
+        view: 'tasks',
+        icon: CheckSquare,
+        matchViews: ['tasks', 'projects', 'calendar'],
+      });
+      if (isCapabilityEnabled(environmentConfig, 'habits')) {
+        seenViews.add('habits');
+        dynamicTabs.push({
+          id: 'default-habits',
+          label: 'Habits',
+          view: 'habits',
+          icon: Activity,
+          matchViews: ['habits'],
+        });
+      }
+    }
+
     // Surface dedicated Gym tab when Gym & Training is enabled and there is room in the calm 3-tab cap
     if (
       isCapabilityEnabled(environmentConfig, 'health') &&
@@ -204,35 +232,6 @@ export function OsShell({
         icon: Dumbbell,
         matchViews: ['health'],
       });
-    }
-
-    // Calm default if user hasn't picked focus areas yet: Today + Work + Habits
-    if (dynamicTabs.length === 0) {
-      dynamicTabs.push({
-        id: 'default-work',
-        label: 'Work',
-        view: 'tasks',
-        icon: CheckSquare,
-        matchViews: ['tasks', 'projects', 'calendar'],
-      });
-      if (isCapabilityEnabled(environmentConfig, 'habits')) {
-        dynamicTabs.push({
-          id: 'default-habits',
-          label: 'Habits',
-          view: 'habits',
-          icon: Activity,
-          matchViews: ['habits'],
-        });
-      }
-      if (isCapabilityEnabled(environmentConfig, 'health')) {
-        dynamicTabs.push({
-          id: 'default-gym',
-          label: 'Gym',
-          view: 'health',
-          icon: Dumbbell,
-          matchViews: ['health'],
-        });
-      }
     }
 
     return [todayTab, ...dynamicTabs];
@@ -300,6 +299,9 @@ export function OsShell({
     };
   }, [mobileSheetOpen, moreMenuOpen]);
 
+  const moreActive =
+    activeView === 'settings' || extraEnabledLinks.some((m) => m.view === activeView);
+
   const mobileColsClass =
     primaryNavItems.length === 2
       ? 'grid-cols-3'
@@ -308,25 +310,31 @@ export function OsShell({
       : 'grid-cols-5';
 
   return (
-    <div className="min-h-screen forma-dot-canvas text-ink overflow-x-clip flex flex-col">
+    <div className="min-h-screen bg-canvas text-ink overflow-x-clip flex flex-col">
       <ScrollProgressRail />
 
-      {/* Calm Top Header: Brand · Today + 2–3 Tabs · Search / Capture / More */}
-      <header className="sticky top-0 z-40 px-2.5 sm:px-5 pt-2 sm:pt-3 pointer-events-none">
-        <div className={cn('mx-auto flex items-center justify-between gap-2', WIDTH_CLASS[readingWidth])}>
+      {/* Architectural Hairline Header: Brand · Primary Tabs · Search / Capture / More */}
+      <header className="sticky top-0 z-40 h-14 border-b border-rule bg-surface/88 backdrop-blur-md">
+        <div
+          className={cn(
+            'mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4',
+            WIDTH_CLASS[readingWidth]
+          )}
+        >
           {/* Left: Brand + Sync Status */}
-          <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-3 shrink-0 min-w-0">
             <button
               type="button"
               onClick={onGoLanding}
-              className="h-10 px-3.5 rounded-full bg-surface/92 backdrop-blur-md border border-rule forma-float-shadow flex items-center gap-2 text-ink whitespace-nowrap cursor-pointer hover:bg-surface transition-colors duration-150"
+              className="h-9 flex items-center gap-2 text-ink whitespace-nowrap cursor-pointer hover:opacity-75 transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-md pr-1"
               aria-label="FORMA home"
             >
-              <FormaMark className="w-4 h-4 text-ink" />
-              <span className="font-display text-xs sm:text-sm font-semibold tracking-[0.06em]">
+              <FormaMark className="w-4 h-4 text-ink shrink-0" />
+              <span className="font-display text-xs sm:text-[13px] font-semibold tracking-[0.1em]">
                 FORMA
               </span>
             </button>
+            <span className="hidden md:block w-px h-4 bg-rule shrink-0" aria-hidden="true" />
             <div className="hidden md:block">
               <SaveStateBadge
                 saveState={saveState}
@@ -347,11 +355,11 @@ export function OsShell({
             )}
           </div>
 
-          {/* Center: Progressive Disclosure Tabs (Today + 2–3 Focus Areas) */}
+          {/* Center: Clean Editorial Hairline Tabs (Today + 2–3 Focus Areas) */}
           <nav
             data-tour="top-nav"
             aria-label="Primary workspace navigation"
-            className="pointer-events-auto hidden lg:flex items-center gap-1 p-1 h-11 rounded-full bg-surface/92 backdrop-blur-md border border-rule forma-float-shadow text-xs font-medium"
+            className="hidden lg:flex items-center h-full gap-1"
           >
             {primaryNavItems.map((item) => {
               const active = item.matchViews.includes(activeView);
@@ -362,22 +370,25 @@ export function OsShell({
                   onClick={() => onSelectView(item.view)}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'h-9 px-3.5 rounded-full transition-[color,background-color] duration-150 whitespace-nowrap cursor-pointer flex items-center gap-1.5',
+                    'relative h-full px-3.5 text-xs font-medium whitespace-nowrap cursor-pointer flex items-center gap-1.5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent',
                     active
-                      ? 'bg-accent text-accent-ink'
-                      : 'text-ink-secondary hover:text-ink hover:bg-canvas'
+                      ? 'text-ink'
+                      : 'text-ink-muted hover:text-ink'
                   )}
                 >
                   <span>{item.label}</span>
                   {item.view === 'inbox' && inboxCount > 3 && (
-                    <span
-                      className={cn(
-                        'px-1.5 py-0.5 rounded-full font-mono text-[10px] leading-none tabular-nums',
-                        active ? 'bg-invert-chip text-accent-ink' : 'bg-surface-muted text-ink'
-                      )}
-                    >
+                    <span className="font-mono text-[10px] leading-none tabular-nums text-ink-muted">
                       {inboxCount}
                     </span>
+                  )}
+                  {active && (
+                    <motion.span
+                      layoutId="os-nav-indicator"
+                      transition={MOTION_SPRING}
+                      aria-hidden="true"
+                      className="absolute inset-x-2.5 bottom-0 h-[1.5px] bg-ink"
+                    />
                   )}
                 </button>
               );
@@ -385,16 +396,16 @@ export function OsShell({
           </nav>
 
           {/* Right: Search, Capture & Compact More Menu */}
-          <div data-tour="top-actions" className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+          <div data-tour="top-actions" className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               data-tour="search-btn"
               onClick={onOpenSearch}
               aria-label="Search workspace"
               title="Search everything (⌘K)"
-              className="h-10 w-10 sm:w-auto sm:px-3.5 rounded-full bg-surface/92 backdrop-blur-md border border-rule forma-float-shadow text-ink-secondary hover:text-ink inline-flex items-center justify-center gap-2 transition-colors duration-150 cursor-pointer"
+              className="h-9 w-9 sm:w-auto sm:px-3 rounded-lg border border-rule bg-canvas/55 text-ink-secondary hover:text-ink hover:border-rule-strong inline-flex items-center justify-center gap-2 transition-colors duration-150 cursor-pointer"
             >
-              <Search className="w-4 h-4 shrink-0" />
+              <Search className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden xl:inline text-xs font-medium">Search</span>
               <span className="hidden xl:inline font-mono text-[10px] tracking-wider text-ink-muted">⌘K</span>
             </button>
@@ -405,9 +416,9 @@ export function OsShell({
               onClick={onOpenCapture}
               aria-label="Quick capture"
               title="Capture anything (C)"
-              className="h-10 px-3.5 sm:px-4 rounded-full bg-accent text-accent-ink forma-float-shadow hover:bg-accent-hover inline-flex items-center gap-1.5 text-xs font-medium transition-[transform,colors] duration-150 active:scale-[0.95] whitespace-nowrap cursor-pointer"
+              className="h-9 px-3 sm:px-3.5 rounded-lg bg-accent text-accent-ink hover:bg-accent-hover inline-flex items-center gap-1.5 text-xs font-medium transition-[transform,colors] duration-150 active:scale-[0.97] whitespace-nowrap cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Capture</span>
             </button>
 
@@ -421,30 +432,24 @@ export function OsShell({
                 aria-haspopup="menu"
                 aria-label="More views, settings, and modules"
                 className={cn(
-                  'relative h-10 w-10 rounded-full border forma-float-shadow inline-flex items-center justify-center transition-[transform,colors] duration-150 active:scale-[0.96] cursor-pointer',
-                  activeView === 'settings' || moreMenuOpen
+                  'h-9 w-9 rounded-lg border inline-flex items-center justify-center transition-colors duration-150 cursor-pointer',
+                  moreActive || moreMenuOpen
                     ? 'bg-accent text-accent-ink border-accent'
-                    : 'bg-surface/92 backdrop-blur-md text-ink-secondary hover:text-ink border-rule'
+                    : 'bg-surface text-ink-secondary hover:text-ink border-rule hover:border-rule-strong'
                 )}
               >
                 <MoreHorizontal className="w-4 h-4" />
-                {isWeekend && activeView !== 'reset' && !moreMenuOpen && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-surface"
-                  />
-                )}
               </button>
 
               {moreMenuOpen && (
                 <div
                   role="menu"
                   aria-label="More menu"
-                  className="forma-page-enter absolute right-0 mt-2 w-60 rounded-2xl border border-rule-strong bg-surface p-2 forma-float-shadow z-50 space-y-1"
+                  className="forma-page-enter absolute right-0 mt-2 w-60 rounded-xl border border-rule-strong bg-surface p-1.5 shadow-lg z-50 space-y-0.5"
                 >
                   {extraEnabledLinks.length > 0 && (
                     <>
-                      <p className="px-3 pt-1.5 pb-1 text-xs font-medium text-ink-muted">
+                      <p className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-ink-muted">
                         More views
                       </p>
                       <div className="max-h-[42svh] overflow-y-auto forma-scroll space-y-0.5">
@@ -460,7 +465,7 @@ export function OsShell({
                                 onSelectView(mod.view);
                               }}
                               className={cn(
-                                'w-full min-h-[40px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer',
+                                'w-full min-h-[36px] flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer',
                                 active
                                   ? 'bg-accent text-accent-ink'
                                   : 'text-ink hover:bg-canvas'
@@ -475,10 +480,10 @@ export function OsShell({
                               {mod.view === 'reset' && isWeekend && (
                                 <span
                                   className={cn(
-                                    'shrink-0 px-2 py-0.5 rounded-full font-mono text-[9px] uppercase tracking-wide',
+                                    'shrink-0 font-mono text-[10px] tracking-wide',
                                     active
-                                      ? 'bg-invert-chip text-accent-ink'
-                                      : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25'
+                                      ? 'opacity-80'
+                                      : 'text-ink-muted font-medium'
                                   )}
                                 >
                                   Weekend
@@ -499,7 +504,7 @@ export function OsShell({
                       setMoreMenuOpen(false);
                       onSelectView('settings');
                     }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
                   >
                     <Settings className="w-3.5 h-3.5 text-ink-muted shrink-0" />
                     <span>Settings &amp; Modules</span>
@@ -512,7 +517,7 @@ export function OsShell({
                       setMoreMenuOpen(false);
                       onOpenArchitect();
                     }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5 text-ink-muted shrink-0" />
                     <span>Environment Architect</span>
@@ -525,7 +530,7 @@ export function OsShell({
                       setMoreMenuOpen(false);
                       onOpenAi();
                     }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-ink-muted shrink-0" />
                     <span>FORMA AI</span>
@@ -539,7 +544,7 @@ export function OsShell({
                       setMoreMenuOpen(false);
                       onOpenGuide();
                     }}
-                    className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5">
                       <HelpCircle className="w-3.5 h-3.5 text-ink-muted shrink-0" />
@@ -547,6 +552,30 @@ export function OsShell({
                     </span>
                     <kbd className="font-mono text-[10px] text-ink-muted">?</kbd>
                   </button>
+
+                  {onOpenBilling && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onOpenBilling();
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <ShieldCheck className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                        <span>{isPro ? 'FORMA Pro Membership' : 'Upgrade to FORMA Pro'}</span>
+                      </span>
+                      {isPro && (
+                        <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+                          Active
+                        </span>
+                      )}
+                    </button>
+                  )}
+
+                  <PWAInstallButton variant="menu" onActionDone={() => setMoreMenuOpen(false)} />
 
                   <div className="my-1 border-t border-rule" />
 
@@ -557,7 +586,7 @@ export function OsShell({
                       onToggleTheme();
                       setMoreMenuOpen(false);
                     }}
-                    className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-ink hover:bg-canvas transition-colors cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5">
                       {isDark ? (
@@ -569,6 +598,10 @@ export function OsShell({
                     </span>
                     <kbd className="font-mono text-[10px] text-ink-muted">D</kbd>
                   </button>
+
+                  <div className="mt-1 pt-2 px-2.5 pb-1 border-t border-rule flex items-center justify-between text-[10px] font-mono text-ink-muted">
+                    <span>FORMA by Amstreem</span>
+                  </div>
                 </div>
               )}
             </div>
@@ -577,7 +610,7 @@ export function OsShell({
               type="button"
               onClick={() => setMobileSheetOpen(true)}
               aria-label="Open menu and settings"
-              className="lg:hidden h-10 w-10 rounded-full bg-surface/92 backdrop-blur-md border border-rule forma-float-shadow text-ink inline-flex items-center justify-center cursor-pointer"
+              className="lg:hidden h-9 w-9 rounded-lg bg-surface border border-rule text-ink inline-flex items-center justify-center cursor-pointer hover:border-rule-strong transition-colors"
             >
               <Menu className="w-4 h-4" />
             </button>
@@ -588,7 +621,7 @@ export function OsShell({
       {/* Main Content with Generous Safe-Area Bottom Clearance */}
       <main
         className={cn(
-          'w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-32 pb-[calc(8rem+env(safe-area-inset-bottom))] flex-1 min-w-0',
+          'w-full mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-32 pb-[calc(8rem+env(safe-area-inset-bottom))] flex-1 min-w-0',
           WIDTH_CLASS[readingWidth]
         )}
       >
@@ -601,7 +634,7 @@ export function OsShell({
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
           aria-label="Return to top"
-          className="forma-page-enter fixed right-4 bottom-24 lg:right-6 lg:bottom-8 z-30 h-10 w-10 rounded-full bg-surface/92 backdrop-blur-md border border-rule-strong text-ink inline-flex items-center justify-center forma-float-shadow hover:bg-canvas transition-colors duration-150 active:scale-[0.94] cursor-pointer"
+          className="forma-page-enter hidden md:inline-flex fixed right-4 bottom-24 lg:right-6 lg:bottom-8 z-30 h-9 w-9 rounded-lg bg-surface/95 backdrop-blur-sm border border-rule-strong text-ink items-center justify-center hover:bg-canvas transition-colors duration-150 active:scale-[0.96] cursor-pointer"
         >
           <ArrowUp className="w-4 h-4" />
         </button>
@@ -610,7 +643,7 @@ export function OsShell({
       {/* Mobile Bottom Navigation mirroring Today + 2–3 Focus Areas + More */}
       <nav
         aria-label="Mobile primary navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-surface/92 backdrop-blur-md border-t border-rule pb-[env(safe-area-inset-bottom)]"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-surface/94 backdrop-blur-md border-t border-rule pb-[env(safe-area-inset-bottom)]"
       >
         <div className={cn('grid h-14 max-w-lg mx-auto px-0.5', mobileColsClass)}>
           {primaryNavItems.map((item) => {
@@ -622,7 +655,7 @@ export function OsShell({
                 type="button"
                 onClick={() => onSelectView(item.view)}
                 className={cn(
-                  'relative flex flex-col items-center justify-center gap-1 min-h-[46px] rounded-2xl mx-0.5 my-1 transition-colors cursor-pointer',
+                  'relative flex flex-col items-center justify-center gap-1 min-h-[46px] transition-colors cursor-pointer',
                   active ? 'text-ink' : 'text-ink-muted hover:text-ink-secondary'
                 )}
                 aria-current={active ? 'page' : undefined}
@@ -630,7 +663,7 @@ export function OsShell({
                 {active && (
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-3 top-0.5 h-0.5 rounded-full bg-accent"
+                    className="absolute inset-x-3 top-0 h-[1.5px] bg-ink"
                   />
                 )}
                 <span className="relative">
@@ -652,22 +685,22 @@ export function OsShell({
             type="button"
             onClick={() => setMobileSheetOpen(true)}
             className={cn(
-              'relative flex flex-col items-center justify-center gap-1 min-h-[46px] rounded-2xl mx-0.5 my-1 transition-colors cursor-pointer',
-              mobileSheetOpen || activeView === 'settings'
+              'relative flex flex-col items-center justify-center gap-1 min-h-[46px] transition-colors cursor-pointer',
+              mobileSheetOpen || moreActive
                 ? 'text-ink'
                 : 'text-ink-muted hover:text-ink-secondary'
             )}
           >
+            {moreActive && !mobileSheetOpen && (
+              <span
+                aria-hidden="true"
+                className="absolute inset-x-3 top-0 h-[1.5px] bg-ink"
+              />
+            )}
             <span className="relative">
               <MoreHorizontal className="w-[18px] h-[18px]" />
-              {isWeekend && activeView !== 'reset' && (
-                <span
-                  aria-hidden="true"
-                  className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-surface"
-                />
-              )}
             </span>
-            <span className="text-[10px] leading-none font-medium">More</span>
+            <span className={cn('text-[10px] leading-none', moreActive || mobileSheetOpen ? 'font-semibold' : 'font-medium')}>More</span>
           </button>
         </div>
       </nav>
@@ -691,7 +724,7 @@ export function OsShell({
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
               transition={MOTION_SPRING}
-              className="lg:hidden fixed inset-x-0 bottom-0 z-[60] rounded-t-[24px] bg-surface border-t border-rule-strong p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4 max-h-[82svh] overflow-y-auto forma-scroll"
+              className="lg:hidden fixed inset-x-0 bottom-0 z-[60] rounded-t-2xl bg-surface border-t border-rule-strong p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4 max-h-[82svh] overflow-y-auto forma-scroll"
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -702,7 +735,7 @@ export function OsShell({
                   type="button"
                   onClick={() => setMobileSheetOpen(false)}
                   aria-label="Close menu"
-                  className="h-11 w-11 rounded-full bg-canvas text-ink inline-flex items-center justify-center cursor-pointer"
+                  className="h-9 w-9 rounded-lg bg-canvas border border-rule text-ink inline-flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -721,7 +754,7 @@ export function OsShell({
                 <button
                   type="button"
                   onClick={onToggleTheme}
-                  className="min-h-[44px] px-3.5 rounded-xl bg-canvas border border-rule text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[38px] px-3 rounded-lg bg-canvas border border-rule text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                   {isDark ? 'Light mode' : 'Dark mode'}
@@ -746,7 +779,7 @@ export function OsShell({
                               onSelectView(mod.view);
                             }}
                             className={cn(
-                              'min-h-[44px] px-3 py-2 rounded-xl border text-left text-xs font-medium transition-colors cursor-pointer flex items-center justify-between gap-1.5',
+                              'min-h-[42px] px-3 py-2 rounded-lg border text-left text-xs font-medium transition-colors cursor-pointer flex items-center justify-between gap-1.5',
                               active
                                 ? 'bg-accent text-accent-ink border-accent'
                                 : 'bg-canvas text-ink border-rule hover:border-rule-strong'
@@ -755,12 +788,13 @@ export function OsShell({
                             <span className="truncate">{mod.label}</span>
                             {mod.view === 'reset' && isWeekend && (
                               <span
-                                aria-hidden="true"
                                 className={cn(
-                                  'w-2 h-2 rounded-full shrink-0',
-                                  active ? 'bg-accent-ink' : 'bg-amber-500'
+                                  'shrink-0 font-mono text-[10px]',
+                                  active ? 'opacity-80' : 'text-ink-muted font-medium'
                                 )}
-                              />
+                              >
+                                Weekend
+                              </span>
                             )}
                           </button>
                         );
@@ -821,11 +855,44 @@ export function OsShell({
                     Shortcuts
                   </button>
                 </div>
+
+                {onOpenBilling && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileSheetOpen(false);
+                      onOpenBilling();
+                    }}
+                    className="w-full flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl bg-canvas border border-rule text-xs font-medium text-ink min-h-[48px] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <ShieldCheck className="w-4 h-4 text-ink-muted shrink-0" />
+                      <span>{isPro ? 'FORMA Pro Membership' : 'Upgrade to FORMA Pro'}</span>
+                    </span>
+                    {isPro && (
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+                        Active
+                      </span>
+                    )}
+                  </button>
+                )}
+
+                <PWAInstallButton
+                  variant="settings"
+                  className="w-full min-h-[44px] rounded-xl"
+                  onActionDone={() => setMobileSheetOpen(false)}
+                />
+
+                <p className="pt-2 text-center font-mono text-[10px] text-ink-muted">
+                  FORMA by Amstreem · forma.amstreem.com
+                </p>
               </div>
             </motion.div>
           </>
         )}
       </AnimatePresence>
+
+      <OfflineIndicator />
     </div>
   );
 }

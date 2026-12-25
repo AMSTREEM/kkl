@@ -109,7 +109,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'title', 'domain', 'status', 'priority',
-          'dueDate', 'dueTime', 'areaId', 'projectId', 'courseId', 'clientId',
+          'dueDate', 'dueTime', 'recurrence', 'areaId', 'projectId', 'courseId', 'clientId',
           'isExam', 'notes', 'createdAt', 'updatedAt'
         ])
         && data.id == taskId && isValidId(data.id)
@@ -120,6 +120,7 @@ service cloud.firestore {
         && data.priority in ['now', 'high', 'normal', 'quick']
         && isOptionalIsoDate(data.dueDate)
         && (!('dueTime' in data) || isOptionalTimeHHMM(data.dueTime))
+        && (!('recurrence' in data) || data.recurrence in ['none', 'daily', 'weekdays', 'weekly', 'monthly'])
         && isValidBoundedString(data.areaId, 1, 64)
         && isValidOptionalString(data, 'projectId', 128)
         && isValidOptionalString(data, 'courseId', 128)
@@ -299,7 +300,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerId', 'title', 'notes', 'kind', 'domain',
           'date', 'allDay', 'startTime', 'endTime', 'projectId', 'courseId',
-          'clientId', 'createdAt', 'updatedAt'
+          'clientId', 'googleEventId', 'syncSource', 'googleUpdatedAt',
+          'createdAt', 'updatedAt'
         ])
         && data.id == eventId && isValidId(data.id)
         && data.ownerId == userId
@@ -316,6 +318,9 @@ service cloud.firestore {
         && isValidOptionalString(data, 'projectId', 128)
         && isValidOptionalString(data, 'courseId', 128)
         && isValidOptionalString(data, 'clientId', 128)
+        && isValidOptionalString(data, 'googleEventId', 160)
+        && (!('syncSource' in data) || data.syncSource in ['forma', 'google'])
+        && isValidOptionalString(data, 'googleUpdatedAt', 48)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -332,8 +337,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId) && isVerifiedOwner(userId)
         && isValidUserProfile(incoming(), userId)
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
+        && (!('ownerId' in existing()) || incoming().ownerId == existing().ownerId)
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(userId) && isVerifiedOwner(userId);
 

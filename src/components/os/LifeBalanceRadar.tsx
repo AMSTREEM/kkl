@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
+import { animate, stagger } from 'animejs';
+import { ANIME_EASE, prefersReducedMotion, useAnimeSvgDraw } from '../../lib/animeMotion';
 
 export interface LifeBalanceDatum {
   area: string;
@@ -29,7 +31,32 @@ function shortAreaLabel(label: string): string {
 
 export function LifeBalanceRadar({ data }: { data: LifeBalanceDatum[] }) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const polygonRef = useRef<SVGPolygonElement>(null);
   const count = data.length;
+
+  useAnimeSvgDraw(polygonRef, [count], {
+    duration: 680,
+    delay: 60,
+    ease: ANIME_EASE.outExpo,
+  });
+
+  useEffect(() => {
+    const svgEl = svgRef.current;
+    if (!svgEl || prefersReducedMotion() || count === 0) return;
+    const dots = Array.from(svgEl.querySelectorAll<SVGGElement>('[data-radar-vertex]'));
+    if (!dots.length) return;
+    const anim = animate(dots, {
+      opacity: [0, 1],
+      duration: 320,
+      delay: stagger(35, { start: 180 }),
+      ease: ANIME_EASE.outQuart,
+    });
+    return () => {
+      anim.cancel();
+    };
+  }, [count]);
+
   if (count === 0) return null;
 
   const angleStep = (Math.PI * 2) / count;
@@ -64,6 +91,7 @@ export function LifeBalanceRadar({ data }: { data: LifeBalanceDatum[] }) {
   return (
     <div className="relative w-full h-[228px] select-none" data-testid="overview-area-radar">
       <svg
+        ref={svgRef}
         viewBox="0 0 360 228"
         className="w-full h-full overflow-visible"
         role="img"
@@ -119,7 +147,8 @@ export function LifeBalanceRadar({ data }: { data: LifeBalanceDatum[] }) {
 
         {/* Smoothly animated score polygon */}
         <motion.polygon
-          initial={{ opacity: 0, scale: 0.92 }}
+          ref={polygonRef}
+          initial={{ opacity: 0, scale: 0.94 }}
           animate={{ points: polygonPoints, opacity: 1, scale: 1 }}
           transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
           style={{ transformOrigin: `${CX}px ${CY}px` }}
@@ -136,6 +165,7 @@ export function LifeBalanceRadar({ data }: { data: LifeBalanceDatum[] }) {
           return (
             <g
               key={`${p.area}-pt`}
+              data-radar-vertex=""
               tabIndex={0}
               role="button"
               aria-label={`${p.area}: ${p.score} percent`}

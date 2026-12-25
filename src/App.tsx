@@ -36,16 +36,20 @@ import {
   writeGymState,
 } from './core/gymTraining';
 import {
-  buildSeededTemplates,
   isLightDayActive,
   recordWorkspaceVisit,
   resolveRhythmTimeWindow,
   shouldShowFreshStart,
 } from './core/lifeProfile';
+import { buildAiContextSummary, executeAiAction } from './lib/aiActionRunner';
+import { seedStarterTemplatesForProfile } from './lib/starterTemplates';
 import {
+  clearLandingCustomTask,
+  clearLandingSeed,
   loadPreviewOsWorkspace,
   readDismissedRhythmKey,
   readHandledMissedHabitIds,
+  readLandingSeed,
   readMissedDismissedIso,
   writeDismissedRhythmKey,
   writeHandledMissedHabitIds,
@@ -78,7 +82,21 @@ import {
 } from './core/todayMomentum';
 import { isHabitMilestoneCount, pickFeedbackMessage } from './core/feedback';
 import { computeHabitStreak } from './core/osEngine';
+import {
+  dispatchMorningNudge,
+  readMorningNudgePrefs,
+  shouldTriggerMorningNudge,
+  writeMorningNudgePrefs,
+} from './lib/morningNudge';
+import {
+  BillingConfigResponse,
+  BillingStatusResponse,
+  fetchBillingConfig,
+  fetchBillingStatus,
+  verifyStripeCheckoutSession,
+} from './lib/billingClient';
 import { useOrynWorkspace } from './hooks/useOrynWorkspace';
+import { useGoogleCalendarSync } from './hooks/useGoogleCalendarSync';
 import { DestinationErrorBoundary, ErrorBoundary } from './components/ErrorBoundary';
 import { AuthModal } from './components/AuthModal';
 import { ToastHost, ToastItem } from './components/ToastHost';
@@ -89,7 +107,7 @@ import { ViewInlineTip } from './components/os/ViewInlineTip';
 import type { AiActionExecutionResult } from './components/os/FormaAiDrawer';
 import type { ApplyEnvironmentPatch } from './components/os/EnvironmentArchitectDialog';
 import type { QuickSetupPayload } from './components/os/OnboardingTour';
-import { WorkspaceSkeleton } from './components/os/LoadingAndEmptyStates';
+import { BootSplashScreen, WorkspaceSkeleton } from './components/os/LoadingAndEmptyStates';
 
 const SignOutGuardDialog = lazy(() =>
   import('./components/os/OsPrimitives').then((m) => ({ default: m.SignOutGuardDialog }))
@@ -157,6 +175,16 @@ const OnboardingTour = lazy(() =>
 const GuideDialog = lazy(() =>
   import('./components/os/GuideDialog').then((m) => ({ default: m.GuideDialog }))
 );
+const ProBillingDialog = lazy(() =>
+  import('./components/os/ProBillingDialog').then((m) => ({ default: m.ProBillingDialog }))
+);
+
+const FREE_BILLING_STATUS: BillingStatusResponse = {
+  isPro: false,
+  planInterval: null,
+  status: 'free',
+  currentPeriodEnd: null,
+};
 
 function DestinationFallback() {
   return (
@@ -187,11 +215,18 @@ function FormaOrynApp() {
   const [captureInitialKind, setCaptureInitialKind] = useState<'inbox' | 'task'>('inbox');
   const [focusedRecord, setFocusedRecord] = useState<{ view: WorkspaceView; id: string } | null>(null);
   const [aiState, setAiState] = useState({ open: false, mounted: false });
+  const [aiHandoffPrompt, setAiHandoffPrompt] = useState<{ id: number; text: string } | null>(null);
   const [architectState, setArchitectState] = useState({ open: false, mounted: false });
   const [architectMode, setArchitectMode] = useState<'discover' | 'customise'>('discover');
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideTab, setGuideTab] = useState<'flow' | 'spotlights' | 'shortcuts'>('flow');
   const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [billingOpen, setBillingOpen] = useState(false);
+  const [billingConfig, setBillingConfig] = useState<BillingConfigResponse | null>(null);
+  const [billingStatusState, setBillingStatusState] = useState<{
+    uid: string;
+    data: BillingStatusResponse;
+  } | null>(null);
   const [tourState, setTourState] = useState({ open: false, mounted: false });
   const aiOpen = aiState.open;
   const aiMounted = aiState.mounted;
@@ -242,6 +277,7 @@ function FormaOrynApp() {
   const aiUndoMapRef = useRef<Record<string, () => Promise<boolean>>>({});
   const prevOwnerRef = useRef<string | null>(null);
   const pendingInterviewRef = useRef(false);
+  const pendingSeedTaskRef = useRef(false);
   const recordedLastActiveOwnerRef = useRef<string | null>(null);
   const guestSyncInFlightRef = useRef<string | null>(null);
   const [guestMergePrompt, setGuestMergePrompt] = useState<{
@@ -285,6 +321,83 @@ function FormaOrynApp() {
   const isDark = resolveIsDark(os.profile.theme);
 
   const effectiveUid = os.mode === 'cloud' && os.user?.uid ? os.user.uid : 'preview';
+  const effectiveBillingStatus =
+    os.mode === 'cloud' && os.user?.uid && billingStatusState?.uid === os.user.uid
+      ? billingStatusState.data
+      : FREE_BILLING_STATUS;
+
+  const googleSync = useGoogleCalendarSync({
+    isCloudUser: os.mode === 'cloud' && Boolean(os.user?.uid),
+    events: os.events,
+    onCreateEvent: os.createEvent,
+    onUpdateEvent: os.updateEvent,
+    onDeleteEvent: os.deleteEvent,
+    onToast: pushToast,
+  });
+
+  useEffect(() => {
+    let active = true;
+    void fetchBillingConfig().then((cfg) => {
+      if (active) setBillingConfig(cfg);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!os.authReady || os.loadingCloud || os.mode !== 'cloud' || !os.user?.uid) return;
+    const uid = os.user.uid;
+    let active = true;
+
+    const params = new URLSearchParams(window.location.search);
+    const checkoutResult = params.get('checkout');
+    const sessionId = params.get('session_id');
+
+    const cleanCheckoutUrl = () => {
+      params.delete('checkout');
+      params.delete('session_id');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+    };
+
+    if (checkoutResult === 'success' && sessionId) {
+      cleanCheckoutUrl();
+      void verifyStripeCheckoutSession(sessionId)
+        .then((statusData) => {
+          if (!active) return;
+          setBillingStatusState({ uid, data: statusData });
+          pushToast(
+            statusData.isPro
+              ? 'Welcome to FORMA Pro — your membership is active.'
+              : 'Checkout completed — verifying subscription status.',
+            statusData.isPro ? 'positive' : 'neutral'
+          );
+        })
+        .catch((err) => {
+          if (!active) return;
+          pushToast(
+            err instanceof Error ? err.message : 'Could not verify Stripe session.',
+            'danger'
+          );
+        });
+    } else {
+      if (checkoutResult === 'canceled') {
+        cleanCheckoutUrl();
+        void Promise.resolve().then(() => {
+          if (active) pushToast('Checkout canceled — your Personal plan stays free.', 'neutral');
+        });
+      }
+      void fetchBillingStatus().then((statusData) => {
+        if (active) setBillingStatusState({ uid, data: statusData });
+      });
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [os.authReady, os.loadingCloud, os.mode, os.user?.uid, pushToast]);
   const [onboarding, setOnboarding] = useState<PerUserOnboardingState>(() =>
     resolveEffectiveOnboardingState('preview', os.profile)
   );
@@ -569,14 +682,16 @@ function FormaOrynApp() {
       });
     } else {
       guestSyncInFlightRef.current = uid;
-      void copyGuestLocalStateToUser(uid, previewGoal, previewData.displayName).finally(() => {
-        try {
-          window.localStorage.setItem(sentinelKey, 'prefs-migrated');
-        } catch {
-          // ignore storage errors
-        }
-        guestSyncInFlightRef.current = null;
-      });
+      void Promise.resolve()
+        .then(() => copyGuestLocalStateToUser(uid, previewGoal, previewData.displayName))
+        .finally(() => {
+          try {
+            window.localStorage.setItem(sentinelKey, 'prefs-migrated');
+          } catch {
+            // ignore storage errors
+          }
+          guestSyncInFlightRef.current = null;
+        });
     }
   }, [os, copyGuestLocalStateToUser, pushToast]);
 
@@ -774,6 +889,48 @@ function FormaOrynApp() {
     recordWorkspaceVisit(effectiveUid, activeView, currentDayIso);
   }, [os.authReady, os.loadingCloud, os.mode, showLandingOverride, effectiveUid, activeView, currentDayIso]);
 
+  // Gentle daily morning nudge check (fires at most once per day after user's chosen time).
+  useEffect(() => {
+    if (!os.authReady || os.loadingCloud || os.mode === 'landing' || showLandingOverride) return;
+    let initialTimer: number | null = null;
+    const evaluateNudge = () => {
+      const prefs = readMorningNudgePrefs(effectiveUid);
+      const now = new Date();
+      const nowHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const openTasks = os.tasks.filter((t) => t.status !== 'done');
+      if (!shouldTriggerMorningNudge(prefs, nowHHMM, currentDayIso, openTasks.length)) return;
+      const overdueCount = openTasks.filter((t) => Boolean(t.dueDate) && t.dueDate < currentDayIso).length;
+      const goodHabits = os.habits.filter((h) => h.polarity === 'good');
+      const habitsOpenCount = goodHabits.filter(
+        (h) => !(h.completedDates ?? []).includes(currentDayIso)
+      ).length;
+      writeMorningNudgePrefs(effectiveUid, { ...prefs, lastSentIso: currentDayIso });
+      dispatchMorningNudge({
+        openTaskCount: openTasks.length,
+        overdueCount,
+        topTaskTitle: openTasks[0]?.title,
+        habitsOpenCount,
+        pushToast,
+      });
+    };
+    initialTimer = window.setTimeout(evaluateNudge, 900);
+    const intervalId = window.setInterval(evaluateNudge, 60_000 * 5);
+    return () => {
+      if (initialTimer !== null) window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+    };
+  }, [
+    os.authReady,
+    os.loadingCloud,
+    os.mode,
+    os.tasks,
+    os.habits,
+    showLandingOverride,
+    effectiveUid,
+    currentDayIso,
+    pushToast,
+  ]);
+
   const handleToggleLightDay = useCallback(() => {
     const currentlyActive = isLightDayActive(environmentConfigRef.current.lightDayIso, currentDayIso);
     void persistEnvironmentPatch({ lightDayIso: currentlyActive ? null : currentDayIso });
@@ -814,16 +971,23 @@ function FormaOrynApp() {
 
   const handleSetTaskStatusWithFeedback = useCallback(
     async (id: string, status: TaskStatus) => {
+      const targetTask = os.tasks.find((t) => t.id === id);
+      const prevStatus: TaskStatus = targetTask?.status ?? 'todo';
       const ok = await os.setTaskStatus(id, status);
       if (ok && status === 'done') {
         if (environmentConfigRef.current.lastActiveIso !== currentDayIso) {
           setSessionLastActiveIso(currentDayIso);
           void persistEnvironmentPatch({ lastActiveIso: currentDayIso });
         }
-        emitFeedbackToast('taskCompleted');
+        const tone = environmentConfigRef.current.feedbackTone || 'gentle';
+        const picked = pickFeedbackMessage(tone, 'taskCompleted', lastFeedbackIndexRef.current['taskCompleted']);
+        lastFeedbackIndexRef.current['taskCompleted'] = picked.index;
+        pushToast(picked.message, 'neutral', 'Undo', () => {
+          void os.setTaskStatus(id, prevStatus);
+        });
       }
     },
-    [os, emitFeedbackToast, persistEnvironmentPatch, currentDayIso]
+    [os, pushToast, persistEnvironmentPatch, currentDayIso]
   );
 
   const handleToggleHabitWithFeedback = useCallback(
@@ -1328,9 +1492,17 @@ function FormaOrynApp() {
         summary: '',
       });
       if (payload.focusGoal.trim()) {
-        writeSavedThirtyDayGoal(effectiveUid, payload.focusGoal.trim());
-        await handleQuickCreateTask(payload.focusGoal.trim(), 'now');
+        const cleanGoal = payload.focusGoal.trim();
+        const normalizedGoal = cleanGoal.toLowerCase();
+        writeSavedThirtyDayGoal(effectiveUid, cleanGoal);
+        const alreadyExists = os.tasks.some(
+          (t) => t.status !== 'done' && t.title.trim().toLowerCase() === normalizedGoal
+        );
+        if (!alreadyExists) {
+          await handleQuickCreateTask(cleanGoal, 'now');
+        }
       }
+      clearLandingSeed();
       for (const h of payload.tinyHabits) {
         if (h.title.trim()) {
           await handleQuickCreateHabit(h.title.trim(), h.cue, false);
@@ -1402,118 +1574,8 @@ function FormaOrynApp() {
   );
 
   const seedStarterTemplates = useCallback(
-    async (profile: UserLifeProfile): Promise<string[]> => {
-      const existing = new Set(profile.seededTemplates || []);
-      const candidates = buildSeededTemplates(profile)
-        .filter((item) => !existing.has(item.key))
-        .slice(0, 8);
-      if (candidates.length === 0) return Array.from(existing);
-
-      const todayIso = toLocalIsoDate();
-      const addedKeys: string[] = [];
-
-      for (const item of candidates) {
-        let ok = false;
-        switch (item.kind) {
-          case 'habit':
-            ok = await os.createHabit({
-              title: item.title,
-              category: item.category || 'Daily',
-              polarity: 'good',
-              targetDaysPerMonth: 20,
-              completedDates: [],
-              trackingStartDate: todayIso,
-              missedDates: [],
-              cue: item.cue || '',
-            });
-            break;
-          case 'task':
-            ok = await os.createTask({
-              title: item.title,
-              domain: 'life',
-              status: 'todo',
-              priority: item.priority || 'normal',
-              dueDate: todayIso,
-              areaId: item.areaId || 'personal_dev',
-              projectId: '',
-              isExam: false,
-              notes: item.detail || '',
-            });
-            break;
-          case 'project':
-            ok = await os.createProject({
-              kind: 'project',
-              title: item.title,
-              purpose: item.detail || '',
-              successCriteria: '',
-              domain: 'life',
-              areaId: item.areaId || 'personal_dev',
-              quarter: 'Q1',
-              status: 'in_progress',
-              actionSteps: [],
-              dueDate: '',
-            });
-            break;
-          case 'note': {
-            const res = await os.createVaultEntry({
-              kind: 'note',
-              title: item.title,
-              body: `# ${item.title}\n\n${item.detail || ''}`.trim(),
-              topic: 'Starter',
-              areaId: item.areaId || 'creative',
-              favorite: false,
-              status: 'active',
-              createdDate: todayIso,
-            });
-            ok = res.ok;
-            break;
-          }
-          case 'inbox': {
-            const res = await os.createVaultEntry({
-              kind: 'inbox',
-              title: item.title,
-              body: item.detail || '',
-              topic: 'Inbox',
-              areaId: item.areaId || 'knowledge',
-              favorite: false,
-              status: 'to_review',
-              createdDate: todayIso,
-            });
-            ok = res.ok;
-            break;
-          }
-          case 'contact': {
-            const res = await os.createVaultEntry({
-              kind: 'contact',
-              title: item.title,
-              body: item.detail || '',
-              topic: 'People',
-              areaId: item.areaId || 'relationships',
-              favorite: false,
-              status: 'active',
-              createdDate: todayIso,
-            });
-            ok = res.ok;
-            break;
-          }
-          case 'event':
-            ok = await os.createEvent({
-              title: item.title,
-              notes: item.detail || '',
-              kind: 'review',
-              domain: 'life',
-              date: todayIso,
-              allDay: false,
-              startTime: '09:00',
-              endTime: '09:30',
-            });
-            break;
-        }
-        if (ok) addedKeys.push(item.key);
-      }
-
-      return Array.from(new Set([...Array.from(existing), ...addedKeys])).slice(0, 20);
-    },
+    async (profile: UserLifeProfile): Promise<string[]> =>
+      seedStarterTemplatesForProfile(os, profile),
     [os]
   );
 
@@ -1550,12 +1612,13 @@ function FormaOrynApp() {
         setAuthModalOpen(false);
         setGuideOpen(false);
         setSyncModalOpen(false);
+        setBillingOpen(false);
         if (tourOpen) handleCloseTour(false);
         return;
       }
       if (os.mode === 'landing' || showLandingOverride) return;
       if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
-      if (searchOpen || captureOpen || aiOpen || architectOpen || authModalOpen || syncModalOpen || guideOpen || tourOpen) return;
+      if (searchOpen || captureOpen || aiOpen || architectOpen || authModalOpen || syncModalOpen || guideOpen || billingOpen || tourOpen) return;
 
       const key = e.key.toLowerCase();
       if (key === '?') {
@@ -1592,6 +1655,7 @@ function FormaOrynApp() {
     authModalOpen,
     syncModalOpen,
     guideOpen,
+    billingOpen,
     tourOpen,
     handleCloseTour,
     handleOpenGuide,
@@ -1601,8 +1665,25 @@ function FormaOrynApp() {
     setArchitectOpen,
   ]);
 
+  useEffect(() => {
+    if (!pendingSeedTaskRef.current) return;
+    if (!os.authReady || os.loadingCloud || os.mode === 'landing' || tourOpen) return;
+    pendingSeedTaskRef.current = false;
+    const customTask = readLandingSeed()?.customTaskText?.trim();
+    if (!customTask) return;
+    clearLandingCustomTask();
+    const normalized = customTask.toLowerCase();
+    const exists = os.tasks.some(
+      (t) => t.status !== 'done' && t.title.trim().toLowerCase() === normalized
+    );
+    if (!exists) {
+      void handleQuickCreateTask(customTask, 'now');
+    }
+  }, [os.authReady, os.loadingCloud, os.mode, os.tasks, tourOpen, handleQuickCreateTask]);
+
   const handleEnterPreview = useCallback(() => {
     pendingInterviewRef.current = false;
+    pendingSeedTaskRef.current = true;
     setEnteredFromPortal(false);
     os.enterPreview();
     setShowLandingOverride(false);
@@ -1611,6 +1692,7 @@ function FormaOrynApp() {
   }, [os, handleSelectView]);
 
   const handleEnterOnboardingInterview = useCallback(() => {
+    pendingSeedTaskRef.current = false;
     setEnteredFromPortal(true);
     setShowLandingOverride(false);
     setAuthModalOpen(false);
@@ -1676,338 +1758,26 @@ function FormaOrynApp() {
   }, [pushToast]);
 
   const handleExecuteAiAction = useCallback(
-    async (action: AiProposedAction): Promise<AiActionExecutionResult> => {
-      const dest: PrimaryDestination = action.destination || 'overview';
-      const risk: 'low' | 'consequential' = action.risk === 'consequential' ? 'consequential' : 'low';
-      const finish = (
-        label: string,
-        ok: boolean,
-        error?: string,
-        undo?: () => Promise<boolean>
-      ): AiActionExecutionResult => {
-        recordAudit(label, dest, risk, ok ? 'done' : 'failed', error, ok ? undo : undefined);
-        return { ok, error, undo: ok ? undo : undefined };
-      };
-
-      switch (action.type) {
-        case 'create_task': {
-          const ok = await os.createTask({
-            title: action.title,
-            domain: 'life',
-            status: 'todo',
-            priority: action.priority || 'normal',
-            dueDate: action.dueDate || toLocalIsoDate(),
-            dueTime: action.dueTime || '',
-            areaId: 'personal_dev',
-            projectId: action.projectId || '',
-            isExam: false,
-            notes: action.notes || '',
-          });
-          return finish(`Added task: ${action.title}`, ok, ok ? undefined : 'Failed to save task.');
-        }
-        case 'complete_task': {
-          const target = os.tasks.find((t) => t.id === action.taskId);
-          if (!target) return finish(`Complete task: ${action.title}`, false, 'Task not found in current workspace.');
-          const prevStatus = target.status;
-          const ok = await os.setTaskStatus(target.id, 'done');
-          return finish(
-            `Completed task: ${target.title}`,
-            ok,
-            ok ? undefined : 'Failed to update task.',
-            async () => os.setTaskStatus(target.id, prevStatus)
-          );
-        }
-        case 'update_task': {
-          const target = os.tasks.find((t) => t.id === action.taskId);
-          if (!target) return finish(`Update task: ${action.title}`, false, 'Task not found in current workspace.');
-          const ok = await os.updateTask({
-            ...target,
-            status: action.status ?? target.status,
-            priority: action.priority ?? target.priority,
-            dueDate: action.dueDate ?? target.dueDate,
-            projectId: action.projectId ?? target.projectId,
-          });
-          return finish(
-            `Updated task: ${target.title}`,
-            ok,
-            ok ? undefined : 'Failed to update task.',
-            async () => os.updateTask(target)
-          );
-        }
-        case 'delete_task': {
-          const target = os.tasks.find((t) => t.id === action.taskId);
-          if (!target) return finish(`Delete task: ${action.title}`, false, 'Task not found in current workspace.');
-          const ok = await os.deleteTask(target.id);
-          return finish(`Deleted task: ${target.title}`, ok, ok ? undefined : 'Failed to delete task.');
-        }
-        case 'create_event': {
-          const ok = await os.createEvent({
-            title: action.title,
-            notes: action.notes || '',
-            kind: action.kind || 'event',
-            domain: 'life',
-            date: action.date,
-            allDay: action.allDay ?? !action.startTime,
-            startTime: action.startTime || '',
-            endTime: action.endTime || '',
-          });
-          return finish(`Scheduled event: ${action.title}`, ok, ok ? undefined : 'Failed to schedule event.');
-        }
-        case 'create_inbox': {
-          const res = await os.createVaultEntry({
-            kind: 'inbox',
-            title: action.title,
-            body: action.body || '',
-            topic: 'Inbox',
-            areaId: 'knowledge',
-            favorite: false,
-            status: 'to_review',
-            createdDate: toLocalIsoDate(),
-          });
-          return finish(
-            `Captured to Inbox: ${action.title}`,
-            res.ok,
-            res.ok ? undefined : 'Failed to save inbox capture.',
-            async () => os.deleteVaultEntry(res.entry.id)
-          );
-        }
-        case 'create_note': {
-          const res = await os.createVaultEntry({
-            kind: 'note',
-            title: action.title,
-            body: action.body || `# ${action.title}\n\n`,
-            topic: action.topic || 'General',
-            areaId: 'knowledge',
-            favorite: false,
-            status: 'active',
-            createdDate: toLocalIsoDate(),
-          });
-          return finish(
-            `Created note: ${action.title}`,
-            res.ok,
-            res.ok ? undefined : 'Failed to save note.',
-            async () => os.deleteVaultEntry(res.entry.id)
-          );
-        }
-        case 'update_note': {
-          const target = os.vault.find((v) => v.id === action.noteId);
-          if (!target) return finish(`Append note: ${action.title}`, false, 'Note not found in current workspace.');
-          const ok = await os.updateVaultEntry(
-            { ...target, body: `${target.body}\n\n${action.appendBody}`.trim() },
-            false
-          );
-          return finish(
-            `Updated note: ${target.title}`,
-            ok,
-            ok ? undefined : 'Failed to update note.',
-            async () => os.updateVaultEntry(target, false)
-          );
-        }
-        case 'delete_note': {
-          const target = os.vault.find((v) => v.id === action.noteId);
-          if (!target) return finish(`Delete note: ${action.title}`, false, 'Note not found in current workspace.');
-          const ok = await os.deleteVaultEntry(target.id);
-          return finish(`Deleted note: ${target.title}`, ok, ok ? undefined : 'Failed to delete note.');
-        }
-        case 'create_draft': {
-          const res = await os.createVaultEntry({
-            kind: 'note',
-            title: action.title,
-            body: action.body || `# ${action.title}\n\n`,
-            topic: action.topic || 'Draft',
-            areaId: 'knowledge',
-            favorite: false,
-            status: 'active',
-            createdDate: toLocalIsoDate(),
-          });
-          return finish(
-            `Started draft: ${action.title}`,
-            res.ok,
-            res.ok ? undefined : 'Failed to create draft.',
-            async () => os.deleteVaultEntry(res.entry.id)
-          );
-        }
-        case 'create_project': {
-          const ok = await os.createProject({
-            kind: action.kind || 'project',
-            title: action.title,
-            purpose: action.purpose || '',
-            domain: 'life',
-            areaId: 'personal_dev',
-            quarter: 'Q1',
-            status: 'in_progress',
-            actionSteps: action.actionSteps || [],
-            dueDate: action.dueDate || '',
-          });
-          return finish(`Created project: ${action.title}`, ok, ok ? undefined : 'Failed to create project.');
-        }
-        case 'update_project_status': {
-          const target = os.projects.find((p) => p.id === action.projectId);
-          if (!target) return finish(`Update project: ${action.title}`, false, 'Project not found.');
-          const ok = await os.updateProject({ ...target, status: action.status });
-          return finish(
-            `Updated project status: ${target.title}`,
-            ok,
-            ok ? undefined : 'Failed to update project.',
-            async () => os.updateProject(target)
-          );
-        }
-        case 'create_habit': {
-          const ok = await os.createHabit({
-            title: action.title,
-            category: action.category || 'Daily',
-            polarity: 'good',
-            targetDaysPerMonth: 20,
-            completedDates: [],
-            missedDates: [],
-            trackingStartDate: toLocalIsoDate(),
-            cue: action.cue || '',
-          });
-          return finish(`Tracked habit: ${action.title}`, ok, ok ? undefined : 'Failed to save habit.');
-        }
-        case 'toggle_habit_today': {
-          const target = os.habits.find((h) => h.id === action.habitId);
-          if (!target) return finish(`Toggle habit: ${action.title}`, false, 'Habit not found.');
-          const todayIso = toLocalIsoDate();
-          const ok = await os.cycleHabitDate(target.id, todayIso, 'toggle');
-          return finish(
-            `Toggled habit today: ${target.title}`,
-            ok,
-            ok ? undefined : 'Failed to update habit.',
-            async () => os.cycleHabitDate(target.id, todayIso, 'toggle')
-          );
-        }
-        case 'delete_habit': {
-          const target = os.habits.find((h) => h.id === action.habitId);
-          if (!target) return finish(`Delete habit: ${action.title}`, false, 'Habit not found.');
-          const ok = await os.deleteHabit(target.id);
-          return finish(`Deleted habit: ${target.title}`, ok, ok ? undefined : 'Failed to delete habit.');
-        }
-        case 'create_course': {
-          if (!isCapabilityEnabled(environmentConfigRef.current, 'academics')) {
-            return finish(`Add course: ${action.code}`, false, 'Enable Academics first.');
-          }
-          const ok = await os.createCourse({
-            code: action.code,
-            name: action.name,
-            instructor: '',
-            schedule: '',
-            credits: action.credits ?? 3,
-            gradePoints: 4,
-            letterGrade: 'In progress',
-            semester: action.semester || 'Current',
-          });
-          return finish(`Added course: ${action.code}`, ok, ok ? undefined : 'Failed to add course.');
-        }
-        case 'create_client': {
-          if (!isCapabilityEnabled(environmentConfigRef.current, 'agency')) {
-            return finish(`Add client: ${action.company}`, false, 'Enable Client Pipeline first.');
-          }
-          const ok = await os.createClient({
-            name: action.name,
-            company: action.company,
-            serviceType: action.serviceType || 'Retainer',
-            stage: action.stage || 'lead',
-            monthlyValue: action.monthlyValue ?? 0,
-            nextAction: '',
-            nextActionDate: '',
-          });
-          return finish(`Added client: ${action.company}`, ok, ok ? undefined : 'Failed to add client.');
-        }
-        case 'create_finance_entry': {
-          if (!isCapabilityEnabled(environmentConfigRef.current, 'finance')) {
-            return finish(`Log finance entry: ${action.title}`, false, 'Enable Personal Finance first.');
-          }
-          const ok = await os.createFinanceEntry({
-            entryType: 'transaction',
-            title: action.title,
-            amount: action.amount,
-            txType: action.txType,
-            category: action.category || 'General',
-            accountName: 'Primary',
-            date: toLocalIsoDate(),
-          });
-          return finish(`Logged ${action.txType}: ${action.title}`, ok, ok ? undefined : 'Failed to save finance entry.');
-        }
-        case 'update_environment': {
-          const prevCfg = environmentConfigRef.current;
-          const ok = await persistEnvironmentPatch({
-            enableCapabilities: action.enableCapabilities,
-            disableCapabilities: action.disableCapabilities,
-            overviewSections: action.overviewSections,
-            defaultDestination: action.defaultDestination,
-            pace: action.pace,
-            summary: action.summary,
-          });
-          if (ok) pushToast('Personal environment updated.', 'positive');
-          return finish(
-            `Updated environment: ${action.summary}`,
-            ok,
-            ok ? undefined : 'Failed to save environment settings.',
-            async () =>
-              persistEnvironmentPatch({
-                enableCapabilities: prevCfg.enabledCapabilities,
-                disableCapabilities: (['habits', 'health', 'contacts', 'academics', 'agency', 'finance'] as CapabilityId[]).filter(
-                  (c) => !prevCfg.enabledCapabilities.includes(c)
-                ),
-                overviewSections: prevCfg.overviewSections,
-                defaultDestination: prevCfg.defaultDestination,
-                pace: prevCfg.pace,
-              })
-          );
-        }
-        case 'navigate':
-          handleSelectView(action.view);
-          setAiOpen(false);
-          return finish(`Opened ${action.label || action.view}`, true);
-      }
-    },
+    async (action: AiProposedAction): Promise<AiActionExecutionResult> =>
+      executeAiAction(action, {
+        os,
+        getEnvironmentConfig: () => environmentConfigRef.current,
+        persistEnvironmentPatch,
+        handleSelectView,
+        pushToast,
+        recordAudit,
+        closeAiPanel: () => setAiOpen(false),
+      }),
     [os, persistEnvironmentPatch, handleSelectView, pushToast, recordAudit, setAiOpen]
   );
 
   const inboxCount = os.vault.filter((v) => v.status === 'to_review' || v.kind === 'inbox').length;
   const activeDestination = viewToDestination(activeView);
 
-  const aiContextSummary = useMemo(() => {
-    if (!aiOpen) return '';
-    const caps = environmentConfig.enabledCapabilities;
-    const openTasks = os.tasks.filter((t) => t.status !== 'done').slice(0, 10);
-    const activeProjs = os.projects.filter((p) => p.status !== 'completed').slice(0, 6);
-    const recentNotes = os.vault
-      .filter((v) => v.kind !== 'contact' && v.kind !== 'health')
-      .slice(0, 6);
-    const lines = [
-      `Enabled capabilities: ${caps.join(', ') || 'none'}`,
-      `Overview sections order: ${environmentConfig.overviewSections.join(', ')}`,
-      `Open tasks (${os.tasks.filter((t) => t.status !== 'done').length}): ${
-        openTasks.map((t) => `[${t.id}] "${t.title}" (${t.priority}${t.dueDate ? `, due ${t.dueDate}` : ''})`).join('; ') || 'none'
-      }`,
-      `Active projects (${os.projects.filter((p) => p.status !== 'completed').length}): ${
-        activeProjs.map((p) => `[${p.id}] "${p.title}" (${p.status})`).join('; ') || 'none'
-      }`,
-      `Inbox items waiting: ${inboxCount}`,
-      `Recent notes: ${recentNotes.map((n) => `[${n.id}] "${n.title}"`).join('; ') || 'none'}`,
-    ];
-    if (caps.includes('habits')) {
-      lines.push(
-        `Habits (${os.habits.length}): ${os.habits.slice(0, 8).map((h) => `[${h.id}] "${h.title}"`).join('; ') || 'none'}`
-      );
-    }
-    if (caps.includes('academics')) {
-      lines.push(
-        `Courses (${os.courses.length}): ${os.courses.slice(0, 6).map((c) => `${c.code} ${c.name}`).join('; ') || 'none'}`
-      );
-    }
-    if (caps.includes('agency')) {
-      lines.push(
-        `Clients (${os.clients.length}): ${os.clients.slice(0, 6).map((c) => `${c.company} (${c.stage})`).join('; ') || 'none'}`
-      );
-    }
-    if (caps.includes('finance')) {
-      lines.push(`Finance entries count: ${os.finance.length}`);
-    }
-    return lines.join('\n');
-  }, [aiOpen, os.tasks, os.projects, os.vault, os.habits, os.courses, os.clients, os.finance, inboxCount, environmentConfig]);
+  const aiContextSummary = useMemo(
+    () => (aiOpen ? buildAiContextSummary(os, environmentConfig, inboxCount) : ''),
+    [aiOpen, os, inboxCount, environmentConfig]
+  );
 
   const organiseSubnav = useMemo<SubnavItem[]>(() => {
     const items: SubnavItem[] = [
@@ -2043,14 +1813,7 @@ function FormaOrynApp() {
     tourSteps.find((s) => s.id === onboarding.currentStepId)?.sectionLabel || 'Walkthrough';
 
   if (!os.authReady || os.loadingCloud) {
-    return (
-      <div className="min-h-screen bg-canvas text-ink flex items-center justify-center p-6">
-        <div className="text-center space-y-2">
-          <p className="font-display text-2xl font-semibold tracking-[0.08em] text-ink">FORMA</p>
-          <p className="text-xs font-mono text-ink-muted">Loading personal operating environment…</p>
-        </div>
-      </div>
-    );
+    return <BootSplashScreen isDark={isDark} />;
   }
 
   const showingLanding = os.mode === 'landing' || showLandingOverride;
@@ -2070,6 +1833,7 @@ function FormaOrynApp() {
             onEnterPreview={handleEnterPreview}
             onEnterOnboardingInterview={handleEnterOnboardingInterview}
             onEnterWorkspace={() => {
+              pendingSeedTaskRef.current = true;
               setShowLandingOverride(false);
               if (os.mode === 'landing') os.enterPreview();
             }}
@@ -2100,6 +1864,8 @@ function FormaOrynApp() {
           mode={os.mode === 'cloud' ? 'cloud' : 'preview'}
           failedCount={os.failedOps.length}
           inboxCount={inboxCount}
+          isPro={effectiveBillingStatus.isPro}
+          onOpenBilling={() => setBillingOpen(true)}
         >
           {activeDestination === 'organise' && (
             <DestinationSubnav
@@ -2268,6 +2034,12 @@ function FormaOrynApp() {
                   onCreateEvent={os.createEvent}
                   onUpdateEvent={os.updateEvent}
                   onDeleteEvent={os.deleteEvent}
+                  canSyncGoogle={os.mode === 'cloud'}
+                  googleConnected={googleSync.googleConnected}
+                  googleNeedsReconnect={googleSync.googleNeedsReconnect}
+                  syncingGoogle={googleSync.syncingGoogle}
+                  lastGoogleSyncAt={googleSync.lastGoogleSyncAt}
+                  onSyncGoogleCalendar={() => void googleSync.startSyncPreview()}
                 />
               )}
 
@@ -2390,6 +2162,7 @@ function FormaOrynApp() {
 
               {activeView === 'settings' && (
                 <OsSettingsView
+                  ownerId={effectiveUid}
                   mode={os.mode === 'cloud' ? 'cloud' : 'preview'}
                   userEmail={os.user?.email}
                   profile={os.profile}
@@ -2431,6 +2204,18 @@ function FormaOrynApp() {
                   onRetryEnvironmentSync={handleRetryEnvironmentSync}
                   retryingEnvSync={retryingEnvSync}
                   onOpenArchitect={() => handleOpenArchitect('customise')}
+                  onShowToast={pushToast}
+                  billingConfig={billingConfig}
+                  billingStatus={effectiveBillingStatus}
+                  onOpenBilling={() => setBillingOpen(true)}
+                  googleConnected={googleSync.googleConnected}
+                  googleNeedsReconnect={googleSync.googleNeedsReconnect}
+                  syncingGoogle={googleSync.syncingGoogle}
+                  lastGoogleSyncAt={googleSync.lastGoogleSyncAt}
+                  onConnectGoogleCalendar={async () => {
+                    await googleSync.connectGoogleCalendar();
+                  }}
+                  onSyncGoogleCalendar={() => void googleSync.startSyncPreview()}
                 />
               )}
             </PageTransition>
@@ -2470,7 +2255,12 @@ function FormaOrynApp() {
                 enabledModules={os.profile.enabledModules}
                 environmentConfig={environmentConfig}
                 simpleMode={simpleMode}
-                onOpenAi={() => setAiOpen(true)}
+                onOpenAi={(initialPrompt) => {
+                  if (initialPrompt?.trim()) {
+                    setAiHandoffPrompt({ id: Date.now(), text: initialPrompt.trim() });
+                  }
+                  setAiOpen(true);
+                }}
                 onOpenArchitect={() => handleOpenArchitect('customise')}
                 tasks={os.tasks}
                 projects={os.projects}
@@ -2509,6 +2299,7 @@ function FormaOrynApp() {
                   os.setAuthError(null);
                   setAuthModalOpen(true);
                 }}
+                handoffPrompt={aiHandoffPrompt}
                 onExecuteAction={handleExecuteAiAction}
               />
             </Suspense>
@@ -2681,6 +2472,38 @@ function FormaOrynApp() {
         onGoogleSignIn={() => void handleGoogleSignIn()}
         onEnterPreview={handleEnterPreview}
       />
+
+      {billingOpen && (
+        <Suspense fallback={null}>
+          <ProBillingDialog
+            open={billingOpen}
+            onClose={() => setBillingOpen(false)}
+            isAuthenticated={os.mode === 'cloud'}
+            onOpenAuth={() => {
+              os.setAuthError(null);
+              setAuthModalOpen(true);
+            }}
+            billingConfig={billingConfig}
+            billingStatus={effectiveBillingStatus}
+            onToast={pushToast}
+          />
+        </Suspense>
+      )}
+
+      {googleSync.pendingSyncPreview && (
+        <Suspense fallback={null}>
+          <ConfirmActionDialog
+            open={Boolean(googleSync.pendingSyncPreview)}
+            title="Sync with Google Calendar?"
+            description={googleSync.pendingSyncPreview.summaryLines.join(' · ')}
+            confirmLabel="Apply Sync"
+            destructive={false}
+            busy={googleSync.syncingGoogle}
+            onConfirm={() => void googleSync.confirmAndExecuteSync()}
+            onCancel={googleSync.cancelPendingSync}
+          />
+        </Suspense>
+      )}
 
       {guestMergePrompt && (
         <Suspense fallback={null}>

@@ -4,6 +4,8 @@ import {
   applyRhythmAnchorToCue,
   buildHabit7DayRhythm,
   calculate14DayMomentum,
+  collectDailyRolloverTasks,
+  computeRemainingSeconds,
   evaluateGoalGradient,
   parseRhythmAnchor,
   resolveIdentityStatement,
@@ -210,5 +212,33 @@ describe('todayMomentum', () => {
     assert.equal(res.gymWeeklyCue, '1 workout away from hitting your weekly split');
     assert.equal(res.isGymNearTarget, true);
   });
+
+  it('collects open overdue carryover tasks sorted by priority and earliest dueDate', () => {
+    const todayIso = '2026-12-24';
+    const tasks: TaskItem[] = [
+      { ...makeTask('done-old', 'done'), dueDate: '2026-12-20', priority: 'now' },
+      { ...makeTask('today-open', 'todo'), dueDate: '2026-12-24', priority: 'now' },
+      { ...makeTask('future-open', 'todo'), dueDate: '2026-12-28', priority: 'now' },
+      { ...makeTask('undated', 'todo'), dueDate: '', priority: 'now' },
+      { ...makeTask('yest-normal', 'todo'), dueDate: '2026-12-23', priority: 'normal' },
+      { ...makeTask('older-high', 'doing'), dueDate: '2026-12-21', priority: 'high' },
+      { ...makeTask('yest-now', 'todo'), dueDate: '2026-12-23', priority: 'now' },
+    ];
+
+    const rollover = collectDailyRolloverTasks(tasks, todayIso);
+    assert.deepEqual(
+      rollover.map((t) => t.id),
+      ['yest-now', 'older-high', 'yest-normal']
+    );
+  });
+
+  it('computes drift-free remaining seconds cleanly across tab sleep', () => {
+    const start = 1_700_000_000_000;
+    const target = start + 25 * 60 * 1000; // 25m session
+    assert.equal(computeRemainingSeconds(target, start), 1500);
+    assert.equal(computeRemainingSeconds(target, start + 125_400), 1375);
+    assert.equal(computeRemainingSeconds(target, target + 5_000), 0);
+  });
 });
+
 

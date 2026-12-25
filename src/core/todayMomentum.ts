@@ -684,3 +684,45 @@ export function writeFreshWeekLock(uid: string, record: FreshWeekLockRecord): vo
   }
 }
 
+// ---------------------------------------------------------------------------
+// Rollover Carryover Triage & Drift-Free Focus Timer Math
+// ---------------------------------------------------------------------------
+
+const ROLLOVER_PRIORITY_RANK: Record<TaskItem['priority'], number> = {
+  now: 0,
+  high: 1,
+  normal: 2,
+  quick: 3,
+};
+
+/**
+ * Selects open tasks whose scheduled dueDate precedes todayIso, ordered by
+ * priority (now -> quick) then earliest dueDate, so Overview can present a
+ * calm, zero-guilt carryover triage option.
+ */
+export function collectDailyRolloverTasks(tasks: TaskItem[], todayIso: string): TaskItem[] {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(todayIso)) return [];
+  return tasks
+    .filter(
+      (t) =>
+        t.status !== 'done' &&
+        Boolean(t.dueDate) &&
+        /^\d{4}-\d{2}-\d{2}$/.test(t.dueDate) &&
+        t.dueDate < todayIso
+    )
+    .slice()
+    .sort((a, b) => {
+      const pDiff = (ROLLOVER_PRIORITY_RANK[a.priority] ?? 2) - (ROLLOVER_PRIORITY_RANK[b.priority] ?? 2);
+      if (pDiff !== 0) return pDiff;
+      return a.dueDate.localeCompare(b.dueDate);
+    });
+}
+
+/**
+ * Computes remaining whole seconds from a target completion epoch timestamp so
+ * focus timers stay accurate across background tab throttling or device sleep.
+ */
+export function computeRemainingSeconds(targetEndMs: number, nowMs: number = Date.now()): number {
+  if (!Number.isFinite(targetEndMs) || !Number.isFinite(nowMs)) return 0;
+  return Math.max(0, Math.ceil((targetEndMs - nowMs) / 1000));
+}

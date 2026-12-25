@@ -9,6 +9,8 @@ import {
   useSpring,
   useTransform,
 } from 'framer-motion';
+import { animate, svg } from 'animejs';
+import { animateCounterText, ANIME_EASE, prefersReducedMotion } from '../lib/animeMotion';
 import { cn } from '../lib/utils';
 
 export const MOTION_EASE = [0.22, 1, 0.36, 1] as const;
@@ -146,9 +148,9 @@ export function SpotlightCard({
       onMouseMove={handleMove}
       onMouseLeave={handleLeave}
       className={cn(
-        'relative overflow-hidden rounded-[26px] forma-card-shadow transition-[transform,colors] duration-150 [&>*:not([data-spotlight])]:relative [&>*:not([data-spotlight])]:z-[1]',
+        'relative overflow-hidden rounded-2xl transition-[transform,colors] duration-150 [&>*:not([data-spotlight])]:relative [&>*:not([data-spotlight])]:z-[1]',
         baseClasses,
-        hoverLift && 'hover:-translate-y-[3px]',
+        hoverLift && 'hover:-translate-y-[2px]',
         onClick && 'cursor-pointer active:scale-[0.985]',
         className
       )}
@@ -313,7 +315,7 @@ interface AnimatedCounterProps {
 }
 
 /**
- * Smoothly counts numbers up on mount/change using requestAnimationFrame.
+ * Smoothly counts numbers up on mount/change using anime.js outExpo easing.
  */
 export function AnimatedCounter({ value, suffix = '', className = '' }: AnimatedCounterProps) {
   const spanRef = useRef<HTMLSpanElement>(null);
@@ -322,31 +324,10 @@ export function AnimatedCounter({ value, suffix = '', className = '' }: Animated
   useEffect(() => {
     const startVal = prevRef.current;
     prevRef.current = value;
-    const el = spanRef.current;
-    if (!el) return;
-
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced || value === startVal) {
-      el.textContent = `${value.toLocaleString()}${suffix}`;
-      return;
-    }
-
-    const diff = value - startVal;
-    const duration = 380;
-    const startTime = performance.now();
-    let frame = 0;
-
-    const tick = (now: number) => {
-      const t = Math.min(1, (now - startTime) / duration);
-      const eased = 1 - Math.pow(1 - t, 3);
-      const next = Math.round(startVal + diff * eased);
-      el.textContent = `${next.toLocaleString()}${suffix}`;
-      if (t < 1) frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    return animateCounterText(spanRef.current, startVal, value, {
+      suffix,
+      duration: 460,
+    });
   }, [value, suffix]);
 
   return (
@@ -451,8 +432,8 @@ export function SpringProgressBar({
 }
 
 /**
- * Tactile SVG checkmark that draws its stroke smoothly and emits a subtle
- * compositor-only confirmation pulse ripple when toggled on.
+ * Tactile SVG checkmark drawn smoothly with anime.js createDrawable and a crisp
+ * confirmation pop ripple when toggled on.
  */
 export function AnimatedCheck({
   checked,
@@ -463,6 +444,55 @@ export function AnimatedCheck({
   className?: string;
   ripple?: boolean;
 }) {
+  const pathRef = useRef<SVGPathElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const wasCheckedRef = useRef(checked);
+
+  useEffect(() => {
+    const pathEl = pathRef.current;
+    const svgEl = svgRef.current;
+    const prev = wasCheckedRef.current;
+    wasCheckedRef.current = checked;
+    if (!pathEl) return;
+
+    if (prefersReducedMotion()) {
+      pathEl.style.opacity = checked ? '1' : '0';
+      return;
+    }
+
+    if (checked) {
+      pathEl.style.opacity = '1';
+      if (!prev) {
+        let drawAnim: ReturnType<typeof animate> | null = null;
+        try {
+          const [drawable] = svg.createDrawable(pathEl);
+          if (drawable) {
+            drawAnim = animate(drawable, {
+              draw: ['0 0', '0 1'],
+              duration: 240,
+              ease: ANIME_EASE.outQuart,
+            });
+          }
+        } catch {
+          // fallback leaves checkmark visible
+        }
+        const popAnim = svgEl
+          ? animate(svgEl, {
+              scale: [0.78, 1.16, 1],
+              duration: 280,
+              ease: ANIME_EASE.outQuart,
+            })
+          : null;
+        return () => {
+          drawAnim?.cancel();
+          popAnim?.cancel();
+        };
+      }
+    } else {
+      pathEl.style.opacity = '0';
+    }
+  }, [checked]);
+
   return (
     <span className={cn('relative inline-flex items-center justify-center', className)}>
       <AnimatePresence>
@@ -474,21 +504,19 @@ export function AnimatedCheck({
             animate={{ scale: 2.2, opacity: 0 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.24, ease: MOTION_EASE }}
-            className="pointer-events-none absolute inset-0 rounded-full border border-emerald-500/70 dark:border-accent"
+            className="pointer-events-none absolute inset-0 rounded-full border border-accent/60"
           />
         )}
       </AnimatePresence>
-      <svg viewBox="0 0 16 16" fill="none" className="w-full h-full" aria-hidden="true">
+      <svg ref={svgRef} viewBox="0 0 16 16" fill="none" className="w-full h-full" aria-hidden="true">
         <path
+          ref={pathRef}
           d="M3.2 8.4L6.4 11.6L12.8 4.8"
           stroke="currentColor"
           strokeWidth="2.1"
           strokeLinecap="round"
           strokeLinejoin="round"
-          strokeDasharray={16}
-          strokeDashoffset={checked ? 0 : 16}
           style={{ opacity: checked ? 1 : 0 }}
-          className="transition-[stroke-dashoffset,opacity] duration-150 ease-out"
         />
       </svg>
     </span>
@@ -522,7 +550,7 @@ export function SlidingPillTabs<T extends string>({
   return (
     <div
       className={cn(
-        'inline-flex flex-wrap items-center gap-0.5 p-1 rounded-full bg-surface border border-rule',
+        'inline-flex flex-wrap items-center gap-0.5 p-1 rounded-lg bg-surface border border-rule',
         className
       )}
     >
@@ -535,11 +563,11 @@ export function SlidingPillTabs<T extends string>({
             type="button"
             onClick={() => onChange(opt.id)}
             className={cn(
-              'relative inline-flex items-center gap-1.5 rounded-full font-medium cursor-pointer transition-[color,background-color,box-shadow] duration-150 whitespace-nowrap',
-              size === 'sm' ? 'px-2.5 py-1 text-[11px]' : 'px-3.5 py-1.5 text-xs',
+              'relative inline-flex items-center gap-1.5 rounded-md font-medium cursor-pointer transition-[color,background-color] duration-150 whitespace-nowrap',
+              size === 'sm' ? 'px-2.5 py-1.5 min-h-[34px] text-[11px]' : 'px-3 py-1.5 min-h-[38px] text-xs',
               active
-                ? 'bg-accent text-accent-ink shadow-xs'
-                : 'text-ink-secondary hover:text-ink'
+                ? 'bg-accent text-accent-ink'
+                : 'text-ink-muted hover:text-ink'
             )}
           >
             {Icon && <Icon className="w-3.5 h-3.5 shrink-0" />}
@@ -547,8 +575,8 @@ export function SlidingPillTabs<T extends string>({
             {opt.badge !== undefined && opt.badge > 0 && (
               <span
                 className={cn(
-                  'px-1.5 py-0.5 rounded-full font-mono text-[9px] leading-none tabular-nums',
-                  active ? 'bg-invert-chip text-accent-ink' : 'bg-surface-muted text-ink'
+                  'font-mono text-[10px] leading-none tabular-nums',
+                  active ? 'opacity-80' : 'text-ink-muted'
                 )}
               >
                 {opt.badge}

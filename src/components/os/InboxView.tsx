@@ -159,7 +159,15 @@ export function InboxView({
         return;
       }
       if (archiveKind === 'note') {
-        await onUpdateVault({ ...item, status: 'archived', kind: 'note' });
+        const archiveRes = await onUpdateVault({ ...item, status: 'archived', kind: 'note' });
+        if (archiveRes === false) {
+          setTriagedIds((prev) => {
+            const next = new Set(prev);
+            next.delete(item.id);
+            return next;
+          });
+          return;
+        }
       }
       showFeedback(successLabel);
     } catch {
@@ -266,7 +274,7 @@ export function InboxView({
               size="sm"
               variant="outline"
               disabled={quickAdding}
-              className="min-h-[44px] px-5 rounded-full"
+              className="min-h-[40px] px-4 rounded-lg"
               onClick={() => void handleQuickAdd(starterAction.presetTitle)}
             >
               <Plus className="w-3.5 h-3.5" />
@@ -448,8 +456,8 @@ export function InboxView({
                             void runInstantTriage(
                               item,
                               async () => {
-                                await onUpdateVault({ ...item, kind: 'note', status: 'active' });
-                                return true;
+                                const res = await onUpdateVault({ ...item, kind: 'note', status: 'active' });
+                                return res !== false;
                               },
                               'keep',
                               'Saved to Vault'
@@ -469,8 +477,8 @@ export function InboxView({
                             void runInstantTriage(
                               item,
                               async () => {
-                                await onUpdateVault({ ...item, status: 'archived' });
-                                return true;
+                                const res = await onUpdateVault({ ...item, status: 'archived' });
+                                return res !== false;
                               },
                               'keep',
                               'Archived from Inbox'

@@ -18,6 +18,7 @@ import {
   StudentCourse,
   TaskItem,
   TaskPriority,
+  TaskRecurrence,
   TaskStatus,
   VaultEntry,
   VaultKind,
@@ -63,6 +64,8 @@ export const OS_LIMITS = {
   contactTagMax: 40,
   eventTitleMax: 160,
   eventNotesMax: 600,
+  googleEventIdMax: 160,
+  googleUpdatedAtMax: 48,
   scratchpadMax: 10000,
   reflectionMax: 10000,
   moneyMax: 1_000_000_000,
@@ -79,6 +82,13 @@ export const VALID_CURRENCIES = new Set<CurrencyCode>([
 export const VALID_DOMAINS = new Set<DomainType>(['life', 'student', 'agency']);
 export const VALID_TASK_STATUS = new Set<TaskStatus>(['todo', 'doing', 'done']);
 export const VALID_TASK_PRIORITY = new Set<TaskPriority>(['now', 'high', 'normal', 'quick']);
+export const VALID_TASK_RECURRENCE = new Set<TaskRecurrence>([
+  'none',
+  'daily',
+  'weekdays',
+  'weekly',
+  'monthly',
+]);
 export const VALID_HABIT_POLARITY = new Set<HabitPolarity>(['good', 'bad']);
 export const VALID_PROJECT_KIND = new Set<ProjectKind>(['project', 'goal', 'milestone']);
 export const VALID_PROJECT_QUARTER = new Set<ProjectQuarter>(['Q1', 'Q2', 'Q3', 'Q4', '2027']);
@@ -232,6 +242,7 @@ export function normalizeTaskRecord(raw: unknown, ownerId: string, fallbackId?: 
     priority: normalizeEnumValue(rec.priority, VALID_TASK_PRIORITY, 'normal'),
     dueDate: sanitizeOptionalIsoDate(rec.dueDate),
     dueTime: sanitizeOptionalTimeHHMM(rec.dueTime),
+    recurrence: normalizeEnumValue(rec.recurrence, VALID_TASK_RECURRENCE, 'none'),
     areaId: sanitizeText(rec.areaId, 64) || 'personal_dev',
     projectId: typeof rec.projectId === 'string' ? rec.projectId.slice(0, OS_LIMITS.idMax) : '',
     courseId: typeof rec.courseId === 'string' ? rec.courseId.slice(0, OS_LIMITS.idMax) : '',
@@ -417,6 +428,15 @@ export function normalizeEventRecord(
     projectId: typeof rec.projectId === 'string' ? rec.projectId.slice(0, OS_LIMITS.idMax) : '',
     courseId: typeof rec.courseId === 'string' ? rec.courseId.slice(0, OS_LIMITS.idMax) : '',
     clientId: typeof rec.clientId === 'string' ? rec.clientId.slice(0, OS_LIMITS.idMax) : '',
+    ...(typeof rec.googleEventId === 'string' && rec.googleEventId.trim()
+      ? { googleEventId: rec.googleEventId.trim().slice(0, OS_LIMITS.googleEventIdMax) }
+      : {}),
+    ...(rec.syncSource === 'forma' || rec.syncSource === 'google'
+      ? { syncSource: rec.syncSource }
+      : {}),
+    ...(typeof rec.googleUpdatedAt === 'string' && rec.googleUpdatedAt.trim()
+      ? { googleUpdatedAt: rec.googleUpdatedAt.trim().slice(0, OS_LIMITS.googleUpdatedAtMax) }
+      : {}),
   };
 }
 

@@ -619,7 +619,7 @@ export function CreateView({
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   {activeProjects.map((proj) => {
-                    const prog = calculateProjectProgress(proj, tasks) ?? 0;
+                    const prog = calculateProjectProgress(proj, tasks);
                     const linkedTasks = tasks.filter((t) => t.projectId === proj.id);
                     return (
                       <SpotlightCard key={proj.id} className="p-5 flex flex-col justify-between gap-4">
@@ -640,7 +640,11 @@ export function CreateView({
                           <span className="font-mono text-[10px] text-ink-muted">
                             {linkedTasks.filter((t) => t.status === 'done').length}/{linkedTasks.length} linked tasks
                           </span>
-                          <MiniRing percent={prog} size={42} stroke={4} />
+                          {prog === null ? (
+                            <span className="font-mono text-[10px] text-ink-muted">No steps</span>
+                          ) : (
+                            <MiniRing percent={prog} size={42} stroke={4} />
+                          )}
                         </div>
                       </SpotlightCard>
                     );

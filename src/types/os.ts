@@ -347,6 +347,7 @@ export interface AiEnvironmentProposal {
 export type DomainType = 'life' | 'student' | 'agency';
 export type TaskStatus = 'todo' | 'doing' | 'done';
 export type TaskPriority = 'now' | 'high' | 'normal' | 'quick';
+export type TaskRecurrence = 'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly';
 
 export interface TaskItem {
   id: string;
@@ -357,6 +358,7 @@ export interface TaskItem {
   priority: TaskPriority;
   dueDate: string; // YYYY-MM-DD or ''
   dueTime?: string; // HH:MM or ''
+  recurrence?: TaskRecurrence;
   areaId: string;
   projectId?: string;
   courseId?: string;
@@ -512,6 +514,9 @@ export interface OsCalendarEvent {
   projectId?: string;
   courseId?: string;
   clientId?: string;
+  googleEventId?: string;
+  syncSource?: 'forma' | 'google';
+  googleUpdatedAt?: string;
   createdAt?: string;
   updatedAt?: string;
 }

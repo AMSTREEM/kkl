@@ -49,6 +49,7 @@ import {
 import { addDaysIso } from '../../core/osEngine';
 import { evaluateGoalGradient } from '../../core/todayMomentum';
 import { AnimatedCheck, SlidingPillTabs, SpotlightCard } from '../MotionPrimitives';
+import { useAnimeStagger } from '../../lib/animeMotion';
 import { EmptyState, MiniRing, RoomCard } from './OsPrimitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -106,6 +107,14 @@ export function GymTrainingPanel({
   const splitNameInputRef = useRef<HTMLInputElement>(null);
   const splitBuilderRef = useRef<HTMLDivElement>(null);
   const quickLogInputRef = useRef<HTMLInputElement>(null);
+  const weekStripRef = useRef<HTMLDivElement>(null);
+
+  useAnimeStagger(weekStripRef, '[data-gym-day]', [ownerId], {
+    y: 8,
+    duration: 340,
+    step: 32,
+    startDelay: 40,
+  });
 
   const [selectedIso, setSelectedIso] = useState<string>(todayIso);
   const [sessionNotesOpen, setSessionNotesOpen] = useState(false);
@@ -476,10 +485,9 @@ export function GymTrainingPanel({
                           className={cn(
                             'w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 transition-[colors,background-color,border-color] duration-150',
                             checked
-                              ? 'text-white border-transparent'
-                              : 'border-rule-strong bg-surface group-hover:border-[var(--forma-cobalt-border)]'
+                              ? 'bg-accent text-accent-ink border-accent'
+                              : 'border-rule-strong bg-surface group-hover:border-ink'
                           )}
-                          style={checked ? { backgroundColor: 'var(--forma-emerald)' } : undefined}
                         >
                           <AnimatedCheck checked={checked} className="w-3.5 h-3.5" />
                         </span>
@@ -568,19 +576,14 @@ export function GymTrainingPanel({
             className={cn(
               'min-h-[48px] px-3.5 rounded-xl border text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap transition-[transform,color,background-color,border-color] duration-150 active:scale-[0.98] cursor-pointer',
               todayLog?.status === 'done'
-                ? 'text-white border-transparent'
-                : 'bg-canvas text-ink border-rule hover:border-[var(--forma-emerald-border)]'
+                ? 'bg-accent text-accent-ink border-accent'
+                : 'bg-canvas text-ink border-rule hover:border-rule-strong'
             )}
-            style={
-              todayLog?.status === 'done'
-                ? { backgroundColor: 'var(--forma-emerald)' }
-                : undefined
-            }
           >
             {todayLog?.status === 'done' ? (
               <AnimatedCheck checked className="w-4 h-4" />
             ) : (
-              <Check className="w-4 h-4" style={{ color: 'var(--forma-emerald)' }} />
+              <Check className="w-4 h-4 text-ink" />
             )}
             <span>
               {todayLog?.status === 'done' ? 'Workout Done' : 'Mark Workout Done'}
@@ -594,7 +597,7 @@ export function GymTrainingPanel({
             className={cn(
               'min-h-[48px] px-3.5 rounded-xl border text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap transition-[transform,color,background-color,border-color] duration-150 active:scale-[0.98] cursor-pointer',
               todayLog?.status === 'rest'
-                ? 'bg-accent text-accent-ink border-accent'
+                ? 'bg-surface-muted text-ink border-rule-strong'
                 : 'bg-canvas text-ink border-rule hover:border-rule-strong'
             )}
           >
@@ -609,7 +612,7 @@ export function GymTrainingPanel({
             className={cn(
               'min-h-[48px] px-3.5 rounded-xl border text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap transition-[transform,color,background-color,border-color] duration-150 active:scale-[0.98] cursor-pointer',
               todayLog?.status === 'missed'
-                ? 'bg-slate-600 text-white border-slate-600 dark:bg-slate-500 dark:border-slate-500'
+                ? 'bg-ink-secondary text-surface border-ink-secondary'
                 : 'bg-canvas text-ink-secondary border-rule hover:border-rule-strong hover:text-ink'
             )}
           >
@@ -792,7 +795,7 @@ export function GymTrainingPanel({
           </div>
 
           {/* 7-Day Timetable Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+          <div ref={weekStripRef} className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
             {weekSlots.map((slot) => {
               const dayPlan = gymState.split[slot.weekday];
               const dayLog = gymState.logs[slot.isoDate];
@@ -803,6 +806,7 @@ export function GymTrainingPanel({
               return (
                 <button
                   key={slot.isoDate}
+                  data-gym-day=""
                   type="button"
                   onClick={() => {
                     setSelectedIso(slot.isoDate);
@@ -834,10 +838,7 @@ export function GymTrainingPanel({
                       {slot.shortDay} {slot.dayNum}
                     </span>
                     {dayLog?.status === 'done' ? (
-                      <span
-                        className="w-4 h-4 rounded-full text-white inline-flex items-center justify-center shrink-0"
-                        style={{ backgroundColor: 'var(--forma-emerald)' }}
-                      >
+                      <span className="w-4 h-4 rounded-full bg-accent text-accent-ink inline-flex items-center justify-center shrink-0">
                         <Check className="w-2.5 h-2.5" />
                       </span>
                     ) : dayLog?.status === 'rest' ? (
@@ -1052,27 +1053,27 @@ export function GymTrainingPanel({
                   {/* Add Exercise Row */}
                   <form
                     onSubmit={handleAddExercise}
-                    className="flex flex-wrap sm:flex-nowrap items-center gap-2 pt-1"
+                    className="grid grid-cols-2 sm:flex sm:flex-nowrap items-center gap-2 pt-1"
                   >
                     <Input
                       value={newExerciseName}
                       onChange={(e) => setNewExerciseName(e.target.value)}
                       placeholder="Add exercise (e.g., Incline Dumbbell Press)"
                       aria-label="New exercise name"
-                      className="h-10 text-xs sm:text-sm bg-surface flex-1 min-w-[160px]"
+                      className="col-span-2 sm:col-span-1 h-10 text-xs sm:text-sm bg-surface flex-1 min-w-0"
                     />
                     <Input
                       value={newExerciseTarget}
                       onChange={(e) => setNewExerciseTarget(e.target.value)}
                       placeholder="Sets × reps (3 × 10)"
                       aria-label="New exercise sets and reps"
-                      className="h-10 text-xs font-mono tabular-nums bg-surface w-[132px] shrink-0"
+                      className="h-10 text-xs font-mono tabular-nums bg-surface w-full sm:w-[132px] shrink-0"
                     />
                     <Button
                       type="submit"
                       size="sm"
                       disabled={!newExerciseName.trim()}
-                      className="h-10 px-4 shrink-0 whitespace-nowrap"
+                      className="h-10 px-4 shrink-0 whitespace-nowrap justify-center"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       Add
@@ -1103,17 +1104,12 @@ export function GymTrainingPanel({
                         'min-h-[36px] px-3 rounded-lg border text-xs font-medium whitespace-nowrap transition-[transform,colors] active:scale-[0.97] cursor-pointer',
                         active
                           ? opt.id === 'done'
-                            ? 'text-white border-transparent'
+                            ? 'bg-accent text-accent-ink border-accent'
                             : opt.id === 'missed'
-                            ? 'bg-slate-600 text-white border-slate-600'
-                            : 'bg-accent text-accent-ink border-accent'
+                            ? 'bg-ink-secondary text-surface border-ink-secondary'
+                            : 'bg-surface-muted text-ink border-rule-strong'
                           : 'bg-surface text-ink-secondary border-rule hover:text-ink'
                       )}
-                      style={
-                        active && opt.id === 'done'
-                          ? { backgroundColor: 'var(--forma-emerald)' }
-                          : undefined
-                      }
                     >
                       {opt.label}
                     </button>
@@ -1156,7 +1152,7 @@ export function GymTrainingPanel({
               transition={DRAWER_TRANSITION}
               className="overflow-hidden space-y-6"
             >
-              <SpotlightCard className="rounded-[26px] p-5 sm:p-6 space-y-2.5">
+              <SpotlightCard className="rounded-2xl p-5 sm:p-6 space-y-2.5">
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                   <Input
                     ref={quickLogInputRef}
@@ -1205,7 +1201,7 @@ export function GymTrainingPanel({
                 )}
               </SpotlightCard>
 
-              <SpotlightCard className="rounded-[26px] p-5 sm:p-6 space-y-5">
+              <SpotlightCard className="rounded-2xl p-5 sm:p-6 space-y-5">
                 <div className="grid grid-cols-3 gap-3 pb-4 border-b border-rule">
                   <div>
                     <p className="text-[11px] text-ink-muted">Total logs</p>
@@ -1236,7 +1232,7 @@ export function GymTrainingPanel({
                       <Button
                         variant="outline"
                         size="sm"
-                        className="min-h-[40px] rounded-full px-5"
+                        className="min-h-[40px] rounded-lg px-4"
                         onClick={() => quickLogInputRef.current?.focus()}
                       >
                         <Plus className="w-3.5 h-3.5" />

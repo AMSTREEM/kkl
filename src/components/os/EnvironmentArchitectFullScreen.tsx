@@ -526,7 +526,8 @@ export function EnvironmentArchitectFullScreen({
 
   const hasSeedBottleneck = Boolean(!config.architectCompleted && introSeed?.bottleneck);
   const hasSeedEnergy = Boolean(!config.architectCompleted && introSeed?.energyWindow);
-  const introActive = hasSeedBottleneck || hasSeedEnergy;
+  const seedTaskText = !config.architectCompleted ? introSeed?.customTaskText?.trim() || '' : '';
+  const introActive = hasSeedBottleneck || hasSeedEnergy || Boolean(seedTaskText);
   const skipStep4 = hasSeedBottleneck && !overrideEditIntro;
   const skipStep5 = hasSeedEnergy && !overrideEditIntro;
 
@@ -540,8 +541,11 @@ export function EnvironmentArchitectFullScreen({
       const label = ENERGY_WINDOW_OPTIONS.find((o) => o.id === draft.rhythm.energyWindow)?.label;
       if (label) parts.push(label);
     }
+    if (seedTaskText) {
+      parts.push(`Task: ${seedTaskText}`);
+    }
     return parts;
-  }, [hasSeedBottleneck, hasSeedEnergy, draft.bottleneck, draft.rhythm.energyWindow]);
+  }, [hasSeedBottleneck, hasSeedEnergy, seedTaskText, draft.bottleneck, draft.rhythm.energyWindow]);
 
   const mountedRef = useRef(true);
   const timersRef = useRef<number[]>([]);

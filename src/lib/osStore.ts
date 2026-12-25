@@ -74,6 +74,7 @@ import {
   VALID_PROJECT_QUARTER,
   VALID_PROJECT_STATUS,
   VALID_TASK_PRIORITY,
+  VALID_TASK_RECURRENCE,
   VALID_TASK_STATUS,
   VALID_VAULT_KIND,
   VALID_VAULT_STATUS,
@@ -146,7 +147,8 @@ function buildProfilePayload(uid: string, profile: Partial<UserProfileData>, isC
     ...(Array.isArray(profile.onboardingCompletedSteps)
       ? { onboardingCompletedSteps: sanitizeStringArray(profile.onboardingCompletedSteps, 30, 64) }
       : {}),
-    ...(typeof profile.environmentConfigJson === 'string' && profile.environmentConfigJson.length <= 4000
+    ...(typeof profile.environmentConfigJson === 'string' &&
+    new TextEncoder().encode(profile.environmentConfigJson).length <= 4000
       ? { environmentConfigJson: profile.environmentConfigJson }
       : {}),
     updatedAt: serverTimestamp(),
@@ -170,6 +172,7 @@ function buildTaskPayload(uid: string, item: TaskItem, isCreate: boolean) {
     priority: normalizeEnumValue(item.priority, VALID_TASK_PRIORITY, 'normal'),
     dueDate: sanitizeOptionalIsoDate(item.dueDate),
     dueTime: sanitizeOptionalTimeHHMM(item.dueTime),
+    recurrence: normalizeEnumValue(item.recurrence, VALID_TASK_RECURRENCE, 'none'),
     areaId: sanitizeText(item.areaId, 64) || 'personal_dev',
     projectId: (item.projectId ?? '').slice(0, OS_LIMITS.idMax),
     courseId: (item.courseId ?? '').slice(0, OS_LIMITS.idMax),
@@ -331,7 +334,7 @@ function buildEventPayload(uid: string, item: OsCalendarEvent, isCreate: boolean
   const rawEnd = sanitizeOptionalTimeHHMM(item.endTime);
   const allDay = typeof item.allDay === 'boolean' ? item.allDay : !rawStart;
   const startTime = allDay ? '' : rawStart;
-  const endTime = allDay || !startTime || (rawEnd && rawEnd < startTime) ? '' : rawEnd;
+  const endTime = allDay || !startTime || (rawEnd && rawEnd <= startTime) ? '' : rawEnd;
   const date = sanitizeOptionalIsoDate(item.date) || toLocalIsoDate();
   const base: Record<string, unknown> = {
     id: item.id,
@@ -349,6 +352,15 @@ function buildEventPayload(uid: string, item: OsCalendarEvent, isCreate: boolean
     clientId: (item.clientId ?? '').slice(0, OS_LIMITS.idMax),
     updatedAt: serverTimestamp(),
   };
+  if (typeof item.googleEventId === 'string' && item.googleEventId.trim()) {
+    base.googleEventId = item.googleEventId.trim().slice(0, OS_LIMITS.googleEventIdMax);
+  }
+  if (item.syncSource === 'forma' || item.syncSource === 'google') {
+    base.syncSource = item.syncSource;
+  }
+  if (typeof item.googleUpdatedAt === 'string' && item.googleUpdatedAt.trim()) {
+    base.googleUpdatedAt = item.googleUpdatedAt.trim().slice(0, OS_LIMITS.googleUpdatedAtMax);
+  }
   if (isCreate) base.createdAt = serverTimestamp();
   return base;
 }
@@ -540,11 +552,47 @@ export async function ensureCloudOsWorkspace(
   }
 }
 
+function getFirestoreErrorCode(error: unknown): string {
+  if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
+    return error.code;
+  }
+  const msg = error instanceof Error ? error.message : String(error);
+  if (msg.includes('permission-denied') || msg.includes('PERMISSION_DENIED')) return 'permission-denied';
+  if (msg.includes('not-found') || msg.includes('No document to update')) return 'not-found';
+  return '';
+}
+
 export async function updateCloudProfile(uid: string, next: UserProfileData): Promise<void> {
   const userRef = doc(db, 'users', uid);
   try {
     await updateDoc(userRef, buildProfilePayload(uid, next, false));
   } catch (error) {
+    const code = getFirestoreErrorCode(error);
+    if (code === 'not-found' || code === 'permission-denied') {
+      try {
+        const snap = await getDoc(userRef);
+        if (!snap.exists()) {
+          await setDoc(userRef, buildProfilePayload(uid, next, true));
+          return;
+        }
+        const existingData = snap.data();
+        const email =
+          typeof existingData.email === 'string' && existingData.email.length <= OS_LIMITS.emailMax
+            ? existingData.email
+            : typeof next.email === 'string' && next.email.length <= OS_LIMITS.emailMax
+            ? next.email
+            : undefined;
+        const cleanPayload = buildProfilePayload(uid, { ...next, email }, false);
+        if (typeof email === 'string') {
+          cleanPayload.email = email;
+        }
+        cleanPayload.createdAt = existingData.createdAt ?? serverTimestamp();
+        await setDoc(userRef, cleanPayload);
+        return;
+      } catch (recoveryError) {
+        handleFirestoreError(recoveryError, OperationType.UPDATE, `users/${uid}`);
+      }
+    }
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
 }

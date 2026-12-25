@@ -1,8 +1,10 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Bell,
+  CalendarDays,
   CheckCircle2,
   Compass,
   Download,
@@ -10,6 +12,7 @@ import {
   LogOut,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Upload,
 } from 'lucide-react';
@@ -49,7 +52,26 @@ import {
   validateImportPayload,
 } from '../../core/safeImport';
 import { FEEDBACK_TONE_OPTIONS } from '../../core/feedback';
+import { buildIcsCalendar, downloadIcsFile } from '../../core/calendarSync';
+import {
+  dispatchMorningNudge,
+  getNotificationPermissionState,
+  MorningNudgePrefs,
+  readMorningNudgePrefs,
+  requestNudgeNotificationPermission,
+  writeMorningNudgePrefs,
+} from '../../lib/morningNudge';
+import {
+  BackgroundPushState,
+  readBackgroundPushState,
+  sendBackgroundPushTest,
+  subscribeBackgroundPush,
+  unsubscribeBackgroundPush,
+  updateBackgroundPushSchedule,
+} from '../../lib/pushNotifications';
+import type { BillingConfigResponse, BillingStatusResponse } from '../../lib/billingClient';
 import { PendingSyncBanner } from './LoadingAndEmptyStates';
+import { PWAInstallButton } from './PwaControls';
 import { SlidingPillTabs, SpotlightCard, SpringProgressBar } from '../MotionPrimitives';
 import { SectionHeading } from './OsPrimitives';
 import { Button } from '../ui/button';
@@ -58,6 +80,7 @@ import { TactileSelect } from '../ui/tactile-select';
 import { cn } from '../../lib/utils';
 
 interface OsSettingsViewProps {
+  ownerId?: string;
   mode: 'preview' | 'cloud';
   userEmail?: string | null;
   profile: UserProfileData;
@@ -103,6 +126,16 @@ interface OsSettingsViewProps {
   onRetryEnvironmentSync?: () => Promise<void>;
   retryingEnvSync?: boolean;
   onOpenArchitect?: () => void;
+  onShowToast?: (msg: string, tone?: 'neutral' | 'positive' | 'danger') => void;
+  billingConfig?: BillingConfigResponse | null;
+  billingStatus?: BillingStatusResponse;
+  onOpenBilling?: () => void;
+  googleConnected?: boolean;
+  googleNeedsReconnect?: boolean;
+  syncingGoogle?: boolean;
+  lastGoogleSyncAt?: string | null;
+  onConnectGoogleCalendar?: () => Promise<void>;
+  onSyncGoogleCalendar?: () => void;
 }
 
 const MODULE_META: { id: OptionalModuleId; label: string; desc: string }[] = [
@@ -112,6 +145,7 @@ const MODULE_META: { id: OptionalModuleId; label: string; desc: string }[] = [
 ];
 
 export function OsSettingsView({
+  ownerId = 'preview',
   mode,
   userEmail,
   profile,
@@ -148,6 +182,16 @@ export function OsSettingsView({
   onRetryEnvironmentSync,
   retryingEnvSync = false,
   onOpenArchitect,
+  onShowToast,
+  billingConfig,
+  billingStatus,
+  onOpenBilling,
+  googleConnected = false,
+  googleNeedsReconnect = false,
+  syncingGoogle = false,
+  lastGoogleSyncAt = null,
+  onConnectGoogleCalendar,
+  onSyncGoogleCalendar,
 }: OsSettingsViewProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [validation, setValidation] = useState<ImportValidationResult | null>(null);
@@ -162,6 +206,120 @@ export function OsSettingsView({
     failedChunks: 0,
     message: '',
   });
+  const [nudgePrefs, setNudgePrefs] = useState<MorningNudgePrefs>(() =>
+    readMorningNudgePrefs(ownerId)
+  );
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(
+    () => getNotificationPermissionState()
+  );
+  const [pushState, setPushState] = useState<BackgroundPushState | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void readBackgroundPushState().then((next) => {
+      if (active) setPushState(next);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const updateNudgePrefs = (patch: Partial<MorningNudgePrefs>) => {
+    setNudgePrefs((curr) => {
+      const next = { ...curr, ...patch };
+      writeMorningNudgePrefs(ownerId, next);
+      if (pushState?.subscribed && mode === 'cloud') {
+        const tz = new Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+        void updateBackgroundPushSchedule({
+          timeHHMM: next.timeHHMM,
+          timeZone: tz,
+          enabled: next.enabled,
+        });
+      }
+      return next;
+    });
+  };
+
+  const handleRequestNotifications = async () => {
+    const res = await requestNudgeNotificationPermission();
+    setNotifPermission(res);
+    if (res === 'granted') {
+      onShowToast?.('Browser morning reminders enabled.', 'positive');
+    } else if (res === 'denied') {
+      onShowToast?.('Browser notifications are blocked — in-app nudges remain active.', 'neutral');
+    }
+  };
+
+  const handleEnableBackgroundPush = async () => {
+    if (pushBusy) return;
+    setPushBusy(true);
+    try {
+      const tz = new Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      const next = await subscribeBackgroundPush({
+        timeHHMM: nudgePrefs.timeHHMM,
+        timeZone: tz,
+        enabled: nudgePrefs.enabled,
+      });
+      setPushState(next);
+      setNotifPermission(next.permission);
+      onShowToast?.('Background morning briefings enabled for this device.', 'positive');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not enable background push.';
+      onShowToast?.(msg, 'danger');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDisableBackgroundPush = async () => {
+    if (pushBusy) return;
+    setPushBusy(true);
+    try {
+      await unsubscribeBackgroundPush();
+      const next = await readBackgroundPushState();
+      setPushState(next);
+      onShowToast?.('Background device push turned off.', 'neutral');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleSendBackgroundPushTest = async () => {
+    if (pushBusy) return;
+    setPushBusy(true);
+    try {
+      const res = await sendBackgroundPushTest(pushState?.endpoint);
+      onShowToast?.(res.message, res.sentCount > 0 ? 'positive' : 'neutral');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not send background test push.';
+      onShowToast?.(msg, 'danger');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleExportIcs = () => {
+    const todayIso = toLocalIsoDate();
+    const ics = buildIcsCalendar(events, tasks);
+    downloadIcsFile(`forma-schedule-${todayIso}.ics`, ics);
+    onShowToast?.('Exported .ics calendar file.', 'positive');
+  };
+
+  const handleTestMorningNudge = () => {
+    const todayIso = toLocalIsoDate();
+    const openTasks = tasks.filter((t) => t.status !== 'done');
+    const overdueCount = openTasks.filter((t) => Boolean(t.dueDate) && t.dueDate < todayIso).length;
+    const goodHabits = habits.filter((h) => h.polarity === 'good');
+    const habitsOpenCount = goodHabits.filter((h) => !(h.completedDates ?? []).includes(todayIso)).length;
+    dispatchMorningNudge({
+      openTaskCount: openTasks.length,
+      overdueCount,
+      topTaskTitle: openTasks[0]?.title,
+      habitsOpenCount,
+      pushToast: (msg, tone) => onShowToast?.(msg, tone),
+    });
+  };
 
   const handleExport = () => {
     const payload = {
@@ -251,6 +409,206 @@ export function OsSettingsView({
             Sign in with Google
           </Button>
         )}
+      </SpotlightCard>
+
+      {/* Membership & Plan */}
+      {onOpenBilling && (
+        <SpotlightCard className="rounded-[26px] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <p className="text-xs font-medium text-ink-muted">Membership &amp; Plan</p>
+              {billingStatus?.isPro && (
+                <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border border-rule-strong text-ink">
+                  <ShieldCheck className="w-3 h-3" />
+                  FORMA Pro
+                </span>
+              )}
+            </div>
+            <p className="mt-1 font-display text-lg font-semibold text-ink">
+              {billingStatus?.isPro ? 'FORMA Pro Membership Active' : 'FORMA Personal ($0)'}
+            </p>
+            <p className="text-xs text-ink-secondary mt-0.5">
+              {billingStatus?.isPro
+                ? `Active ${billingStatus.planInterval || 'Pro'} subscription${
+                    billingStatus.currentPeriodEnd
+                      ? ` · renews ${billingStatus.currentPeriodEnd.slice(0, 10)}`
+                      : ''
+                  }. Manage payment methods and invoices securely via Stripe.`
+                : billingConfig?.stripeConfigured
+                ? 'Upgrade to FORMA Pro ($12/mo or $96/yr) for live two-way Google Calendar sync, background push briefings, and full AI orchestration.'
+                : 'View Personal vs FORMA Pro capabilities ($12/mo or $96/yr).'}
+            </p>
+          </div>
+          <Button
+            variant={billingStatus?.isPro ? 'outline' : 'default'}
+            onClick={onOpenBilling}
+            className="shrink-0"
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            {billingStatus?.isPro ? 'Manage Billing' : 'Upgrade to FORMA Pro'}
+          </Button>
+        </SpotlightCard>
+      )}
+
+      {/* Install App, Calendar Sync & Gentle Morning Nudges */}
+      <SpotlightCard className="rounded-[26px] p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <p className="text-xs font-medium text-ink-muted">Device, Calendar &amp; Push</p>
+            <h2 className="mt-0.5 font-display text-lg font-semibold text-ink">
+              Install App, Google Calendar Sync &amp; Background Briefings
+            </h2>
+            <p className="text-xs text-ink-secondary mt-0.5">
+              Install FORMA offline, sync two-way with Google Calendar, or schedule morning device push briefings.
+            </p>
+          </div>
+          <div className="shrink-0">
+            <PWAInstallButton variant="settings" />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-4 border-t border-rule">
+          <div className="rounded-2xl border border-rule bg-canvas p-4 flex flex-col justify-between gap-3">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+                  <CalendarDays className="w-4 h-4 text-ink-secondary" />
+                  Google Calendar Two-Way Sync &amp; .ics Export
+                </div>
+                {mode === 'cloud' && googleConnected && !googleNeedsReconnect && (
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+                    Connected
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-ink-muted mt-1 leading-relaxed">
+                {mode === 'cloud'
+                  ? lastGoogleSyncAt
+                    ? `Pull remote events and push FORMA blocks with diff confirmation before writes (last synced ${lastGoogleSyncAt}).`
+                    : 'Pull remote events and push FORMA blocks with explicit confirmation before any write.'
+                  : `Sign in with Google to run live two-way Calendar sync, or export ${events.length} event(s) as .ics anytime.`}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {mode === 'cloud' && onSyncGoogleCalendar && (
+                <Button
+                  size="sm"
+                  disabled={syncingGoogle}
+                  onClick={
+                    googleNeedsReconnect && onConnectGoogleCalendar
+                      ? () => void onConnectGoogleCalendar()
+                      : onSyncGoogleCalendar
+                  }
+                >
+                  <RefreshCw className={cn('w-3.5 h-3.5', syncingGoogle && 'animate-spin')} />
+                  {syncingGoogle
+                    ? 'Syncing…'
+                    : googleNeedsReconnect
+                    ? 'Reconnect Google Calendar'
+                    : googleConnected
+                    ? 'Sync Calendar Now'
+                    : 'Connect & Sync Google'}
+                </Button>
+              )}
+              <Button variant="outline" size="sm" onClick={handleExportIcs}>
+                <Download className="w-3.5 h-3.5" />
+                Export Calendar (.ics)
+              </Button>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-rule bg-canvas p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+                <Bell className="w-4 h-4 text-ink-secondary" />
+                Morning Briefing &amp; Background Push
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={nudgePrefs.enabled}
+                onClick={() => updateNudgePrefs({ enabled: !nudgePrefs.enabled })}
+                className={cn(
+                  'min-h-[30px] px-3 rounded-full border text-[11px] font-semibold transition-colors cursor-pointer',
+                  nudgePrefs.enabled
+                    ? 'bg-accent text-accent-ink border-accent'
+                    : 'bg-surface text-ink-secondary border-rule hover:text-ink'
+                )}
+              >
+                {nudgePrefs.enabled ? 'On' : 'Off'}
+              </button>
+            </div>
+
+            <p className="text-xs text-ink-muted leading-relaxed">
+              Receive a daily morning clarity briefing after your chosen time — inside FORMA and via background Web Push on installed browsers.
+            </p>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="morning-nudge-time" className="text-xs text-ink-secondary">
+                Time:
+              </label>
+              <Input
+                id="morning-nudge-time"
+                type="time"
+                value={nudgePrefs.timeHHMM}
+                onChange={(e) => updateNudgePrefs({ timeHHMM: e.target.value || '08:30' })}
+                className="w-auto h-9 text-xs"
+              />
+              {pushState?.supported && mode === 'cloud' ? (
+                pushState.subscribed ? (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-9 text-xs"
+                      disabled={pushBusy}
+                      onClick={() => void handleSendBackgroundPushTest()}
+                    >
+                      Send push test
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-9 text-xs"
+                      disabled={pushBusy}
+                      onClick={() => void handleDisableBackgroundPush()}
+                    >
+                      Turn off push
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-9 text-xs"
+                    disabled={pushBusy}
+                    onClick={() => void handleEnableBackgroundPush()}
+                  >
+                    {pushBusy ? 'Enabling…' : 'Enable background push'}
+                  </Button>
+                )
+              ) : (
+                notifPermission !== 'unsupported' &&
+                notifPermission !== 'granted' && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-9 text-xs"
+                    onClick={() => void handleRequestNotifications()}
+                  >
+                    {notifPermission === 'denied' ? 'Browser alerts blocked' : 'Allow browser alerts'}
+                  </Button>
+                )
+              )}
+              {notifPermission === 'granted' && (!pushState?.subscribed || mode !== 'cloud') && (
+                <span className="font-mono text-[11px] text-ink-muted">Browser alerts active</span>
+              )}
+              <Button variant="ghost" size="sm" className="h-9 text-xs" onClick={handleTestMorningNudge}>
+                Test in-app nudge
+              </Button>
+            </div>
+          </div>
+        </div>
       </SpotlightCard>
 
       {/* Pending environment cloud sync notice */}
@@ -351,7 +709,7 @@ export function OsSettingsView({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <p className="text-xs text-ink-muted mb-2">Reader Font</p>
               <SlidingPillTabs
@@ -690,7 +1048,7 @@ export function OsSettingsView({
                     onClick={() => setImportMode('replace')}
                     className={cn(
                       'px-3.5 py-2 rounded-2xl border text-xs text-left cursor-pointer',
-                      importMode === 'replace' ? 'bg-danger text-white border-danger' : 'bg-surface border-rule text-ink'
+                      importMode === 'replace' ? 'bg-danger text-[var(--forma-danger-ink)] border-danger' : 'bg-surface border-rule text-ink'
                     )}
                   >
                     <p className="font-semibold">Stage-Verify-Prune Replace</p>
@@ -762,6 +1120,10 @@ export function OsSettingsView({
           )}
         </div>
       </SpotlightCard>
+
+      <p className="text-center font-mono text-[11px] text-ink-muted pt-1 pb-2">
+        FORMA by Amstreem · forma.amstreem.com
+      </p>
     </div>
   );
 }

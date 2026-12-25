@@ -34,6 +34,7 @@ export const OS_PAGE_SIZES: Record<OsCollectionName, number> = {
 const LOCAL_PREVIEW_KEY = 'forma_oryn_preview_v1';
 const THEME_KEY = 'forma_theme_preference_v1';
 const CLOUD_SESSION_HINT_KEY = 'forma_has_cloud_session_v1';
+const PREVIEW_SESSION_HINT_KEY = 'forma_has_preview_session_v1';
 
 export function emptyOsPagination(): OsPaginationMap {
   return {
@@ -78,6 +79,27 @@ export function writeCloudSessionHint(active: boolean): void {
   try {
     if (active) localStorage.setItem(CLOUD_SESSION_HINT_KEY, '1');
     else localStorage.removeItem(CLOUD_SESSION_HINT_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function readPreviewSessionHint(): boolean {
+  try {
+    const explicit = localStorage.getItem(PREVIEW_SESSION_HINT_KEY);
+    if (explicit === '0') return false;
+    if (explicit === '1') return true;
+    // Upgrade existing preview users who already have saved local workspace data
+    return localStorage.getItem(LOCAL_PREVIEW_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function writePreviewSessionHint(active: boolean): void {
+  try {
+    if (active) localStorage.setItem(PREVIEW_SESSION_HINT_KEY, '1');
+    else localStorage.setItem(PREVIEW_SESSION_HINT_KEY, '0');
   } catch {
     // ignore storage errors
   }
@@ -244,6 +266,7 @@ export interface LandingSeed {
   primaryPull?: LandingPullId;
   bottleneck?: LandingBottleneckId;
   energyWindow?: LandingEnergyWindowId;
+  customTaskText?: string;
   updatedAt: number;
 }
 
@@ -293,7 +316,13 @@ export function readLandingSeed(): LandingSeed | null {
     ) {
       seed.energyWindow = parsed.energyWindow as LandingEnergyWindowId;
     }
-    if (!seed.primaryPull && !seed.bottleneck && !seed.energyWindow) return null;
+    if (typeof parsed.customTaskText === 'string') {
+      const clean = parsed.customTaskText.trim().slice(0, 120);
+      if (clean) seed.customTaskText = clean;
+    }
+    if (!seed.primaryPull && !seed.bottleneck && !seed.energyWindow && !seed.customTaskText) {
+      return null;
+    }
     return seed;
   } catch {
     return null;
@@ -307,12 +336,33 @@ export function writeLandingSeed(patch: Omit<LandingSeed, 'updatedAt'>): Landing
     ...patch,
     updatedAt: Date.now(),
   };
+  if (typeof next.customTaskText === 'string') {
+    const clean = next.customTaskText.trim().slice(0, 120);
+    if (clean) next.customTaskText = clean;
+    else delete next.customTaskText;
+  }
   try {
     localStorage.setItem(LANDING_SEED_KEY, JSON.stringify(next));
   } catch {
     // ignore storage errors
   }
   return next;
+}
+
+export function clearLandingCustomTask(): void {
+  const existing = readLandingSeed();
+  if (!existing?.customTaskText) return;
+  const rest: LandingSeed = { ...existing, updatedAt: Date.now() };
+  delete rest.customTaskText;
+  if (!rest.primaryPull && !rest.bottleneck && !rest.energyWindow) {
+    clearLandingSeed();
+    return;
+  }
+  try {
+    localStorage.setItem(LANDING_SEED_KEY, JSON.stringify(rest));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function clearLandingSeed(): void {
@@ -323,3 +373,20 @@ export function clearLandingSeed(): void {
   }
 }
 
+const HOME_SCREEN_PROMPT_SEEN_KEY = 'forma_a2hs_seen_v1';
+
+export function readHomeScreenPromptSeen(): boolean {
+  try {
+    return localStorage.getItem(HOME_SCREEN_PROMPT_SEEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function writeHomeScreenPromptSeen(): void {
+  try {
+    localStorage.setItem(HOME_SCREEN_PROMPT_SEEN_KEY, '1');
+  } catch {
+    // ignore storage errors
+  }
+}

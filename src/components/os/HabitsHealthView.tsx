@@ -48,6 +48,8 @@ import {
   writeHabitAnchor,
 } from '../../core/todayMomentum';
 import { AnimatedCheck, SlidingPillTabs, SpotlightCard } from '../MotionPrimitives';
+import { ANIME_EASE, prefersReducedMotion } from '../../lib/animeMotion';
+import { animate, stagger } from 'animejs';
 import { ConfirmActionDialog, EmptyState, LightDaySwitch, LoadMoreBar, MiniRing, RoomCard, RoomMetaLine, SectionHeading } from './OsPrimitives';
 import { GymTrainingPanel } from './GymTrainingPanel';
 import { Button } from '../ui/button';
@@ -212,6 +214,35 @@ export function HabitsHealthView({
   const [habitSaving, setHabitSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ kind: 'habit' | 'health'; id: string; title: string } | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
+  const heatmapGridRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (activeTab !== 'habits' || prefersReducedMotion()) return;
+    const grid = heatmapGridRef.current;
+    if (!grid) return;
+    const cells = Array.from(grid.querySelectorAll<HTMLElement>('[data-habit-cell]'));
+    if (!cells.length) return;
+    const anim = animate(cells, {
+      opacity: [0, 1],
+      scale: [0.84, 1],
+      duration: 280,
+      delay: stagger(8, { from: 'first' }),
+      ease: ANIME_EASE.outQuart,
+      onComplete: () => {
+        for (const el of cells) {
+          el.style.removeProperty('opacity');
+          el.style.removeProperty('transform');
+        }
+      },
+    });
+    return () => {
+      anim.cancel();
+      for (const el of cells) {
+        el.style.removeProperty('opacity');
+        el.style.removeProperty('transform');
+      }
+    };
+  }, [activeTab]);
 
   const starterAction = useMemo(
     () => buildRoomStarterAction('habits', userLifeProfile),
@@ -494,7 +525,7 @@ export function HabitsHealthView({
       {activeTab === 'habits' && (
         <div className="space-y-6">
           {/* Quick add habit */}
-          <SpotlightCard className="rounded-[26px] p-4 sm:p-5">
+          <SpotlightCard className="rounded-2xl p-4 sm:p-5">
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
               <Input
                 value={title}
@@ -504,17 +535,17 @@ export function HabitsHealthView({
                 className="flex-1"
                 aria-label="New habit title"
               />
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
                 <Button
                   type="button"
                   variant="outline"
                   onClick={() => setHabitOptionsOpen((v) => !v)}
-                  className="h-10 px-3.5"
+                  className="h-11 sm:h-10 px-3.5 justify-center"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
                   Options
                 </Button>
-                <Button onClick={() => void handleAddHabit()} disabled={!title.trim() || habitSaving} className="h-10">
+                <Button onClick={() => void handleAddHabit()} disabled={!title.trim() || habitSaving} className="h-11 sm:h-10 justify-center">
                   <Plus className="w-3.5 h-3.5" />
                   {habitSaving ? 'Saving…' : 'Track Habit'}
                 </Button>
@@ -554,8 +585,8 @@ export function HabitsHealthView({
                       aria-label="Habit cue"
                     />
                   </div>
-                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-medium text-ink-muted mr-1">When:</span>
+                  <div className="mt-2.5 grid grid-cols-4 sm:flex sm:flex-wrap items-center gap-1.5">
+                    <span className="col-span-4 sm:col-span-1 text-[11px] font-medium text-ink-muted sm:mr-1">When:</span>
                     {RHYTHM_ANCHOR_OPTIONS.map((opt) => {
                       const active = newHabitAnchor === opt.id;
                       return (
@@ -565,7 +596,7 @@ export function HabitsHealthView({
                           onClick={() => setNewHabitAnchor(opt.id)}
                           aria-pressed={active}
                           className={cn(
-                            'min-h-[30px] px-2.5 rounded-full border text-[11px] font-medium transition-colors cursor-pointer',
+                            'min-h-[36px] sm:min-h-[30px] px-1.5 sm:px-2.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer text-center',
                             active
                               ? 'bg-accent text-accent-ink border-accent'
                               : 'bg-canvas text-ink-secondary border-rule hover:text-ink hover:border-rule-strong'
@@ -592,7 +623,7 @@ export function HabitsHealthView({
                   <Button
                     size="sm"
                     disabled={habitSaving}
-                    className="min-h-[44px] px-5 rounded-full"
+                    className="min-h-[40px] px-4 rounded-lg"
                     onClick={() =>
                       void handleAddHabit({
                         title: starterAction.presetTitle,
@@ -723,11 +754,11 @@ export function HabitsHealthView({
                                   onClick={() => handleCycleHabitAnchor(h)}
                                   title="Cycle time-of-day rhythm"
                                   className={cn(
-                                    'min-h-[28px] px-2 rounded-full border text-[10px] font-medium transition-colors cursor-pointer',
+                                    'min-h-[26px] px-2 rounded-md border text-[10px] font-medium transition-colors cursor-pointer',
                                     recovery.doneToday
                                       ? 'border-accent-ink/25 bg-accent-ink/10 text-accent-ink/90 hover:bg-accent-ink/20'
                                       : anchor !== 'anytime'
-                                      ? 'border-[var(--forma-cobalt-border)] bg-[var(--forma-cobalt-soft)] text-[var(--forma-cobalt)]'
+                                      ? 'border-rule-strong bg-accent-soft text-ink'
                                       : 'border-rule bg-surface text-ink-muted hover:text-ink'
                                   )}
                                 >
@@ -738,10 +769,10 @@ export function HabitsHealthView({
                                     'shrink-0 inline-flex items-center gap-1.5 font-mono text-[10px] tabular-nums',
                                     recovery.doneToday
                                       ? recovery.recoveredToday
-                                        ? 'px-2.5 py-1 rounded-full bg-accent-ink/15 text-accent-ink font-medium'
+                                        ? 'text-accent-ink font-medium'
                                         : 'opacity-80'
                                       : recovery.needsRecovery
-                                      ? 'px-2.5 py-1 rounded-full bg-surface-muted border border-rule-strong text-ink font-medium'
+                                      ? 'text-ink font-medium'
                                       : 'text-ink-muted'
                                   )}
                                 >
@@ -791,7 +822,7 @@ export function HabitsHealthView({
                         <button
                           type="button"
                           onClick={() => setDetailsDrawerOpen(true)}
-                          className="min-h-[40px] px-4 rounded-full border border-invert-rule bg-invert-chip text-xs font-medium text-invert-ink hover:bg-invert-rule transition-colors cursor-pointer shrink-0 self-start"
+                          className="min-h-[38px] px-3.5 rounded-lg border border-invert-rule bg-invert-chip text-xs font-medium text-invert-ink hover:bg-invert-rule transition-colors cursor-pointer shrink-0 self-start"
                         >
                           View history
                         </button>
@@ -1041,10 +1072,11 @@ export function HabitsHealthView({
                             </div>
                           </div>
                           <div className="overflow-x-auto forma-scroll pb-1">
-                            <div className="inline-grid grid-flow-col grid-rows-7 gap-1.5">
+                            <div ref={heatmapGridRef} className="inline-grid grid-flow-col grid-rows-7 gap-1.5">
                               {heatmap.map((cell) => (
                                 <div
                                   key={cell.iso}
+                                  data-habit-cell=""
                                   title={`${cell.iso}: ${cell.completedCount}/${cell.totalGoodHabits} habits`}
                                   className={cn(
                                     'w-5 h-5 sm:w-6 sm:h-6 rounded-[6px] border transition-[transform,colors] duration-150 hover:scale-[1.18] shrink-0',
@@ -1068,7 +1100,7 @@ export function HabitsHealthView({
                             <div className="w-full h-[220px]">
                               <ResponsiveContainer width="100%" height="100%">
                                 <BarChart data={chartData}>
-                                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--forma-rule)" />
+                                  <CartesianGrid vertical={false} stroke="var(--forma-rule)" />
                                   <XAxis dataKey="name" tick={{ fontSize: 10, fill: 'var(--forma-ink-muted)' }} axisLine={false} tickLine={false} />
                                   <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: 'var(--forma-ink-muted)' }} axisLine={false} tickLine={false} />
                                   <Tooltip
