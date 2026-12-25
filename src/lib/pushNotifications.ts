@@ -1,4 +1,5 @@
 import { getCurrentAuthUser } from './firebaseAuth';
+import { readStoredEntitlementToken } from './billingClient';
 
 export interface BackgroundPushState {
   supported: boolean;
@@ -120,11 +121,13 @@ export async function subscribeBackgroundPush(params: {
   }
 
   const idToken = await user.getIdToken();
+  const entToken = readStoredEntitlementToken(user.uid);
   const res = await fetch('/api/push/subscribe', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${idToken}`,
+      ...(entToken ? { 'x-forma-entitlement': entToken } : {}),
     },
     body: JSON.stringify({
       subscription: sub.toJSON(),
@@ -160,11 +163,13 @@ export async function updateBackgroundPushSchedule(params: {
     const sub = reg ? await reg.pushManager.getSubscription() : null;
     if (!sub) return false;
     const idToken = await user.getIdToken();
+    const entToken = readStoredEntitlementToken(user.uid);
     const res = await fetch('/api/push/subscribe', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
+        ...(entToken ? { 'x-forma-entitlement': entToken } : {}),
       },
       body: JSON.stringify({
         subscription: sub.toJSON(),
@@ -210,11 +215,13 @@ export async function sendBackgroundPushTest(endpoint?: string | null): Promise<
     throw new Error('Sign in with Google first to send a background push notification.');
   }
   const idToken = await user.getIdToken();
+  const entToken = readStoredEntitlementToken(user.uid);
   const res = await fetch('/api/push/test', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${idToken}`,
+      ...(entToken ? { 'x-forma-entitlement': entToken } : {}),
     },
     body: JSON.stringify({ endpoint: endpoint || undefined }),
   });

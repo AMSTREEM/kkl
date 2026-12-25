@@ -36,7 +36,11 @@ import {
 } from '../lib/osLocalStore';
 import { AddToHomeScreenModal } from './AddToHomeScreenModal';
 import { usePWAInstall } from '../hooks/usePWAInstall';
-import { FORMA_PLANS, PLAN_COMPARISON_ROWS } from '../core/billingPlans';
+import {
+  calculateYearlySavingsPercent,
+  FORMA_PLANS,
+  PLAN_COMPARISON_ROWS,
+} from '../core/billingPlans';
 import { cn } from '../lib/utils';
 
 export interface PublicLandingProps {
@@ -156,16 +160,16 @@ const CHORD_FREQUENCIES: Record<LandingEnergyWindowId, readonly [number, number]
 };
 
 const INITIAL_TASKS: FolioTaskItem[] = [
-  { id: 't1', text: 'Finish quarterly memo draft', done: false },
-  { id: 't2', text: 'Reply to Maya about Thursday', done: false },
-  { id: 't3', text: 'Walk 20 min before sunset', done: false },
+  { id: 't1', text: 'Ship onboarding v1 release', done: false },
+  { id: 't2', text: 'Upper body hypertrophy · 45 min', done: false },
+  { id: 't3', text: 'Reply to early beta users', done: false },
 ];
 
 const INITIAL_LATER = [
-  'Sort cloud storage',
-  'Book dentist follow-up',
-  'Review recurring plans',
-  'Saved weekend reading',
+  'Refactor billing webhook logs',
+  'Restock creatine & electrolytes',
+  'Outline Sunday build log',
+  'Review Q2 runway sheet',
 ];
 
 const LAYER_META: ReadonlyArray<{ id: FolioLayerId; label: string; caption: string }> = [
@@ -766,11 +770,12 @@ export function PublicLanding({
                         )}
                         style={{ fontSize: 'clamp(2.35rem, 4.5vw, 3.85rem)' }}
                       >
-                        One quiet surface for the whole day.
+                        Build your life. Don’t just manage it.
                       </h1>
                       <p className={cn('text-sm sm:text-base leading-relaxed max-w-md', bodyClass)}>
-                        An architectural planner built to hold three clear actions, steady routines,
-                        and the breathing room between them.
+                        Turn scattered ambitions across work, business, training, and personal
+                        growth into structured, consistent progress—built for young builders and
+                        independent professionals.
                       </p>
                       <div className="pt-1 flex flex-wrap items-center gap-3">
                         <button
@@ -1177,10 +1182,13 @@ export function PublicLanding({
                     FORMA Membership
                   </p>
                   <h2 className="mt-1 font-display text-2xl sm:text-3xl font-semibold tracking-tight">
-                    Calm software built to endure
+                    Build your life. Don’t just manage it.
                   </h2>
                   <p className={cn('mt-1.5 text-xs sm:text-sm leading-relaxed', bodyClass)}>
-                    Start free with the core personal operating environment. Upgrade to FORMA Pro ($12/mo or $96/yr) when you want live two-way Google Calendar sync, background push briefings, and full AI orchestration.
+                    Every new account starts with a 7-day Pro trial (no payment card required), then
+                    keeps full workspace tools plus limited Personal AI on Free ($0) or stays Pro
+                    ($2/mo or $19.99/yr) for all 8 Intelligence Engines, Google Calendar sync, and
+                    background push briefings.
                   </p>
                 </div>
                 <button
@@ -1213,7 +1221,19 @@ export function PublicLanding({
                   >
                     <div>
                       <div className="flex items-baseline justify-between gap-2">
-                        <h3 className="font-display text-lg font-semibold">{plan.name}</h3>
+                        <div className="flex items-center gap-2">
+                          <h3 className="font-display text-lg font-semibold">{plan.name}</h3>
+                          {plan.badge && (
+                            <span
+                              className={cn(
+                                'font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border',
+                                isDark ? 'border-white/20 text-white/80' : 'border-black/20 text-black/80'
+                              )}
+                            >
+                              {plan.badge}
+                            </span>
+                          )}
+                        </div>
                         <span className="font-display text-xl font-semibold tabular-nums">
                           {plan.monthlyPriceUsd === 0
                             ? '$0'
@@ -1221,8 +1241,9 @@ export function PublicLanding({
                         </span>
                       </div>
                       {plan.yearlyPriceUsd > 0 && (
-                        <p className={cn('font-mono text-[11px] mt-0.5', metaClass)}>
-                          or ${plan.yearlyPriceUsd}/year (save 33%)
+                        <p className={cn('font-mono text-[11px] mt-0.5 tabular-nums', metaClass)}>
+                          or ${plan.yearlyPriceUsd}/year (save{' '}
+                          {calculateYearlySavingsPercent(plan.monthlyPriceUsd, plan.yearlyPriceUsd)}%)
                         </p>
                       )}
                       <p className={cn('mt-1.5 text-xs leading-relaxed', bodyClass)}>{plan.tagline}</p>
@@ -1258,7 +1279,7 @@ export function PublicLanding({
                   >
                     <span className={cn('truncate', bodyClass)}>{row.label}</span>
                     <span className="shrink-0 font-mono text-[11px] font-medium">
-                      {row.includedInPersonal ? 'All plans' : 'Pro'}
+                      {row.includedInPersonal ? 'Personal' : 'Pro'}
                     </span>
                   </div>
                 ))}
@@ -1290,7 +1311,7 @@ export function PublicLanding({
                     primaryBtnClass
                   )}
                 >
-                  <span>{isAuthenticated ? 'Open Workspace' : 'Start Free or Upgrade'}</span>
+                  <span>{isAuthenticated ? 'Open Workspace' : 'Start 14-Day Trial'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>

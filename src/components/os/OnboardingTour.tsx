@@ -17,12 +17,14 @@ import {
 } from 'lucide-react';
 import {
   EnvironmentConfig,
+  OccupationSituationId,
   OptionalModuleId,
   ProjectQuarter,
   TaskItem,
   TaskPriority,
   WorkspaceView,
 } from '../../types/os';
+import { OCCUPATION_OPTIONS } from '../../core/lifeProfile';
 import {
   FOCUS_SUGGESTION_CHIPS,
   OnboardingArtifacts,
@@ -39,6 +41,7 @@ import { cn } from '../../lib/utils';
 
 export interface QuickSetupPayload {
   name: string;
+  occupation?: OccupationSituationId;
   selectedCardIds: QuickSetupAreaCardId[];
   focusGoal: string;
   tinyHabits: Array<{ title: string; cue: string }>;
@@ -137,6 +140,7 @@ function QuickSetupDialogBody({
   const [seedTask] = useState<string>(() => readLandingSeed()?.customTaskText ?? '');
   const [step, setStep] = useState(0);
   const [name, setName] = useState(initialName);
+  const [occupation, setOccupation] = useState<OccupationSituationId | undefined>(undefined);
   const [selectedAreas, setSelectedAreas] = useState<QuickSetupAreaCardId[]>([
     'work_goals',
     'daily_habits',
@@ -219,6 +223,7 @@ function QuickSetupDialogBody({
       if (onFinishQuickSetup) {
         await onFinishQuickSetup({
           name: name.trim(),
+          occupation,
           selectedCardIds: selectedAreas,
           focusGoal: focusGoal.trim(),
           tinyHabits: finalHabits,
@@ -299,7 +304,7 @@ function QuickSetupDialogBody({
                         What should we call you?
                       </h2>
                       <p className="text-sm text-ink-secondary">
-                        We&apos;ll keep things personal and calm.
+                        Build your life. Don’t just manage it.
                       </p>
                     </div>
                     <form
@@ -307,6 +312,7 @@ function QuickSetupDialogBody({
                         e.preventDefault();
                         handleNext();
                       }}
+                      className="space-y-4"
                     >
                       <Input
                         autoFocus
@@ -316,6 +322,32 @@ function QuickSetupDialogBody({
                         aria-label="Your name"
                         className="h-12 text-base rounded-xl bg-canvas"
                       />
+                      <div className="space-y-2">
+                        <p className="text-xs font-medium text-ink-muted">
+                          What are you building right now? (optional)
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {OCCUPATION_OPTIONS.map((opt) => {
+                            const active = occupation === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => setOccupation(active ? undefined : opt.id)}
+                                aria-pressed={active}
+                                className={cn(
+                                  'min-h-[34px] px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer',
+                                  active
+                                    ? 'bg-accent text-accent-ink border-accent'
+                                    : 'bg-canvas text-ink-secondary border-rule hover:text-ink hover:border-rule-strong'
+                                )}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </form>
                   </>
                 )}
@@ -387,7 +419,7 @@ function QuickSetupDialogBody({
                         autoFocus
                         value={focusGoal}
                         onChange={(e) => setFocusGoal(e.target.value)}
-                        placeholder="e.g. Launch my portfolio"
+                        placeholder="e.g. Ship v1 and train 4x/week"
                         aria-label="Main 30-day focus"
                         className="h-12 text-base rounded-xl bg-canvas"
                       />

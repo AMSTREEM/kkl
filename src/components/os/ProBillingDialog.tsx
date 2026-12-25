@@ -1,10 +1,13 @@
 import { useState } from 'react';
 import { Check, ExternalLink, Loader2, ShieldCheck, Sparkles, X } from 'lucide-react';
+import type { CurrencyCode } from '../../types/os';
 import {
   BillingInterval,
   calculateYearlySavingsPercent,
   FORMA_PLANS,
   formatPlanPriceLabel,
+  formatRegionalPriceHint,
+  INTELLIGENCE_ENGINES,
   PLAN_COMPARISON_ROWS,
 } from '../../core/billingPlans';
 import {
@@ -30,6 +33,7 @@ interface ProBillingDialogProps {
   onOpenAuth: () => void;
   billingConfig: BillingConfigResponse | null;
   billingStatus: BillingStatusResponse;
+  currencyCode?: CurrencyCode;
   onToast: (msg: string, tone?: 'neutral' | 'positive' | 'danger') => void;
 }
 
@@ -40,6 +44,7 @@ export function ProBillingDialog({
   onOpenAuth,
   billingConfig,
   billingStatus,
+  currencyCode,
   onToast,
 }: ProBillingDialogProps) {
   const [interval, setInterval] = useState<BillingInterval>('yearly');
@@ -54,6 +59,7 @@ export function ProBillingDialog({
     proPlan.yearlyPriceUsd
   );
   const priceDisplay = formatPlanPriceLabel(interval);
+  const regionalHint = formatRegionalPriceHint(currencyCode, interval);
   const intervalConfigured =
     interval === 'yearly'
       ? Boolean(billingConfig?.yearlyConfigured)
@@ -124,17 +130,30 @@ export function ProBillingDialog({
             <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted">
               FORMA Membership
             </span>
-            {billingStatus.isPro && (
+            {billingStatus.isPro ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-rule-strong bg-canvas px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-ink">
                 <ShieldCheck className="w-3 h-3" />
                 Pro Active
               </span>
-            )}
+            ) : billingStatus.trialActive ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-rule-strong bg-canvas px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-ink tabular-nums">
+                <Sparkles className="w-3 h-3" />
+                Trial · {billingStatus.trialDaysRemaining}d left
+              </span>
+            ) : isAuthenticated && billingStatus.trialEndsAt ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-rule bg-canvas px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
+                Trial Ended · Free Active
+              </span>
+            ) : null}
           </div>
           <DialogTitle className="mt-1 font-display text-2xl sm:text-3xl tracking-tight">
             {billingStatus.isPro
               ? 'Your FORMA Pro Membership'
-              : 'Built to stay calm — built to pay for itself'}
+              : billingStatus.trialActive
+              ? `${billingStatus.trialDaysRemaining} ${
+                  billingStatus.trialDaysRemaining === 1 ? 'day' : 'days'
+                } left in your Pro trial`
+              : 'Build your life. Don’t just manage it.'}
           </DialogTitle>
           <DialogDescription>
             {billingStatus.isPro
@@ -145,36 +164,49 @@ export function ProBillingDialog({
                     ? ` · renews ${billingStatus.currentPeriodEnd.slice(0, 10)}`
                     : ''
                 }.`
-              : 'Personal remains free forever for core planning. Upgrade to FORMA Pro for live two-way Google Calendar sync, background push briefings, and full AI orchestration.'}
+              : billingStatus.trialActive
+              ? 'You have full access to all 8 Intelligence Engines, Google Calendar sync, and background push during your 7-day no-card trial.'
+              : 'FORMA Free ($0) includes your core workspace and limited Personal AI (12 runs/mo). Upgrade to FORMA Pro ($2/mo or $19.99/yr) for all 8 Intelligence Engines, 250 monthly runs, Google Calendar sync, and background push.'}
           </DialogDescription>
         </DialogHeader>
 
+        {billingStatus.aiUsage && (
+          <div className="mt-3 rounded-xl border border-rule bg-canvas px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-ink-secondary">
+              Monthly AI fair-use allowance ({billingStatus.aiUsage.tier === 'free' ? 'FORMA Free' : 'FORMA Pro'})
+            </span>
+            <span className="font-mono text-[11px] text-ink tabular-nums">
+              {billingStatus.aiUsage.used} / {billingStatus.aiUsage.limit} used · {billingStatus.aiUsage.remaining} left
+            </span>
+          </div>
+        )}
+
         {/* Billing Interval Toggle */}
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rule bg-canvas p-2.5">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rule bg-canvas p-2.5">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => setInterval('monthly')}
               className={cn(
-                'min-h-[36px] px-4 rounded-xl text-xs font-medium transition-colors cursor-pointer',
+                'min-h-[36px] px-4 rounded-xl text-xs font-medium transition-colors cursor-pointer tabular-nums',
                 interval === 'monthly'
                   ? 'bg-accent text-accent-ink'
                   : 'text-ink-secondary hover:text-ink'
               )}
             >
-              Monthly ($12/mo)
+              Monthly (${proPlan.monthlyPriceUsd}/mo)
             </button>
             <button
               type="button"
               onClick={() => setInterval('yearly')}
               className={cn(
-                'min-h-[36px] px-4 rounded-xl text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-2',
+                'min-h-[36px] px-4 rounded-xl text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-2 tabular-nums',
                 interval === 'yearly'
                   ? 'bg-accent text-accent-ink'
                   : 'text-ink-secondary hover:text-ink'
               )}
             >
-              <span>Annual ($96/yr)</span>
+              <span>Annual (${proPlan.yearlyPriceUsd}/yr)</span>
               {savingsPct > 0 && (
                 <span
                   className={cn(
@@ -189,9 +221,16 @@ export function ProBillingDialog({
               )}
             </button>
           </div>
-          <span className="px-2 font-mono text-[11px] text-ink-muted">
-            {priceDisplay.effectiveMonthlyLabel}
-          </span>
+          <div className="px-2 text-right">
+            <span className="font-mono text-[11px] text-ink-muted tabular-nums block">
+              {priceDisplay.effectiveMonthlyLabel}
+            </span>
+            {regionalHint && (
+              <span className="font-mono text-[10px] text-ink-muted/80 tabular-nums block">
+                {regionalHint}
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Two-column plan cards */}
@@ -335,6 +374,34 @@ export function ProBillingDialog({
           </div>
         )}
 
+        {/* 8 Intelligence Engines summary */}
+        <div className="mt-6 pt-5 border-t border-rule">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-ink-muted">
+              8 Intelligence Engines
+            </p>
+            <span className="text-[11px] text-ink-muted">
+              1 included free (12/mo) · All 8 in Pro (250/mo)
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {INTELLIGENCE_ENGINES.map((eng) => (
+              <div
+                key={eng.id}
+                className="rounded-2xl border border-rule bg-canvas px-3.5 py-3 space-y-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-ink">{eng.name}</span>
+                  <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+                    {eng.tier === 'free' ? 'Free + Pro' : 'Pro'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-ink-secondary leading-snug">{eng.description}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+
         {/* Feature Comparison Matrix */}
         <div className="mt-6 pt-5 border-t border-rule">
           <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-ink-muted mb-3">
@@ -343,7 +410,7 @@ export function ProBillingDialog({
           <div className="rounded-2xl border border-rule overflow-hidden divide-y divide-rule">
             <div className="grid grid-cols-12 bg-canvas px-4 py-2.5 text-[11px] font-medium text-ink-muted">
               <div className="col-span-8">Capability</div>
-              <div className="col-span-2 text-center">Personal</div>
+              <div className="col-span-2 text-center">Free</div>
               <div className="col-span-2 text-center">Pro</div>
             </div>
             {PLAN_COMPARISON_ROWS.map((row) => (

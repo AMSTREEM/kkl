@@ -106,7 +106,15 @@ export interface SeededTemplateItem {
   focusTag?: FocusTagId;
 }
 
+export type OccupationSituationId =
+  | 'entrepreneur'
+  | 'freelancer'
+  | 'professional'
+  | 'side_builder'
+  | 'student';
+
 export interface UserLifeProfile {
+  occupation?: OccupationSituationId;
   selectedAreas: LifeAreaId[];
   primaryAreas: LifeAreaId[];
   focusTags: FocusTagId[];

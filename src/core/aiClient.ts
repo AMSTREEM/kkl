@@ -8,9 +8,12 @@ import {
   PrimaryDestination,
   WorkspaceView,
 } from '../types/os';
+import type { IntelligenceEngineId } from './billingPlans';
+import type { AiQuotaUsage } from '../lib/billingClient';
 
 export type AiClientErrorCode =
   | 'auth_required'
+  | 'pro_required'
   | 'rate_limited'
   | 'unavailable'
   | 'validation'
@@ -19,11 +22,21 @@ export type AiClientErrorCode =
 export class AiClientError extends Error {
   code: AiClientErrorCode;
   status: number;
-  constructor(message: string, code: AiClientErrorCode, status: number) {
+  serverCode?: string;
+  aiUsage?: AiQuotaUsage;
+  constructor(
+    message: string,
+    code: AiClientErrorCode,
+    status: number,
+    serverCode?: string,
+    aiUsage?: AiQuotaUsage
+  ) {
     super(message);
     this.name = 'AiClientError';
     this.code = code;
     this.status = status;
+    this.serverCode = serverCode;
+    this.aiUsage = aiUsage;
   }
 }
 
@@ -49,7 +62,10 @@ export async function checkAiHealth(): Promise<AiHealthStatus> {
 }
 
 async function buildAuthHeaders(): Promise<Record<string, string>> {
-  const { getCurrentAuthUser } = await import('../lib/firebaseAuth');
+  const [{ getCurrentAuthUser }, { readStoredEntitlementToken }] = await Promise.all([
+    import('../lib/firebaseAuth'),
+    import('../lib/billingClient'),
+  ]);
   const user = getCurrentAuthUser();
   if (!user) {
     throw new AiClientError(
@@ -68,15 +84,27 @@ async function buildAuthHeaders(): Promise<Record<string, string>> {
       401
     );
   }
+  const entToken = readStoredEntitlementToken(user.uid);
   return {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${token}`,
+    ...(entToken ? { 'x-forma-entitlement': entToken } : {}),
   };
 }
 
 function classifyError(status: number, serverCode?: string): AiClientErrorCode {
   if (status === 401 || serverCode === 'auth_required') return 'auth_required';
-  if (status === 429 || serverCode === 'rate_limited') return 'rate_limited';
+  if (
+    status === 402 ||
+    serverCode === 'pro_required' ||
+    serverCode === 'pro_engine_required' ||
+    serverCode === 'free_quota_exceeded'
+  ) {
+    return 'pro_required';
+  }
+  if (status === 429 || serverCode === 'rate_limited' || serverCode === 'pro_quota_exceeded') {
+    return 'rate_limited';
+  }
   if (status === 503 || status === 502 || status === 403) return 'unavailable';
   if (status === 400) return 'validation';
   return 'unknown';
@@ -99,20 +127,24 @@ async function postAuthedAi<T>(url: string, payload: unknown, validCheck: (d: un
     );
   }
   const data = (await res.json().catch(() => null)) as
-    | ({ error?: string; code?: string } & Record<string, unknown>)
+    | ({ error?: string; code?: string; aiUsage?: AiQuotaUsage } & Record<string, unknown>)
     | null;
   if (!res.ok || !validCheck(data)) {
     const code = classifyError(res.status, data?.code);
     const fallbackMsg =
       code === 'auth_required'
         ? 'Sign in with Google to use live FORMA AI.'
+        : code === 'pro_required'
+        ? 'Upgrade to FORMA Pro ($2/mo or $19.99/yr) to unlock all 8 Intelligence Engines and 250 monthly runs.'
         : code === 'rate_limited'
         ? 'You have sent several requests quickly. Please pause a moment and try again.'
         : 'FORMA AI is temporarily unavailable. Your workspace is still here.';
     throw new AiClientError(
       typeof data?.error === 'string' && data.error.trim() ? data.error : fallbackMsg,
       code,
-      res.status
+      res.status,
+      typeof data?.code === 'string' ? data.code : undefined,
+      data?.aiUsage
     );
   }
   return data;
@@ -126,11 +158,11 @@ export interface ArchitectDiscoveryRequest {
 
 export async function requestArchitectDiscovery(
   payload: ArchitectDiscoveryRequest
-): Promise<AiDiscoveryResponse> {
-  return postAuthedAi<AiDiscoveryResponse>(
+): Promise<AiDiscoveryResponse & { usage?: AiQuotaUsage }> {
+  return postAuthedAi<AiDiscoveryResponse & { usage?: AiQuotaUsage }>(
     '/api/ai/architect/discover',
     payload,
-    (d): d is AiDiscoveryResponse =>
+    (d): d is AiDiscoveryResponse & { usage?: AiQuotaUsage } =>
       Boolean(d && typeof d === 'object' && typeof (d as AiDiscoveryResponse).reply === 'string')
   );
 }
@@ -158,17 +190,18 @@ export interface ArchitectRequest {
 
 export async function requestEnvironmentArchitecture(
   payload: ArchitectRequest
-): Promise<AiEnvironmentProposal> {
-  return postAuthedAi<AiEnvironmentProposal>(
+): Promise<AiEnvironmentProposal & { usage?: AiQuotaUsage }> {
+  return postAuthedAi<AiEnvironmentProposal & { usage?: AiQuotaUsage }>(
     '/api/ai/architect',
     payload,
-    (d): d is AiEnvironmentProposal =>
+    (d): d is AiEnvironmentProposal & { usage?: AiQuotaUsage } =>
       Boolean(d && typeof d === 'object' && typeof (d as AiEnvironmentProposal).summary === 'string')
   );
 }
 
 export interface AssistRequest {
   message: string;
+  engine?: IntelligenceEngineId;
   destination: PrimaryDestination;
   activeView: WorkspaceView;
   enabledCapabilities: CapabilityId[];
@@ -180,6 +213,9 @@ export interface AssistResponse {
   reply: string;
   planSummary?: string;
   actions: AiProposedAction[];
+  engine?: IntelligenceEngineId;
+  cached?: boolean;
+  usage?: AiQuotaUsage;
 }
 
 export async function requestFormaAssist(payload: AssistRequest): Promise<AssistResponse> {

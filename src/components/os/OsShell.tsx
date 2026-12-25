@@ -61,6 +61,8 @@ interface OsShellProps {
   failedCount: number;
   inboxCount: number;
   isPro?: boolean;
+  trialActive?: boolean;
+  trialDaysRemaining?: number;
   onOpenBilling?: () => void;
   children: React.ReactNode;
 }
@@ -143,6 +145,8 @@ export function OsShell({
   failedCount,
   inboxCount,
   isPro = false,
+  trialActive = false,
+  trialDaysRemaining = 0,
   onOpenBilling,
   children,
 }: OsShellProps) {
@@ -565,11 +569,25 @@ export function OsShell({
                     >
                       <span className="flex items-center gap-2.5">
                         <ShieldCheck className="w-3.5 h-3.5 text-ink-muted shrink-0" />
-                        <span>{isPro ? 'FORMA Pro Membership' : 'Upgrade to FORMA Pro'}</span>
+                        <span>
+                          {isPro
+                            ? 'FORMA Pro Membership'
+                            : trialActive
+                            ? 'FORMA Pro Trial'
+                            : 'Upgrade to FORMA Pro'}
+                        </span>
                       </span>
-                      {isPro && (
+                      {isPro ? (
                         <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
                           Active
+                        </span>
+                      ) : trialActive && typeof trialDaysRemaining === 'number' ? (
+                        <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted tabular-nums">
+                          {trialDaysRemaining}d left
+                        </span>
+                      ) : (
+                        <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted tabular-nums">
+                          $2/mo
                         </span>
                       )}
                     </button>
@@ -867,11 +885,25 @@ export function OsShell({
                   >
                     <span className="flex items-center gap-2.5">
                       <ShieldCheck className="w-4 h-4 text-ink-muted shrink-0" />
-                      <span>{isPro ? 'FORMA Pro Membership' : 'Upgrade to FORMA Pro'}</span>
+                      <span>
+                        {isPro
+                          ? 'FORMA Pro Membership'
+                          : trialActive
+                          ? 'FORMA Pro Trial'
+                          : 'Upgrade to FORMA Pro'}
+                      </span>
                     </span>
-                    {isPro && (
+                    {isPro ? (
                       <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
                         Active
+                      </span>
+                    ) : trialActive && typeof trialDaysRemaining === 'number' ? (
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted tabular-nums">
+                        {trialDaysRemaining}d left
+                      </span>
+                    ) : (
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted tabular-nums">
+                        $2/mo
                       </span>
                     )}
                   </button>

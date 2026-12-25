@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, ArrowRight, Calculator, ChevronDown, ChevronUp, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Calculator, ChevronDown, ChevronUp, Plus, Sparkles, Trash2 } from 'lucide-react';
+import type { IntelligenceEngineId } from '../../core/billingPlans';
 import {
   Bar,
   BarChart,
@@ -378,6 +379,7 @@ export function AgencyView({
   onCreateClient,
   onUpdateClient,
   onDeleteClient,
+  onOpenAiEngine,
 }: {
   clients: AgencyClient[];
   currencyCode: CurrencyCode;
@@ -386,6 +388,7 @@ export function AgencyView({
   onCreateClient: (input: Omit<AgencyClient, 'id' | 'ownerId'>) => Promise<boolean>;
   onUpdateClient: (next: AgencyClient) => Promise<boolean>;
   onDeleteClient: (id: string) => Promise<boolean>;
+  onOpenAiEngine?: (engine: IntelligenceEngineId, prompt: string) => void;
 }) {
   const [name, setName] = useState('');
   const [company, setCompany] = useState('');
@@ -430,9 +433,26 @@ export function AgencyView({
   return (
     <div className="space-y-5">
       <SectionHeading
-        eyebrow="Optional Module · Agency"
+        eyebrow="Business · Agency CRM"
         title="Client Pipeline"
         description={`Track active retainers, discovery leads, and MRR in ${currencyCode} with one-click stage progression.`}
+        actions={
+          onOpenAiEngine ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                onOpenAiEngine(
+                  'business_growth',
+                  'Review my client pipeline, active retainers, and suggest concrete follow-ups for this week.'
+                )
+              }
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Client prep &amp; follow-ups
+            </Button>
+          ) : undefined
+        }
       />
 
       <div data-tour="module-agency" className="grid grid-cols-1 sm:grid-cols-3 gap-4">

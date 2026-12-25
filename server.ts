@@ -61,6 +61,7 @@ function checkRateLimit(key: string, maxRequests: number): boolean {
 
 interface AuthenticatedRequest extends express.Request {
   verifiedUid?: string;
+  authTimeSec?: number;
 }
 
 function logAiAudit(route: string, uid: string | undefined, status: number, startedAt: number, actionCount?: number): void {
@@ -124,6 +125,7 @@ async function requireFirebaseAuth(
       return;
     }
     req.verifiedUid = decoded.uid;
+    req.authTimeSec = typeof decoded.auth_time === 'number' ? decoded.auth_time : undefined;
     next();
   } catch {
     logAiAudit(req.path, undefined, 401, startedAt);
@@ -203,8 +205,49 @@ const ALLOWED_ACTION_TYPES = [
   'navigate',
 ] as const;
 
+const ALLOWED_ENGINES = [
+  'personal',
+  'orchestration',
+  'adaptive_planning',
+  'project_execution',
+  'reflection',
+  'business_growth',
+  'consistency',
+  'knowledge',
+] as const;
+
 type DestinationId = (typeof ALLOWED_DESTINATIONS)[number];
 type CapabilityId = (typeof ALLOWED_CAPABILITIES)[number];
+type IntelligenceEngineId = (typeof ALLOWED_ENGINES)[number];
+
+const PRO_ONLY_ENGINES = new Set<IntelligenceEngineId>([
+  'orchestration',
+  'adaptive_planning',
+  'project_execution',
+  'reflection',
+  'business_growth',
+  'consistency',
+  'knowledge',
+]);
+
+const ENGINE_INSTRUCTIONS: Record<IntelligenceEngineId, string> = {
+  personal:
+    'ACTIVE ENGINE: Personal Intelligence (Core Assistant). Tailor calm, realistic guidance to the user’s occupation, peak energy window, and active workspace snapshot. Suggest concrete, low-friction steps.',
+  orchestration:
+    'ACTIVE ENGINE: Daily & Life Orchestration Engine. Build a balanced daily execution plan that aligns work priorities, calendar blocks, gym/habit rhythms, and energy capacity without overloading today.',
+  adaptive_planning:
+    'ACTIVE ENGINE: Adaptive Planning Engine. Reschedule overdue or slipping tasks, protect deep-work blocks, trim scope realistically, and propose clean update_task / create_event adjustments for shifting weeks.',
+  project_execution:
+    'ACTIVE ENGINE: Project & Goal Execution Engine. Break stalled or ambiguous goals and business projects into ordered, concrete actionSteps and scheduled next tasks with realistic dates.',
+  reflection:
+    'ACTIVE ENGINE: Performance & Reflection Engine. Synthesize patterns from completed work, unfinished tasks, habit consistency, and energy to highlight what worked, what slipped without guilt, and next week’s single lever.',
+  business_growth:
+    'ACTIVE ENGINE: Business & Income Growth Engine. Focus on revenue pipeline, client follow-ups, retainers, deliverables, and high-leverage client actions inside Agency CRM and Work.',
+  consistency:
+    'ACTIVE ENGINE: Consistency & Energy Engine. Diagnose habit friction, gym adherence, sleep/energy strain, and recommend tiny, sustainable anchors or a Light Day recovery without streak shaming.',
+  knowledge:
+    'ACTIVE ENGINE: Knowledge & Execution Bridge. Triage Inbox items, synthesize scattered notes into structured Vault notes or Create Studio drafts, and convert key takeaways into concrete tasks.',
+};
 
 const CONSEQUENTIAL_ACTIONS = new Set<string>([
   'delete_task',
@@ -490,6 +533,136 @@ const ENTITLEMENT_SECRET =
 
 const entitlementsByUid = new Map<string, StoredEntitlement>();
 const stripeCustomerByUid = new Map<string, string>();
+const PRO_TRIAL_DAYS = 7;
+const FREE_MONTHLY_AI_LIMIT = 12;
+const PRO_MONTHLY_AI_LIMIT = 250;
+const AI_CACHE_TTL_MS = 3 * 60 * 1000;
+const accountCreationIsoByUid = new Map<string, string>();
+const firstSeenIsoByUid = new Map<string, string>();
+const aiUsageByUidMonth = new Map<string, number>();
+const aiResponseCache = new Map<
+  string,
+  {
+    expiresAt: number;
+    payload: {
+      reply: string;
+      planSummary?: string;
+      actions: Record<string, unknown>[];
+      engine: IntelligenceEngineId;
+    };
+  }
+>();
+
+const PRO_TRIAL_ENDED_ERROR =
+  'Your 7-day FORMA Pro trial has ended. Upgrade to FORMA Pro ($2/mo or $19.99/yr) for all 8 Intelligence Engines, Google Calendar sync, and background push.';
+
+interface AiQuotaUsage {
+  used: number;
+  limit: number;
+  remaining: number;
+  tier: 'free' | 'pro' | 'trial';
+  resetsAt: string;
+}
+
+function getUtcMonthKey(now = new Date()): string {
+  const y = now.getUTCFullYear();
+  const m = String(now.getUTCMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+function getNextMonthResetIso(now = new Date()): string {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1, 0, 0, 0, 0)).toISOString();
+}
+
+function getMonthlyUsageSnapshot(
+  uid: string,
+  state: { isPro: boolean; trialActive: boolean; hasProAccess: boolean }
+): AiQuotaUsage {
+  const monthKey = getUtcMonthKey();
+  const used = aiUsageByUidMonth.get(`${uid}:${monthKey}`) ?? 0;
+  const limit = state.hasProAccess ? PRO_MONTHLY_AI_LIMIT : FREE_MONTHLY_AI_LIMIT;
+  const tier: AiQuotaUsage['tier'] = state.isPro ? 'pro' : state.trialActive ? 'trial' : 'free';
+  return {
+    used,
+    limit,
+    remaining: Math.max(0, limit - used),
+    tier,
+    resetsAt: getNextMonthResetIso(),
+  };
+}
+
+function incrementMonthlyUsage(uid: string): void {
+  const monthKey = getUtcMonthKey();
+  const key = `${uid}:${monthKey}`;
+  aiUsageByUidMonth.set(key, (aiUsageByUidMonth.get(key) ?? 0) + 1);
+  if (aiUsageByUidMonth.size > 5000) {
+    const activeSuffix = `:${monthKey}`;
+    for (const k of aiUsageByUidMonth.keys()) {
+      if (!k.endsWith(activeSuffix)) aiUsageByUidMonth.delete(k);
+    }
+  }
+}
+
+function computeTrialStatus(
+  creationTimeIso: string | null | undefined,
+  nowMs: number = Date.now()
+): { trialActive: boolean; trialDaysRemaining: number; trialEndsAt: string | null } {
+  if (!creationTimeIso || typeof creationTimeIso !== 'string') {
+    return { trialActive: false, trialDaysRemaining: 0, trialEndsAt: null };
+  }
+  const createdMs = Date.parse(creationTimeIso);
+  if (!Number.isFinite(createdMs)) {
+    return { trialActive: false, trialDaysRemaining: 0, trialEndsAt: null };
+  }
+  const endsMs = createdMs + PRO_TRIAL_DAYS * 86_400_000;
+  const trialEndsAt = new Date(endsMs).toISOString();
+  const remainingMs = endsMs - nowMs;
+  if (remainingMs <= 0) {
+    return { trialActive: false, trialDaysRemaining: 0, trialEndsAt };
+  }
+  const trialDaysRemaining = Math.max(
+    1,
+    Math.min(PRO_TRIAL_DAYS, Math.ceil(remainingMs / 86_400_000))
+  );
+  return {
+    trialActive: true,
+    trialDaysRemaining,
+    trialEndsAt,
+  };
+}
+
+async function resolveAccountCreationIso(uid: string, authTimeSec?: number): Promise<string> {
+  const cached = accountCreationIsoByUid.get(uid);
+  if (cached) return cached;
+  if (adminApp) {
+    try {
+      const userRecord = await getAuth(adminApp).getUser(uid);
+      const creationTime = userRecord.metadata?.creationTime;
+      if (creationTime && Number.isFinite(Date.parse(creationTime))) {
+        const normalized = new Date(Date.parse(creationTime)).toISOString();
+        accountCreationIsoByUid.set(uid, normalized);
+        if (accountCreationIsoByUid.size > 5000) {
+          const oldest = accountCreationIsoByUid.keys().next().value;
+          if (oldest) accountCreationIsoByUid.delete(oldest);
+        }
+        return normalized;
+      }
+    } catch {
+      // Fall back to first-seen or auth_time if Auth Admin lookup temporarily fails.
+    }
+  }
+  const fallbackIso =
+    firstSeenIsoByUid.get(uid) ||
+    (typeof authTimeSec === 'number' && Number.isFinite(authTimeSec)
+      ? new Date(authTimeSec * 1000).toISOString()
+      : new Date().toISOString());
+  firstSeenIsoByUid.set(uid, fallbackIso);
+  if (firstSeenIsoByUid.size > 5000) {
+    const oldest = firstSeenIsoByUid.keys().next().value;
+    if (oldest) firstSeenIsoByUid.delete(oldest);
+  }
+  return fallbackIso;
+}
 
 function signEntitlementToken(uid: string, ent: StoredEntitlement): string {
   const payload = {
@@ -572,6 +745,98 @@ function recordStripeEntitlement(
   };
   entitlementsByUid.set(uid, ent);
   return ent;
+}
+
+async function resolveBillingState(
+  uid: string,
+  entitlementToken?: unknown,
+  authTimeSec?: number
+): Promise<{
+  isPro: boolean;
+  hasProAccess: boolean;
+  trialActive: boolean;
+  trialDaysRemaining: number;
+  trialEndsAt: string | null;
+  planInterval: 'monthly' | 'yearly' | null;
+  status: BillingStatusCode;
+  currentPeriodEnd: string | null;
+  entitlementToken?: string;
+}> {
+  let ent = entitlementsByUid.get(uid) || null;
+
+  if (!ent && entitlementToken) {
+    const verified = verifyEntitlementToken(entitlementToken, uid);
+    if (verified && verified.isPro) {
+      ent = verified;
+      entitlementsByUid.set(uid, ent);
+    }
+  }
+
+  if (!ent && stripeClient) {
+    const customerId = stripeCustomerByUid.get(uid);
+    if (customerId) {
+      try {
+        const list = await stripeClient.subscriptions.list({
+          customer: customerId,
+          status: 'all',
+          limit: 5,
+        });
+        const activeSub =
+          list.data.find((s) => s.status === 'active' || s.status === 'trialing') || list.data[0];
+        if (activeSub) {
+          ent = recordStripeEntitlement(uid, activeSub);
+        }
+      } catch {
+        // Ignore transient Stripe lookup error
+      }
+    }
+  }
+
+  const creationIso = await resolveAccountCreationIso(uid, authTimeSec);
+  const trial = computeTrialStatus(creationIso);
+  const isPro = Boolean(ent?.isPro);
+  const hasProAccess = isPro || trial.trialActive;
+
+  return {
+    isPro,
+    hasProAccess,
+    trialActive: trial.trialActive,
+    trialDaysRemaining: trial.trialDaysRemaining,
+    trialEndsAt: trial.trialEndsAt,
+    planInterval: ent?.planInterval ?? null,
+    status: ent?.status ?? (trial.trialActive ? 'trialing' : 'free'),
+    currentPeriodEnd: ent?.currentPeriodEnd ?? null,
+    entitlementToken: ent?.isPro ? signEntitlementToken(uid, ent) : undefined,
+  };
+}
+
+async function requireProOrTrial(
+  req: AuthenticatedRequest,
+  res: express.Response,
+  next: express.NextFunction
+): Promise<void> {
+  const uid = req.verifiedUid;
+  if (!uid) {
+    res.status(401).json({
+      error: 'Sign in with Google to continue.',
+      code: 'auth_required',
+    });
+    return;
+  }
+  const bodyToken =
+    req.body && typeof req.body === 'object'
+      ? (req.body as Record<string, unknown>).entitlementToken
+      : undefined;
+  const headerToken = req.headers['x-forma-entitlement'];
+  const state = await resolveBillingState(uid, bodyToken ?? headerToken, req.authTimeSec);
+  if (!state.hasProAccess) {
+    res.status(402).json({
+      error: PRO_TRIAL_ENDED_ERROR,
+      code: 'pro_required',
+    });
+    return;
+  }
+  next();
 }
 
 async function createServer() {
@@ -682,7 +947,7 @@ async function createServer() {
     res.json({ publicKey: activeVapidPublicKey, persistent: vapidPersistent });
   });
 
-  app.post('/api/push/subscribe', requireFirebaseAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/push/subscribe', requireFirebaseAuth, requireProOrTrial, (req: AuthenticatedRequest, res) => {
     if (!webPushReady) {
       res.status(503).json({ error: 'Push notifications are not configured.' });
       return;
@@ -744,7 +1009,7 @@ async function createServer() {
     res.json({ ok: true });
   });
 
-  app.post('/api/push/test', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/push/test', requireFirebaseAuth, requireProOrTrial, async (req: AuthenticatedRequest, res) => {
     if (!webPushReady) {
       res.status(503).json({ error: 'Push notifications are temporarily unavailable.' });
       return;
@@ -816,53 +1081,10 @@ async function createServer() {
   app.post('/api/billing/status', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
     const uid = req.verifiedUid!;
     const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
-    let ent = entitlementsByUid.get(uid) || null;
-
-    if (!ent && body.entitlementToken) {
-      const verified = verifyEntitlementToken(body.entitlementToken, uid);
-      if (verified && verified.isPro) {
-        ent = verified;
-        entitlementsByUid.set(uid, ent);
-      }
-    }
-
-    if (!ent && stripeClient) {
-      const customerId = stripeCustomerByUid.get(uid);
-      if (customerId) {
-        try {
-          const list = await stripeClient.subscriptions.list({
-            customer: customerId,
-            status: 'all',
-            limit: 5,
-          });
-          const activeSub =
-            list.data.find((s) => s.status === 'active' || s.status === 'trialing') ||
-            list.data[0];
-          if (activeSub) {
-            ent = recordStripeEntitlement(uid, activeSub);
-          }
-        } catch {
-          // Return stored or free status if Stripe lookup temporarily fails
-        }
-      }
-    }
-
-    if (!ent) {
-      res.json({
-        isPro: false,
-        planInterval: null,
-        status: 'free',
-        currentPeriodEnd: null,
-      });
-      return;
-    }
-
+    const state = await resolveBillingState(uid, body.entitlementToken, req.authTimeSec);
     res.json({
-      isPro: ent.isPro,
-      planInterval: ent.planInterval,
-      status: ent.status,
-      currentPeriodEnd: ent.currentPeriodEnd,
-      entitlementToken: ent.isPro ? signEntitlementToken(uid, ent) : undefined,
+      ...state,
+      aiUsage: getMonthlyUsageSnapshot(uid, state),
     });
   });
 
@@ -944,12 +1166,22 @@ async function createServer() {
       }
       const fallbackInterval = session.metadata?.interval === 'yearly' ? 'yearly' : 'monthly';
       const ent = recordStripeEntitlement(uid, subObj, fallbackInterval);
-      res.json({
+      const creationIso = await resolveAccountCreationIso(uid, req.authTimeSec);
+      const trial = computeTrialStatus(creationIso);
+      const billingSummary = {
         isPro: ent.isPro,
+        hasProAccess: ent.isPro || trial.trialActive,
+        trialActive: trial.trialActive,
+      };
+      res.json({
+        ...billingSummary,
+        trialDaysRemaining: trial.trialDaysRemaining,
+        trialEndsAt: trial.trialEndsAt,
         planInterval: ent.planInterval,
         status: ent.status,
         currentPeriodEnd: ent.currentPeriodEnd,
         entitlementToken: ent.isPro ? signEntitlementToken(uid, ent) : undefined,
+        aiUsage: getMonthlyUsageSnapshot(uid, billingSummary),
       });
     } catch {
       res.status(502).json({ error: 'Could not verify Stripe session status.' });
@@ -988,13 +1220,32 @@ async function createServer() {
   app.post('/api/ai/architect/discover', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
     const startedAt = Date.now();
     try {
+      const uid = req.verifiedUid!;
       const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+      const billing = await resolveBillingState(
+        uid,
+        body.entitlementToken ?? req.headers['x-forma-entitlement'],
+        req.authTimeSec
+      );
+      const usageBefore = getMonthlyUsageSnapshot(uid, billing);
+      if (usageBefore.remaining <= 0) {
+        logAiAudit('/api/ai/architect/discover', uid, billing.hasProAccess ? 429 : 402, startedAt);
+        res.status(billing.hasProAccess ? 429 : 402).json({
+          error: billing.hasProAccess
+            ? 'You have reached this month’s 250-run fair-use allowance. Your quota resets on the 1st of next month.'
+            : 'You have used all 12 monthly Personal AI runs on FORMA Free. Upgrade to FORMA Pro ($2/mo or $19.99/yr) for 250 monthly runs across all 8 Intelligence Engines.',
+          code: billing.hasProAccess ? 'pro_quota_exceeded' : 'free_quota_exceeded',
+          aiUsage: usageBefore,
+        });
+        return;
+      }
+
       const messages = formatTranscript(body.messages);
       const currentCaps = filterAllowed(body.currentCapabilities, ALLOWED_CAPABILITIES);
       const currentSections = filterAllowed(body.currentOverviewSections, ALLOWED_OVERVIEW_SECTIONS);
 
       if (messages.length === 0) {
-        logAiAudit('/api/ai/architect/discover', req.verifiedUid, 400, startedAt);
+        logAiAudit('/api/ai/architect/discover', uid, 400, startedAt);
         res.status(400).json({
           error: 'Share a quick message so FORMA can start understanding your routine.',
           code: 'validation',
@@ -1086,6 +1337,8 @@ async function createServer() {
           ? (parsed.extractedProfile as Record<string, unknown>)
           : {};
 
+      incrementMonthlyUsage(req.verifiedUid!);
+      const nextUsage = getMonthlyUsageSnapshot(req.verifiedUid!, billing);
       logAiAudit('/api/ai/architect/discover', req.verifiedUid, 200, startedAt);
       res.json({
         reply: clampString(parsed.reply, 600),
@@ -1100,6 +1353,7 @@ async function createServer() {
           struggles: clampString(rawProfile.struggles, 260) || undefined,
           helpWith: clampString(rawProfile.helpWith, 260) || undefined,
         },
+        usage: nextUsage,
       });
     } catch (err) {
       const info = extractGeminiError(err);
@@ -1114,7 +1368,25 @@ async function createServer() {
   app.post('/api/ai/architect', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
     const startedAt = Date.now();
     try {
+      const uid = req.verifiedUid!;
       const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+      const billing = await resolveBillingState(
+        uid,
+        body.entitlementToken ?? req.headers['x-forma-entitlement'],
+        req.authTimeSec
+      );
+      const usageBefore = getMonthlyUsageSnapshot(uid, billing);
+      if (usageBefore.remaining <= 0) {
+        logAiAudit('/api/ai/architect', uid, billing.hasProAccess ? 429 : 402, startedAt);
+        res.status(billing.hasProAccess ? 429 : 402).json({
+          error: billing.hasProAccess
+            ? 'You have reached this month’s 250-run fair-use allowance. Your quota resets on the 1st of next month.'
+            : 'You have used all 12 monthly Personal AI runs on FORMA Free. Upgrade to FORMA Pro ($2/mo or $19.99/yr) for 250 monthly runs across all 8 Intelligence Engines.',
+          code: billing.hasProAccess ? 'pro_quota_exceeded' : 'free_quota_exceeded',
+          aiUsage: usageBefore,
+        });
+        return;
+      }
       const mode = body.mode === 'customise' ? 'customise' : 'discover';
       const promptText = clampString(body.prompt, 1500);
       const understandingText = clampString(body.understandingSummary, 800);
@@ -1302,6 +1574,8 @@ async function createServer() {
         .filter(Boolean)
         .slice(0, 4);
 
+      incrementMonthlyUsage(req.verifiedUid!);
+      const nextUsage = getMonthlyUsageSnapshot(req.verifiedUid!, billing);
       logAiAudit('/api/ai/architect', req.verifiedUid, 200, startedAt);
       res.json({
         summary: clampString(parsed.summary, 600),
@@ -1314,6 +1588,7 @@ async function createServer() {
         hiddenReasons: sanitizeReasons(parsed.hiddenReasons, hiddenSet),
         workflows,
         suggestedFirstCapture: clampString(parsed.suggestedFirstCapture, 140) || undefined,
+        usage: nextUsage,
       });
     } catch (err) {
       const info = extractGeminiError(err);
@@ -1323,28 +1598,87 @@ async function createServer() {
   });
 
   // ---------------------------------------------------------
-  // POST /api/ai/assist — Full-System Operational FORMA AI
+  // POST /api/ai/assist — Unified 8-Engine Operational FORMA AI
   // ---------------------------------------------------------
   app.post('/api/ai/assist', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
     const startedAt = Date.now();
     try {
+      const uid = req.verifiedUid!;
       const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
       const message = clampString(body.message, 2000);
       if (!message) {
-        logAiAudit('/api/ai/assist', req.verifiedUid, 400, startedAt);
+        logAiAudit('/api/ai/assist', uid, 400, startedAt);
         res.status(400).json({ error: 'Enter a question or instruction for FORMA AI.', code: 'validation' });
         return;
       }
+
+      const rawEngine = typeof body.engine === 'string' ? body.engine.trim() : 'personal';
+      const engine: IntelligenceEngineId = (ALLOWED_ENGINES as readonly string[]).includes(rawEngine)
+        ? (rawEngine as IntelligenceEngineId)
+        : 'personal';
+
+      const billing = await resolveBillingState(
+        uid,
+        body.entitlementToken ?? req.headers['x-forma-entitlement'],
+        req.authTimeSec
+      );
+      const usageBefore = getMonthlyUsageSnapshot(uid, billing);
+
+      if (PRO_ONLY_ENGINES.has(engine) && !billing.hasProAccess) {
+        logAiAudit('/api/ai/assist', uid, 402, startedAt);
+        res.status(402).json({
+          error:
+            'This specialized Intelligence Engine requires FORMA Pro ($2/mo or $19.99/yr). Switch to Personal Intelligence (12 free runs/mo) or upgrade to unlock all 8 engines.',
+          code: 'pro_engine_required',
+          aiUsage: usageBefore,
+        });
+        return;
+      }
+
       const destination = clampString(body.destination, 32) || 'overview';
       const activeView = clampString(body.activeView, 32) || 'command';
       const enabledCaps = filterAllowed(body.enabledCapabilities, ALLOWED_CAPABILITIES);
       const contextSummary = clampString(body.contextSummary, 3600);
       const history = formatTranscript(body.history).slice(-6);
 
+      const cacheInput = JSON.stringify({
+        engine,
+        message,
+        destination,
+        activeView,
+        enabledCaps,
+        contextSummary,
+        history,
+      });
+      const cacheKey = `${uid}:${engine}:${crypto.createHash('sha256').update(cacheInput).digest('hex')}`;
+      const cachedHit = aiResponseCache.get(cacheKey);
+      if (cachedHit && cachedHit.expiresAt > Date.now()) {
+        logAiAudit('/api/ai/assist', uid, 200, startedAt, cachedHit.payload.actions.length);
+        res.json({
+          ...cachedHit.payload,
+          cached: true,
+          usage: usageBefore,
+        });
+        return;
+      }
+
+      if (usageBefore.remaining <= 0) {
+        logAiAudit('/api/ai/assist', uid, billing.hasProAccess ? 429 : 402, startedAt);
+        res.status(billing.hasProAccess ? 429 : 402).json({
+          error: billing.hasProAccess
+            ? 'You have reached this month’s 250-run fair-use allowance. Your quota resets on the 1st of next month.'
+            : 'You have used all 12 monthly Personal AI runs on FORMA Free. Upgrade to FORMA Pro ($2/mo or $19.99/yr) for 250 monthly runs across all 8 Intelligence Engines.',
+          code: billing.hasProAccess ? 'pro_quota_exceeded' : 'free_quota_exceeded',
+          aiUsage: usageBefore,
+        });
+        return;
+      }
+
       const ai = getGeminiClient();
       const systemInstruction = [
-        'You are FORMA AI, an intelligent, grounded assistant operating across a user’s personal operating environment.',
-        'Five fixed destinations: overview, organise (tasks, projects, goals, calendar, optional agency/finance), knowledge (notes vault, inbox, optional contacts/academics), create (writing/drafts studio), growth (optional habits, health, weekly reset).',
+        'You are FORMA AI, an intelligent personal operating assistant built for ambitious entrepreneurs, freelancers, and young professionals aged 20–32 who are building their careers, businesses, and personal lives simultaneously.',
+        ENGINE_INSTRUCTIONS[engine],
+        'Five fixed destinations: overview, organise (tasks, projects, goals, calendar, agency CRM, finance ledger), knowledge (notes vault, inbox, personal CRM contacts, academics), create (writing/drafts studio), growth (habits, gym & health, weekly review).',
         `Currently enabled optional capabilities: ${enabledCaps.join(', ') || 'none'}.`,
         'CRITICAL CAPABILITY BOUNDARY: Never propose create_course unless "academics" is enabled; never propose create_client unless "agency" is enabled; never propose create_finance_entry unless "finance" is enabled; never propose create_habit/toggle_habit_today/delete_habit unless "habits" is enabled — UNLESS you first propose an update_environment action enabling that capability.',
         'You may propose up to 6 coordinated, concrete actions that the user reviews and approves before anything executes.',
@@ -1352,7 +1686,7 @@ async function createServer() {
         'Provide a concise `planSummary` when proposing 1+ actions (what you understood and what the plan will change).',
         'For consequential actions (delete_task, delete_note, delete_habit, create_finance_entry, update_environment), explain the impact clearly in `description`.',
         'Never claim actions have already been saved; present them honestly as proposed steps waiting for approval.',
-        'Tone: calm, concise, intelligent, practical. Zero hype, zero guilt.',
+        'Tone: calm, sharp, practical, intelligent. Zero hype, zero guilt.',
       ].join('\n');
 
       const historyBlock = history.length
@@ -1363,6 +1697,7 @@ async function createServer() {
       const effectiveToday = localTodayMatch ? localTodayMatch[1] : new Date().toISOString().slice(0, 10);
 
       const userPrompt = [
+        `Active engine: ${engine}`,
         `Active destination: ${destination} (view: ${activeView})`,
         `Today: ${effectiveToday}`,
         `Enabled capabilities: ${enabledCaps.join(', ') || 'none'}`,
@@ -1701,12 +2036,37 @@ async function createServer() {
       const uniqueNotes = Array.from(new Set(blockedNotes));
       const baseReply = clampString(parsed.reply, 2400);
       const reply = uniqueNotes.length > 0 ? `${baseReply}\n\nNote: ${uniqueNotes.join(' ')}` : baseReply;
+      const planSummary = clampString(parsed.planSummary, 240) || undefined;
 
-      logAiAudit('/api/ai/assist', req.verifiedUid, 200, startedAt, actions.length);
-      res.json({
+      incrementMonthlyUsage(uid);
+      const nextUsage = getMonthlyUsageSnapshot(uid, billing);
+
+      const responsePayload = {
         reply,
-        planSummary: clampString(parsed.planSummary, 240) || undefined,
+        planSummary,
         actions,
+        engine,
+      };
+      aiResponseCache.set(cacheKey, {
+        expiresAt: Date.now() + AI_CACHE_TTL_MS,
+        payload: responsePayload,
+      });
+      if (aiResponseCache.size > 300) {
+        const now = Date.now();
+        for (const [k, entry] of aiResponseCache.entries()) {
+          if (entry.expiresAt <= now) aiResponseCache.delete(k);
+        }
+        if (aiResponseCache.size > 300) {
+          const oldest = aiResponseCache.keys().next().value;
+          if (oldest) aiResponseCache.delete(oldest);
+        }
+      }
+
+      logAiAudit('/api/ai/assist', uid, 200, startedAt, actions.length);
+      res.json({
+        ...responsePayload,
+        cached: false,
+        usage: nextUsage,
       });
     } catch (err) {
       const info = extractGeminiError(err);
@@ -1753,32 +2113,36 @@ async function createServer() {
   // Morning Briefing Background Push Dispatcher (checks every 60s when VAPID is active)
   if (webPushReady) {
     setInterval(() => {
-      const now = new Date();
-      for (const [uid, subs] of pushSubscriptionsByUid.entries()) {
-        for (const entry of subs) {
-          if (!entry.enabled) continue;
-          const clock = getLocalClockForZone(entry.timeZone, now);
-          if (clock.hhmm >= entry.timeHHMM && entry.lastSentLocalDate !== clock.dateIso) {
-            entry.lastSentLocalDate = clock.dateIso;
-            const payload = JSON.stringify({
-              title: 'FORMA Morning Briefing',
-              body: 'Open your workspace to review today’s focus priorities and habits.',
-              url: '/?autostart=1',
-              tag: `forma-morning-${clock.dateIso}`,
-            });
-            void webpush.sendNotification(entry.subscription, payload).catch((err) => {
-              const statusCode = (err as { statusCode?: number }).statusCode;
-              if (statusCode === 404 || statusCode === 410) {
-                const remaining = (pushSubscriptionsByUid.get(uid) || []).filter(
-                  (item) => item.subscription.endpoint !== entry.subscription.endpoint
-                );
-                if (remaining.length === 0) pushSubscriptionsByUid.delete(uid);
-                else pushSubscriptionsByUid.set(uid, remaining);
-              }
-            });
+      void (async () => {
+        const now = new Date();
+        for (const [uid, subs] of pushSubscriptionsByUid.entries()) {
+          const billing = await resolveBillingState(uid);
+          if (!billing.hasProAccess) continue;
+          for (const entry of subs) {
+            if (!entry.enabled) continue;
+            const clock = getLocalClockForZone(entry.timeZone, now);
+            if (clock.hhmm >= entry.timeHHMM && entry.lastSentLocalDate !== clock.dateIso) {
+              entry.lastSentLocalDate = clock.dateIso;
+              const payload = JSON.stringify({
+                title: 'FORMA Morning Briefing',
+                body: 'Open your workspace to review today’s focus priorities and habits.',
+                url: '/?autostart=1',
+                tag: `forma-morning-${clock.dateIso}`,
+              });
+              void webpush.sendNotification(entry.subscription, payload).catch((err) => {
+                const statusCode = (err as { statusCode?: number }).statusCode;
+                if (statusCode === 404 || statusCode === 410) {
+                  const remaining = (pushSubscriptionsByUid.get(uid) || []).filter(
+                    (item) => item.subscription.endpoint !== entry.subscription.endpoint
+                  );
+                  if (remaining.length === 0) pushSubscriptionsByUid.delete(uid);
+                  else pushSubscriptionsByUid.set(uid, remaining);
+                }
+              });
+            }
           }
         }
-      }
+      })();
     }, 60_000);
   }
 

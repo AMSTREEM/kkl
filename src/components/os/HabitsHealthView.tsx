@@ -25,6 +25,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import type { IntelligenceEngineId } from '../../core/billingPlans';
 import { CollectionPageState, HabitItem, HabitPolarity, TaskItem, UserLifeProfile, VaultEntry } from '../../types/os';
 import {
   addDaysIso,
@@ -78,6 +79,7 @@ interface HabitsHealthViewProps {
   userLifeProfile?: UserLifeProfile;
   lightDayActive?: boolean;
   onToggleLightDay?: () => void;
+  onOpenAiEngine?: (engine: IntelligenceEngineId, prompt: string) => void;
 }
 
 interface HabitRecoveryState {
@@ -195,6 +197,7 @@ export function HabitsHealthView({
   userLifeProfile,
   lightDayActive = false,
   onToggleLightDay,
+  onOpenAiEngine,
 }: HabitsHealthViewProps) {
   const todayIso = toLocalIsoDate();
   const [isEvening, setIsEvening] = useState(() => new Date().getHours() >= 17);
@@ -504,6 +507,21 @@ export function HabitsHealthView({
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {onOpenAiEngine && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  onOpenAiEngine(
+                    'consistency',
+                    'Check my habit consistency and gym split rhythm, and suggest practical recovery steps.'
+                  )
+                }
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Recovery check
+              </Button>
+            )}
             {activeTab === 'habits' && onToggleLightDay && (
               <LightDaySwitch active={lightDayActive} onToggle={onToggleLightDay} />
             )}

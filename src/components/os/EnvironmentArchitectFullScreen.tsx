@@ -89,6 +89,8 @@ export interface EnvironmentArchitectFullScreenProps {
   config: EnvironmentConfig;
   initialMode?: 'discover' | 'customise';
   isAuthenticated?: boolean;
+  hasProAccess?: boolean;
+  onOpenBilling?: () => void;
   onOpenAuth?: () => void;
   onApplyEnvironment: (patch: ApplyEnvironmentPatch) => Promise<boolean>;
   onCaptureSuggested?: (title: string) => Promise<boolean>;
@@ -497,6 +499,9 @@ export function EnvironmentArchitectFullScreen({
   onOpenAiRefine,
   config,
   initialMode = 'discover',
+  isAuthenticated = false,
+  hasProAccess = true,
+  onOpenBilling,
   onApplyEnvironment,
 }: EnvironmentArchitectFullScreenProps) {
   const [introSeed] = useState<LandingSeed | null>(() =>
@@ -1747,12 +1752,18 @@ export function EnvironmentArchitectFullScreen({
                             variant="ghost"
                             onClick={() => {
                               onClose();
-                              onOpenAiRefine();
+                              if (isAuthenticated && hasProAccess === false && onOpenBilling) {
+                                onOpenBilling();
+                              } else {
+                                onOpenAiRefine();
+                              }
                             }}
                             className="rounded-full min-h-[44px] text-ink-secondary"
                           >
                             <Sparkles className="w-3.5 h-3.5" />
-                            Refine with AI
+                            {isAuthenticated && hasProAccess === false
+                              ? 'Refine with AI (Pro)'
+                              : 'Refine with AI'}
                           </Button>
                         )}
                       </div>

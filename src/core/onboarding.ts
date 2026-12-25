@@ -1,5 +1,6 @@
 import {
   EnvironmentConfig,
+  OccupationSituationId,
   OptionalModuleId,
   UserLifeProfile,
   UserProfileData,
@@ -1267,19 +1268,19 @@ export interface QuickSetupAreaOption {
 }
 
 export const QUICK_SETUP_AREA_OPTIONS: QuickSetupAreaOption[] = [
-  { id: 'work_goals', label: 'Work & Goals', lifeArea: 'work_projects' },
+  { id: 'work_goals', label: 'Shipping & Deep Work', lifeArea: 'work_projects' },
   { id: 'daily_habits', label: 'Daily Habits', lifeArea: 'habits_health', capability: 'habits' },
   { id: 'health_energy', label: 'Gym & Training', lifeArea: 'habits_health', capability: 'health' },
   { id: 'notes_inbox', label: 'Notes & Inbox', lifeArea: 'quick_capture' },
-  { id: 'crm_clients', label: 'CRM & Clients', lifeArea: 'people_contacts', capability: 'contacts' },
-  { id: 'create_ideas', label: 'Create & Ideas', lifeArea: 'creative' },
+  { id: 'crm_clients', label: 'Founders & Network', lifeArea: 'people_contacts', capability: 'contacts' },
+  { id: 'create_ideas', label: 'Build Log & Drafts', lifeArea: 'creative' },
 ];
 
 export const FOCUS_SUGGESTION_CHIPS: string[] = [
-  'Ship a key project',
-  'Build a steady routine',
-  'Clear my backlog',
-  'Create weekly',
+  'Ship my v1 launch',
+  'Hit 4 gym sessions weekly',
+  'Protect 2h deep work mornings',
+  'Publish weekly build log',
 ];
 
 export interface TinyHabitOption {
@@ -1299,7 +1300,8 @@ export const TINY_HABIT_OPTIONS: TinyHabitOption[] = [
 
 export function buildLifeProfileFromQuickSetup(
   selectedCardIds: QuickSetupAreaCardId[],
-  existing?: UserLifeProfile
+  existing?: UserLifeProfile,
+  occupation?: OccupationSituationId
 ): {
   userLifeProfile: UserLifeProfile;
   enabledCapabilities: EnvironmentConfig['enabledCapabilities'];
@@ -1324,7 +1326,17 @@ export function buildLifeProfileFromQuickSetup(
   // Always keep habits available if user selected Health & Energy so Today's habit loop works smoothly
   if (capSet.has('health')) capSet.add('habits');
 
+  const resolvedOccupation = occupation ?? existing?.occupation;
+  if (occupation === 'entrepreneur' || occupation === 'freelancer') {
+    capSet.add('agency');
+  } else if (occupation === 'side_builder') {
+    capSet.add('finance');
+  } else if (occupation === 'student') {
+    capSet.add('academics');
+  }
+
   const userLifeProfile: UserLifeProfile = {
+    ...(resolvedOccupation ? { occupation: resolvedOccupation } : {}),
     selectedAreas: Array.from(areaSet),
     primaryAreas: primaryAreas.slice(0, 3),
     focusTags: existing?.focusTags ?? [],

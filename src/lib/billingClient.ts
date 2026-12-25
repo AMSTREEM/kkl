@@ -8,13 +8,37 @@ export interface BillingConfigResponse {
   webhookConfigured: boolean;
 }
 
+export interface AiQuotaUsage {
+  used: number;
+  limit: number;
+  remaining: number;
+  tier: 'free' | 'pro' | 'trial';
+  resetsAt: string;
+}
+
 export interface BillingStatusResponse {
   isPro: boolean;
+  hasProAccess: boolean;
+  trialActive: boolean;
+  trialDaysRemaining: number;
+  trialEndsAt: string | null;
   planInterval: BillingInterval | null;
   status: 'free' | 'active' | 'trialing' | 'past_due' | 'canceled';
   currentPeriodEnd: string | null;
   entitlementToken?: string;
+  aiUsage?: AiQuotaUsage;
 }
+
+const DEFAULT_FREE_STATUS: BillingStatusResponse = {
+  isPro: false,
+  hasProAccess: false,
+  trialActive: false,
+  trialDaysRemaining: 0,
+  trialEndsAt: null,
+  planInterval: null,
+  status: 'free',
+  currentPeriodEnd: null,
+};
 
 const ENTITLEMENT_STORAGE_PREFIX = 'forma_pro_entitlement_v1:';
 
@@ -76,7 +100,7 @@ export async function fetchBillingConfig(): Promise<BillingConfigResponse> {
 export async function fetchBillingStatus(): Promise<BillingStatusResponse> {
   const user = getCurrentAuthUser();
   if (!user) {
-    return { isPro: false, planInterval: null, status: 'free', currentPeriodEnd: null };
+    return DEFAULT_FREE_STATUS;
   }
   try {
     const idToken = await user.getIdToken();
@@ -92,9 +116,38 @@ export async function fetchBillingStatus(): Promise<BillingStatusResponse> {
       }),
     });
     if (!res.ok) {
-      return { isPro: false, planInterval: null, status: 'free', currentPeriodEnd: null };
+      return DEFAULT_FREE_STATUS;
     }
-    const data = (await res.json()) as BillingStatusResponse;
+    const raw = (await res.json()) as Partial<BillingStatusResponse>;
+    const isPro = Boolean(raw.isPro);
+    const trialActive = Boolean(raw.trialActive);
+    const data: BillingStatusResponse = {
+      isPro,
+      hasProAccess: typeof raw.hasProAccess === 'boolean' ? raw.hasProAccess : isPro || trialActive,
+      trialActive,
+      trialDaysRemaining: typeof raw.trialDaysRemaining === 'number' ? raw.trialDaysRemaining : 0,
+      trialEndsAt: typeof raw.trialEndsAt === 'string' ? raw.trialEndsAt : null,
+      planInterval: raw.planInterval === 'monthly' || raw.planInterval === 'yearly' ? raw.planInterval : null,
+      status: raw.status || 'free',
+      currentPeriodEnd: typeof raw.currentPeriodEnd === 'string' ? raw.currentPeriodEnd : null,
+      entitlementToken: typeof raw.entitlementToken === 'string' ? raw.entitlementToken : undefined,
+      aiUsage:
+        raw.aiUsage &&
+        typeof raw.aiUsage === 'object' &&
+        typeof raw.aiUsage.used === 'number' &&
+        typeof raw.aiUsage.limit === 'number'
+          ? {
+              used: raw.aiUsage.used,
+              limit: raw.aiUsage.limit,
+              remaining:
+                typeof raw.aiUsage.remaining === 'number'
+                  ? raw.aiUsage.remaining
+                  : Math.max(0, raw.aiUsage.limit - raw.aiUsage.used),
+              tier: raw.aiUsage.tier === 'pro' || raw.aiUsage.tier === 'trial' ? raw.aiUsage.tier : 'free',
+              resetsAt: typeof raw.aiUsage.resetsAt === 'string' ? raw.aiUsage.resetsAt : '',
+            }
+          : undefined,
+    };
     if (data.isPro && data.entitlementToken) {
       writeStoredEntitlementToken(user.uid, data.entitlementToken);
     } else if (!data.isPro && storedToken) {
@@ -102,7 +155,7 @@ export async function fetchBillingStatus(): Promise<BillingStatusResponse> {
     }
     return data;
   } catch {
-    return { isPro: false, planInterval: null, status: 'free', currentPeriodEnd: null };
+    return DEFAULT_FREE_STATUS;
   }
 }
 

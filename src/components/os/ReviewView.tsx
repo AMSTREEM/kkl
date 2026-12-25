@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CalendarDays, CheckCircle2, Dumbbell, SlidersHorizontal, Sparkles } from 'lucide-react';
+import type { IntelligenceEngineId } from '../../core/billingPlans';
 import { HabitItem, OsCalendarEvent, ProjectOrGoal, TaskItem, UserLifeProfile, WorkspaceView } from '../../types/os';
 import {
   build30DayGymHeatmap,
@@ -61,6 +62,7 @@ interface ReviewViewProps {
   onOpenArchitect?: () => void;
   onNavigate?: (view: WorkspaceView) => void;
   onLockInFreshWeek?: (nextOneThing: string) => Promise<boolean | void> | boolean | void;
+  onOpenAiEngine?: (engine: IntelligenceEngineId, prompt: string) => void;
 }
 
 const QUIET_TRANSITION = { duration: 0.18, ease: [0.16, 1, 0.3, 1] as const };
@@ -110,6 +112,7 @@ export function ReviewView({
   onOpenArchitect,
   onNavigate,
   onLockInFreshWeek,
+  onOpenAiEngine,
 }: ReviewViewProps) {
   const todayIso = toLocalIsoDate();
   const safeOwnerId = ownerId || 'preview';
@@ -275,12 +278,29 @@ export function ReviewView({
         title="Weekly Review"
         description={starterAction.description}
         actions={
-          isWeekend ? (
-            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-ink-secondary font-medium">
-              <CalendarDays className="w-3.5 h-3.5" />
-              Sunday Ritual
-            </span>
-          ) : undefined
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenAiEngine && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  onOpenAiEngine(
+                    'reflection',
+                    'Analyse my completed tasks, habit rhythm, and training this week to surface wins, friction, and next week’s focus.'
+                  )
+                }
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Analyse my week
+              </Button>
+            )}
+            {isWeekend && (
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-ink-secondary font-medium">
+                <CalendarDays className="w-3.5 h-3.5" />
+                Sunday Ritual
+              </span>
+            )}
+          </div>
         }
       />
 

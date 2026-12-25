@@ -97,6 +97,7 @@ import {
 } from './lib/billingClient';
 import { useOrynWorkspace } from './hooks/useOrynWorkspace';
 import { useGoogleCalendarSync } from './hooks/useGoogleCalendarSync';
+import type { IntelligenceEngineId } from './core/billingPlans';
 import { DestinationErrorBoundary, ErrorBoundary } from './components/ErrorBoundary';
 import { AuthModal } from './components/AuthModal';
 import { ToastHost, ToastItem } from './components/ToastHost';
@@ -184,6 +185,10 @@ const FREE_BILLING_STATUS: BillingStatusResponse = {
   planInterval: null,
   status: 'free',
   currentPeriodEnd: null,
+  hasProAccess: false,
+  trialActive: false,
+  trialDaysRemaining: 0,
+  trialEndsAt: null,
 };
 
 function DestinationFallback() {
@@ -215,7 +220,11 @@ function FormaOrynApp() {
   const [captureInitialKind, setCaptureInitialKind] = useState<'inbox' | 'task'>('inbox');
   const [focusedRecord, setFocusedRecord] = useState<{ view: WorkspaceView; id: string } | null>(null);
   const [aiState, setAiState] = useState({ open: false, mounted: false });
-  const [aiHandoffPrompt, setAiHandoffPrompt] = useState<{ id: number; text: string } | null>(null);
+  const [aiHandoffPrompt, setAiHandoffPrompt] = useState<{
+    id: number;
+    text: string;
+    engine?: IntelligenceEngineId;
+  } | null>(null);
   const [architectState, setArchitectState] = useState({ open: false, mounted: false });
   const [architectMode, setArchitectMode] = useState<'discover' | 'customise'>('discover');
   const [guideOpen, setGuideOpen] = useState(false);
@@ -1173,6 +1182,13 @@ function FormaOrynApp() {
   }, []);
 
   const handleOpenAiPanel = useCallback(() => setAiOpen(true), [setAiOpen]);
+  const handleOpenAiEngine = useCallback(
+    (engine: IntelligenceEngineId, prompt: string) => {
+      setAiHandoffPrompt({ id: Date.now(), text: prompt, engine });
+      setAiOpen(true);
+    },
+    [setAiOpen]
+  );
   const handleDismissSetupInvite = useCallback(
     () => void persistEnvironmentPatch({ markArchitectSkipped: true }),
     [persistEnvironmentPatch]
@@ -1483,7 +1499,8 @@ function FormaOrynApp() {
       }
       const { userLifeProfile, enabledCapabilities } = buildLifeProfileFromQuickSetup(
         payload.selectedCardIds,
-        environmentConfigRef.current.userLifeProfile
+        environmentConfigRef.current.userLifeProfile,
+        payload.occupation
       );
       await persistEnvironmentPatch({
         userLifeProfile,
@@ -1865,6 +1882,8 @@ function FormaOrynApp() {
           failedCount={os.failedOps.length}
           inboxCount={inboxCount}
           isPro={effectiveBillingStatus.isPro}
+          trialActive={effectiveBillingStatus.trialActive}
+          trialDaysRemaining={effectiveBillingStatus.trialDaysRemaining}
           onOpenBilling={() => setBillingOpen(true)}
         >
           {activeDestination === 'organise' && (
@@ -1939,6 +1958,7 @@ function FormaOrynApp() {
                   onOpenArchitect={handleOpenDiscoverArchitect}
                   onDismissSetupInvite={handleDismissSetupInvite}
                   onOpenAi={handleOpenAiPanel}
+                  onOpenAiEngine={handleOpenAiEngine}
                   onOpenCapture={handleOpenInboxCapture}
                   onQuickCreateTask={handleQuickCreateTask}
                   onQuickCaptureInbox={handleQuickCreateInbox}
@@ -2035,11 +2055,14 @@ function FormaOrynApp() {
                   onUpdateEvent={os.updateEvent}
                   onDeleteEvent={os.deleteEvent}
                   canSyncGoogle={os.mode === 'cloud'}
+                  canUseProFeatures={os.mode !== 'cloud' || effectiveBillingStatus.hasProAccess}
+                  onOpenBilling={() => setBillingOpen(true)}
                   googleConnected={googleSync.googleConnected}
                   googleNeedsReconnect={googleSync.googleNeedsReconnect}
                   syncingGoogle={googleSync.syncingGoogle}
                   lastGoogleSyncAt={googleSync.lastGoogleSyncAt}
                   onSyncGoogleCalendar={() => void googleSync.startSyncPreview()}
+                  onOpenAiEngine={handleOpenAiEngine}
                 />
               )}
 
@@ -2067,6 +2090,7 @@ function FormaOrynApp() {
                   userLifeProfile={environmentConfig.userLifeProfile}
                   lightDayActive={lightDayActive}
                   onToggleLightDay={handleToggleLightDay}
+                  onOpenAiEngine={handleOpenAiEngine}
                 />
               )}
 
@@ -2087,6 +2111,7 @@ function FormaOrynApp() {
                   onCreateVault={os.createVaultEntry}
                   onUpdateVault={os.updateVaultEntry}
                   onDeleteVault={os.deleteVaultEntry}
+                  onOpenAiEngine={handleOpenAiEngine}
                 />
               )}
 
@@ -2127,6 +2152,7 @@ function FormaOrynApp() {
                   onCreateClient={os.createClient}
                   onUpdateClient={os.updateClient}
                   onDeleteClient={os.deleteClient}
+                  onOpenAiEngine={handleOpenAiEngine}
                 />
               )}
 
@@ -2157,6 +2183,7 @@ function FormaOrynApp() {
                   onOpenArchitect={() => handleOpenArchitect('customise')}
                   onNavigate={handleSelectView}
                   onLockInFreshWeek={handleLockInFreshWeek}
+                  onOpenAiEngine={handleOpenAiEngine}
                 />
               )}
 
@@ -2295,11 +2322,26 @@ function FormaOrynApp() {
                 }}
                 onStartTour={() => handleStartTour('full', 0)}
                 isAuthenticated={os.mode === 'cloud'}
+                hasProAccess={os.mode !== 'cloud' ? true : effectiveBillingStatus.hasProAccess}
+                trialActive={effectiveBillingStatus.trialActive}
+                trialDaysRemaining={effectiveBillingStatus.trialDaysRemaining}
+                onOpenBilling={() => setBillingOpen(true)}
                 onOpenAuth={() => {
                   os.setAuthError(null);
                   setAuthModalOpen(true);
                 }}
                 handoffPrompt={aiHandoffPrompt}
+                aiUsage={effectiveBillingStatus.aiUsage}
+                onUsageUpdated={(usage) => {
+                  if (os.mode === 'cloud' && os.user?.uid) {
+                    const uid = os.user.uid;
+                    setBillingStatusState((prev) =>
+                      prev && prev.uid === uid
+                        ? { uid, data: { ...prev.data, aiUsage: usage } }
+                        : prev
+                    );
+                  }
+                }}
                 onExecuteAction={handleExecuteAiAction}
               />
             </Suspense>
@@ -2332,6 +2374,8 @@ function FormaOrynApp() {
                 config={environmentConfig}
                 initialMode={architectMode}
                 isAuthenticated={os.mode === 'cloud'}
+                hasProAccess={os.mode !== 'cloud' ? true : effectiveBillingStatus.hasProAccess}
+                onOpenBilling={() => setBillingOpen(true)}
                 onOpenAuth={() => {
                   os.setAuthError(null);
                   setAuthModalOpen(true);
@@ -2485,6 +2529,7 @@ function FormaOrynApp() {
             }}
             billingConfig={billingConfig}
             billingStatus={effectiveBillingStatus}
+            currencyCode={os.profile.currencyCode}
             onToast={pushToast}
           />
         </Suspense>

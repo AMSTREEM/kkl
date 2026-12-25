@@ -18,9 +18,11 @@ import {
   Repeat,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
+import type { IntelligenceEngineId } from '../../core/billingPlans';
 import {
   AgencyClient,
   CalendarEventKind,
@@ -122,11 +124,14 @@ interface WorkViewProps {
   onUpdateEvent: (next: OsCalendarEvent) => Promise<boolean>;
   onDeleteEvent: (id: string) => Promise<boolean>;
   canSyncGoogle?: boolean;
+  canUseProFeatures?: boolean;
+  onOpenBilling?: () => void;
   googleConnected?: boolean;
   googleNeedsReconnect?: boolean;
   syncingGoogle?: boolean;
   lastGoogleSyncAt?: string | null;
   onSyncGoogleCalendar?: () => void;
+  onOpenAiEngine?: (engine: IntelligenceEngineId, prompt: string) => void;
 }
 
 
@@ -187,11 +192,14 @@ export function WorkView({
   onUpdateEvent,
   onDeleteEvent,
   canSyncGoogle = false,
+  canUseProFeatures = true,
+  onOpenBilling,
   googleConnected = false,
   googleNeedsReconnect = false,
   syncingGoogle = false,
   lastGoogleSyncAt = null,
   onSyncGoogleCalendar,
+  onOpenAiEngine,
 }: WorkViewProps) {
   const safeOwnerId = ownerId || 'preview';
   const todayIso = toLocalIsoDate();
@@ -741,10 +749,26 @@ export function WorkView({
                   { id: '2027', label: '2027' },
                 ]}
               />
-              <Button onClick={() => setProjectModalOpen(true)}>
-                <Plus className="w-3.5 h-3.5" />
-                New Project / Goal
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {onOpenAiEngine && (
+                  <Button
+                    variant="outline"
+                    onClick={() =>
+                      onOpenAiEngine(
+                        'project_execution',
+                        'Break my active or stalled projects into concrete next action steps and dates.'
+                      )
+                    }
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Break down with AI
+                  </Button>
+                )}
+                <Button onClick={() => setProjectModalOpen(true)}>
+                  <Plus className="w-3.5 h-3.5" />
+                  New Project / Goal
+                </Button>
+              </div>
             </div>
 
             {filteredProjects.length === 0 ? (
@@ -1124,17 +1148,33 @@ export function WorkView({
                   </div>
                 </div>
 
-                <SlidingPillTabs
-                  layoutId="forma-task-layout-pill"
-                  size="sm"
-                  className="hidden lg:inline-flex shrink-0"
-                  value={taskLayout}
-                  onChange={setTaskLayout}
-                  options={[
-                    { id: 'list', label: 'List', icon: ListTodo },
-                    { id: 'board', label: 'Board', icon: Columns3 },
-                  ]}
-                />
+                <div className="hidden lg:flex items-center gap-2 shrink-0">
+                  {onOpenAiEngine && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        onOpenAiEngine(
+                          'adaptive_planning',
+                          'Replan my overdue and upcoming tasks realistically across this week.'
+                        )
+                      }
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Replan week
+                    </Button>
+                  )}
+                  <SlidingPillTabs
+                    layoutId="forma-task-layout-pill"
+                    size="sm"
+                    value={taskLayout}
+                    onChange={setTaskLayout}
+                    options={[
+                      { id: 'list', label: 'List', icon: ListTodo },
+                      { id: 'board', label: 'Board', icon: Columns3 },
+                    ]}
+                  />
+                </div>
               </div>
 
               <AnimatePresence initial={false}>
@@ -1624,10 +1664,16 @@ export function WorkView({
                       variant="outline"
                       className="h-10 justify-center"
                       disabled={syncingGoogle}
-                      onClick={onSyncGoogleCalendar}
+                      onClick={
+                        canSyncGoogle && !canUseProFeatures && onOpenBilling
+                          ? onOpenBilling
+                          : onSyncGoogleCalendar
+                      }
                       title={
                         !canSyncGoogle
                           ? 'Sign in with Google to enable live two-way sync'
+                          : !canUseProFeatures
+                          ? 'Upgrade to FORMA Pro ($2/mo or $19.99/yr) for live two-way Google Calendar sync'
                           : lastGoogleSyncAt
                           ? `Last synced at ${lastGoogleSyncAt}`
                           : 'Sync events both ways with Google Calendar'
@@ -1635,7 +1681,9 @@ export function WorkView({
                     >
                       <RefreshCw className={cn('w-3.5 h-3.5', syncingGoogle && 'animate-spin')} />
                       <span>
-                        {syncingGoogle
+                        {canSyncGoogle && !canUseProFeatures
+                          ? 'Google Sync · Pro'
+                          : syncingGoogle
                           ? 'Syncing…'
                           : googleNeedsReconnect
                           ? 'Reconnect Google'
@@ -1643,6 +1691,21 @@ export function WorkView({
                           ? 'Sync Google'
                           : 'Google Sync'}
                       </span>
+                    </Button>
+                  )}
+                  {onOpenAiEngine && (
+                    <Button
+                      variant="outline"
+                      className="h-10 justify-center"
+                      onClick={() =>
+                        onOpenAiEngine(
+                          'adaptive_planning',
+                          'Replan my week around open calendar slots, deadlines, and priority tasks.'
+                        )
+                      }
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Replan week
                     </Button>
                   )}
                   <Button

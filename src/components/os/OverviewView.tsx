@@ -14,11 +14,13 @@ import {
   Plus,
   RotateCcw,
   Shield,
+  Sparkles,
   Timer,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
+import type { IntelligenceEngineId } from '../../core/billingPlans';
 import {
   AgencyClient,
   CurrencyCode,
@@ -116,6 +118,7 @@ interface OverviewViewProps {
   onOpenArchitect?: () => void;
   onDismissSetupInvite?: () => void;
   onOpenAi?: () => void;
+  onOpenAiEngine?: (engine: IntelligenceEngineId, prompt: string) => void;
   environmentConfig?: EnvironmentConfig;
   userLifeProfile?: UserLifeProfile;
   onFocusStarted?: (taskId?: string | null) => void;
@@ -785,6 +788,7 @@ export const OverviewView = memo(function OverviewView({
   onNavigate,
   onQuickCreateTask,
   onQuickCaptureInbox,
+  onOpenAiEngine,
   environmentConfig,
   userLifeProfile,
   onFocusStarted,
@@ -1253,9 +1257,26 @@ export const OverviewView = memo(function OverviewView({
               {identity.headline}
             </p>
           </div>
-          {onToggleLightDay && (
-            <LightDaySwitch active={lightDayActive} onToggle={onToggleLightDay} />
-          )}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onOpenAiEngine && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  onOpenAiEngine(
+                    'orchestration',
+                    'Orchestrate my day across top priorities, calendar blocks, habits, and gym.'
+                  )
+                }
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Orchestrate day
+              </Button>
+            )}
+            {onToggleLightDay && (
+              <LightDaySwitch active={lightDayActive} onToggle={onToggleLightDay} />
+            )}
+          </div>
         </div>
 
         <div className="mt-6 pt-5 border-t border-rule flex flex-col sm:flex-row sm:items-center gap-6">

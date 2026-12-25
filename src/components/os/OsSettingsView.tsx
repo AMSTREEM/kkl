@@ -214,6 +214,7 @@ export function OsSettingsView({
   );
   const [pushState, setPushState] = useState<BackgroundPushState | null>(null);
   const [pushBusy, setPushBusy] = useState(false);
+  const hasProAccess = billingStatus ? billingStatus.hasProAccess : mode !== 'cloud';
 
   useEffect(() => {
     let active = true;
@@ -417,15 +418,26 @@ export function OsSettingsView({
           <div>
             <div className="flex items-center gap-2">
               <p className="text-xs font-medium text-ink-muted">Membership &amp; Plan</p>
-              {billingStatus?.isPro && (
+              {billingStatus?.isPro ? (
                 <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border border-rule-strong text-ink">
                   <ShieldCheck className="w-3 h-3" />
                   FORMA Pro
                 </span>
-              )}
+              ) : billingStatus?.trialActive ? (
+                <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border border-rule-strong text-ink tabular-nums">
+                  <Sparkles className="w-3 h-3" />
+                  Trial · {billingStatus.trialDaysRemaining}d left
+                </span>
+              ) : null}
             </div>
-            <p className="mt-1 font-display text-lg font-semibold text-ink">
-              {billingStatus?.isPro ? 'FORMA Pro Membership Active' : 'FORMA Personal ($0)'}
+            <p className="mt-1 font-display text-lg font-semibold text-ink tabular-nums">
+              {billingStatus?.isPro
+                ? 'FORMA Pro Membership Active'
+                : billingStatus?.trialActive
+                ? `7-Day Pro Trial (${billingStatus.trialDaysRemaining} ${
+                    billingStatus.trialDaysRemaining === 1 ? 'day' : 'days'
+                  } left)`
+                : 'FORMA Free ($0)'}
             </p>
             <p className="text-xs text-ink-secondary mt-0.5">
               {billingStatus?.isPro
@@ -433,10 +445,16 @@ export function OsSettingsView({
                     billingStatus.currentPeriodEnd
                       ? ` · renews ${billingStatus.currentPeriodEnd.slice(0, 10)}`
                       : ''
-                  }. Manage payment methods and invoices securely via Stripe.`
+                  }.${
+                    billingStatus.aiUsage
+                      ? ` AI usage: ${billingStatus.aiUsage.used}/${billingStatus.aiUsage.limit} runs this month.`
+                      : ''
+                  }`
+                : billingStatus?.trialActive
+                ? `Full access to all 8 Intelligence Engines, Google Calendar sync, and background push during your 7-day trial. Stay Pro anytime for $2/mo or $19.99/yr.`
                 : billingConfig?.stripeConfigured
-                ? 'Upgrade to FORMA Pro ($12/mo or $96/yr) for live two-way Google Calendar sync, background push briefings, and full AI orchestration.'
-                : 'View Personal vs FORMA Pro capabilities ($12/mo or $96/yr).'}
+                ? 'Upgrade to FORMA Pro ($2/mo or $19.99/yr) to unlock all 8 Intelligence Engines, 250 monthly runs, Google Calendar sync, and background push.'
+                : 'Core workspace plus limited Personal AI (12 runs/mo) stays free forever. FORMA Pro ($2/mo or $19.99/yr) unlocks all 8 Intelligence Engines, Google Calendar sync, and background push.'}
             </p>
           </div>
           <Button
@@ -475,40 +493,54 @@ export function OsSettingsView({
                   <CalendarDays className="w-4 h-4 text-ink-secondary" />
                   Google Calendar Two-Way Sync &amp; .ics Export
                 </div>
-                {mode === 'cloud' && googleConnected && !googleNeedsReconnect && (
+                {mode === 'cloud' && !hasProAccess ? (
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+                    Pro
+                  </span>
+                ) : mode === 'cloud' && googleConnected && !googleNeedsReconnect ? (
                   <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
                     Connected
                   </span>
-                )}
+                ) : null}
               </div>
               <p className="text-xs text-ink-muted mt-1 leading-relaxed">
                 {mode === 'cloud'
-                  ? lastGoogleSyncAt
+                  ? !hasProAccess
+                    ? `Live two-way Google Calendar sync requires FORMA Pro ($2/mo or $19.99/yr). Exporting ${events.length} event(s) as .ics stays free.`
+                    : lastGoogleSyncAt
                     ? `Pull remote events and push FORMA blocks with diff confirmation before writes (last synced ${lastGoogleSyncAt}).`
                     : 'Pull remote events and push FORMA blocks with explicit confirmation before any write.'
                   : `Sign in with Google to run live two-way Calendar sync, or export ${events.length} event(s) as .ics anytime.`}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {mode === 'cloud' && onSyncGoogleCalendar && (
-                <Button
-                  size="sm"
-                  disabled={syncingGoogle}
-                  onClick={
-                    googleNeedsReconnect && onConnectGoogleCalendar
-                      ? () => void onConnectGoogleCalendar()
-                      : onSyncGoogleCalendar
-                  }
-                >
-                  <RefreshCw className={cn('w-3.5 h-3.5', syncingGoogle && 'animate-spin')} />
-                  {syncingGoogle
-                    ? 'Syncing…'
-                    : googleNeedsReconnect
-                    ? 'Reconnect Google Calendar'
-                    : googleConnected
-                    ? 'Sync Calendar Now'
-                    : 'Connect & Sync Google'}
+              {mode === 'cloud' && !hasProAccess && onOpenBilling ? (
+                <Button size="sm" onClick={onOpenBilling}>
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  Upgrade to Sync Google
                 </Button>
+              ) : (
+                mode === 'cloud' &&
+                onSyncGoogleCalendar && (
+                  <Button
+                    size="sm"
+                    disabled={syncingGoogle}
+                    onClick={
+                      googleNeedsReconnect && onConnectGoogleCalendar
+                        ? () => void onConnectGoogleCalendar()
+                        : onSyncGoogleCalendar
+                    }
+                  >
+                    <RefreshCw className={cn('w-3.5 h-3.5', syncingGoogle && 'animate-spin')} />
+                    {syncingGoogle
+                      ? 'Syncing…'
+                      : googleNeedsReconnect
+                      ? 'Reconnect Google Calendar'
+                      : googleConnected
+                      ? 'Sync Calendar Now'
+                      : 'Connect & Sync Google'}
+                  </Button>
+                )
               )}
               <Button variant="outline" size="sm" onClick={handleExportIcs}>
                 <Download className="w-3.5 h-3.5" />
@@ -555,7 +587,30 @@ export function OsSettingsView({
                 className="w-auto h-9 text-xs"
               />
               {pushState?.supported && mode === 'cloud' ? (
-                pushState.subscribed ? (
+                !hasProAccess && onOpenBilling ? (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-9 text-xs"
+                      onClick={onOpenBilling}
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      Unlock Background Push (Pro)
+                    </Button>
+                    {pushState.subscribed && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-9 text-xs"
+                        disabled={pushBusy}
+                        onClick={() => void handleDisableBackgroundPush()}
+                      >
+                        Turn off push
+                      </Button>
+                    )}
+                  </>
+                ) : pushState.subscribed ? (
                   <>
                     <Button
                       variant="outline"
@@ -801,8 +856,8 @@ export function OsSettingsView({
 
         {environmentConfig && onToggleCapability ? (
           <>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {CAPABILITY_CATALOG.map((cap) => {
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {CAPABILITY_CATALOG.filter((c) => c.packGroup === 'core').map((cap) => {
                 const enabled = isCapabilityEnabled(environmentConfig, cap.id);
                 return (
                   <button
@@ -831,6 +886,47 @@ export function OsSettingsView({
                   </button>
                 );
               })}
+            </div>
+
+            {/* Business, Finance & Study Modules — equal first-class capabilities */}
+            <div className="pt-4 border-t border-rule space-y-3">
+              <div>
+                <p className="text-xs font-semibold text-ink">Business, Finance &amp; Study Modules</p>
+                <p className="text-[11px] text-ink-muted mt-0.5">
+                  Enable Agency Client CRM, Personal Finance Ledger, or Academics alongside your routines anytime.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {CAPABILITY_CATALOG.filter((c) => c.packGroup === 'advanced').map((cap) => {
+                  const enabled = isCapabilityEnabled(environmentConfig, cap.id);
+                  return (
+                    <button
+                      key={cap.id}
+                      type="button"
+                      onClick={() => onToggleCapability(cap.id)}
+                      className={cn(
+                        'rounded-2xl border p-4 text-left transition-colors cursor-pointer min-h-[96px]',
+                        enabled
+                          ? 'bg-accent text-accent-ink border-accent'
+                          : 'bg-canvas text-ink border-rule hover:border-rule-strong'
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold">{cap.label}</span>
+                        <span className="text-[11px] font-medium shrink-0 opacity-85">
+                          {enabled ? 'On' : 'Hidden'}
+                        </span>
+                      </div>
+                      <p className={cn('text-[11px] mt-1', enabled ? 'opacity-70' : 'text-ink-muted')}>
+                        Inside {cap.destination}
+                      </p>
+                      <p className={cn('text-xs mt-1.5 leading-relaxed', enabled ? 'opacity-85' : 'text-ink-muted')}>
+                        {cap.description}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {onToggleOverviewSection && (
@@ -923,29 +1019,37 @@ export function OsSettingsView({
             )}
           </>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            {MODULE_META.map((mod) => {
-              const enabled = profile.enabledModules.includes(mod.id);
-              return (
-                <button
-                  key={mod.id}
-                  type="button"
-                  onClick={() => onToggleModule(mod.id)}
-                  className={cn(
-                    'rounded-2xl border p-4 text-left transition-colors cursor-pointer',
-                    enabled
-                      ? 'bg-accent text-accent-ink border-accent'
-                      : 'bg-canvas text-ink border-rule hover:border-rule-strong'
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold">{mod.label}</span>
-                    <span className="text-[11px] font-medium opacity-85">{enabled ? 'On' : 'Hidden'}</span>
-                  </div>
-                  <p className={cn('text-xs mt-1', enabled ? 'opacity-80' : 'text-ink-muted')}>{mod.desc}</p>
-                </button>
-              );
-            })}
+          <div className="space-y-3">
+            <div>
+              <p className="text-xs font-semibold text-ink">Business, Finance &amp; Study Modules</p>
+              <p className="text-[11px] text-ink-muted mt-0.5">
+                Enable Agency Client CRM, Personal Finance Ledger, or Academics anytime.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {MODULE_META.map((mod) => {
+                const enabled = profile.enabledModules.includes(mod.id);
+                return (
+                  <button
+                    key={mod.id}
+                    type="button"
+                    onClick={() => onToggleModule(mod.id)}
+                    className={cn(
+                      'rounded-2xl border p-4 text-left transition-colors cursor-pointer',
+                      enabled
+                        ? 'bg-accent text-accent-ink border-accent'
+                        : 'bg-canvas text-ink border-rule hover:border-rule-strong'
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold">{mod.label}</span>
+                      <span className="text-[11px] font-medium opacity-85">{enabled ? 'On' : 'Hidden'}</span>
+                    </div>
+                    <p className={cn('text-xs mt-1', enabled ? 'opacity-80' : 'text-ink-muted')}>{mod.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
       </SpotlightCard>

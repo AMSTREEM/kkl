@@ -1,6 +1,6 @@
 {
   "name": "FORMA",
-  "description": "An editorial personal knowledge and workspace environment built around Folios, Shelves, and living Threads of linked thought.",
+  "description": "Build your life. Don't just manage it. A calm operating system for ambitious entrepreneurs, freelancers, and young professionals balancing work, projects, training, and growth.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

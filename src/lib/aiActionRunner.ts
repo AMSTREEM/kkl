@@ -6,7 +6,8 @@ import type {
   WorkspaceView,
 } from '../types/os';
 import { isCapabilityEnabled } from '../core/environment';
-import { toLocalIsoDate } from '../core/osEngine';
+import { formatSessionLabel, getScheduledSessionForDate, readGymState } from '../core/gymTraining';
+import { addDaysIso, toLocalIsoDate } from '../core/osEngine';
 import type { useOrynWorkspace } from '../hooks/useOrynWorkspace';
 import type { ToastItem } from '../components/ToastHost';
 import type { AiActionExecutionResult } from '../components/os/FormaAiDrawer';
@@ -354,6 +355,8 @@ export function buildAiContextSummary(
   const todayIso = toLocalIsoDate();
   const caps = environmentConfig.enabledCapabilities;
   const openTasksAll = os.tasks.filter((t) => t.status !== 'done');
+  const overdueTasks = openTasksAll.filter((t) => Boolean(t.dueDate) && t.dueDate < todayIso);
+  const dueTodayTasks = openTasksAll.filter((t) => t.dueDate === todayIso);
   const openTasks = openTasksAll.slice(0, 10);
   const upcomingEvents = os.events
     .filter((e) => e.date >= todayIso)
@@ -364,12 +367,14 @@ export function buildAiContextSummary(
   const recentNotes = os.vault
     .filter((v) => v.kind !== 'contact' && v.kind !== 'health')
     .slice(0, 6);
+  const inboxItems = os.vault.filter((v) => v.kind === 'inbox' && v.status === 'to_review').slice(0, 4);
 
   const lines = [
     `Local today date: ${todayIso}`,
     `Currency: ${os.profile.currencyCode} · GPA scale: ${os.profile.gpaScale}`,
     `Enabled capabilities: ${caps.join(', ') || 'none'}`,
     `Overview sections order: ${environmentConfig.overviewSections.join(', ')}`,
+    `Task load: ${openTasksAll.length} open (${dueTodayTasks.length} due today, ${overdueTasks.length} overdue)`,
     `Open tasks (${openTasksAll.length}): ${
       openTasks
         .map(
@@ -387,20 +392,39 @@ export function buildAiContextSummary(
         .join('; ') || 'none'
     }`,
     `Active projects (${activeProjsAll.length}): ${
-      activeProjs.map((p) => `[${p.id}] "${p.title}" (${p.status})`).join('; ') || 'none'
+      activeProjs
+        .map(
+          (p) =>
+            `[${p.id}] "${p.title}" (${p.status}${p.dueDate ? `, due ${p.dueDate}` : ''}, steps:${p.actionSteps?.length ?? 0})`
+        )
+        .join('; ') || 'none'
     }`,
-    `Inbox items waiting: ${inboxCount}`,
-    `Recent notes: ${recentNotes.map((n) => `[${n.id}] "${n.title}"`).join('; ') || 'none'}`,
+    `Inbox waiting (${inboxCount}): ${inboxItems.map((i) => `"${i.title}"`).join('; ') || 'none'}`,
+    `Recent notes: ${recentNotes.map((n) => `[${n.id}] "${n.title}" (${n.topic || 'General'})`).join('; ') || 'none'}`,
   ];
 
   if (caps.includes('habits')) {
+    const last7Isos = Array.from({ length: 7 }, (_, i) => addDaysIso(todayIso, -i));
     lines.push(
       `Habits (${os.habits.length}): ${
         os.habits
           .slice(0, 8)
-          .map((h) => `[${h.id}] "${h.title}" (${h.completedDates?.includes(todayIso) ? 'done today' : 'open today'})`)
+          .map((h) => {
+            const doneSet = new Set(h.completedDates || []);
+            const count7d = last7Isos.filter((iso) => doneSet.has(iso)).length;
+            return `[${h.id}] "${h.title}" (${doneSet.has(todayIso) ? 'done today' : 'open today'}, ${count7d}/7d)`;
+          })
           .join('; ') || 'none'
       }`
+    );
+  }
+  if (caps.includes('health')) {
+    const owner = os.profile.ownerId || 'preview';
+    const gym = readGymState(owner);
+    const todaySplit = getScheduledSessionForDate(gym, todayIso);
+    const todayLog = gym.logs[todayIso];
+    lines.push(
+      `Gym today: ${formatSessionLabel(todaySplit)} (${todayLog?.status || 'planned'})`
     );
   }
   if (caps.includes('academics')) {
@@ -410,11 +434,19 @@ export function buildAiContextSummary(
   }
   if (caps.includes('agency')) {
     lines.push(
-      `Clients (${os.clients.length}): ${os.clients.slice(0, 6).map((c) => `${c.company} (${c.stage})`).join('; ') || 'none'}`
+      `Clients (${os.clients.length}): ${
+        os.clients
+          .slice(0, 6)
+          .map(
+            (c) =>
+              `${c.company} (${c.stage}, ${c.monthlyValue}${c.nextAction ? `, next: ${c.nextAction}${c.nextActionDate ? ` @ ${c.nextActionDate}` : ''}` : ''})`
+          )
+          .join('; ') || 'none'
+      }`
     );
   }
   if (caps.includes('finance')) {
     lines.push(`Finance entries count: ${os.finance.length}`);
   }
-  return lines.join('\n');
+  return lines.join('\n').slice(0, 3200);
 }

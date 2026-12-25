@@ -61,11 +61,14 @@ export const PRIMARY_DESTINATIONS: PrimaryDestinationMeta[] = [
   },
 ];
 
+export type CapabilityPackGroup = 'core' | 'advanced';
+
 export interface CapabilityMeta {
   id: CapabilityId;
   label: string;
   destination: PrimaryDestination;
   description: string;
+  packGroup: CapabilityPackGroup;
   firestoreModule?: OptionalModuleId;
   view: WorkspaceView;
 }
@@ -75,6 +78,7 @@ export const CAPABILITY_CATALOG: CapabilityMeta[] = [
     id: 'habits',
     label: 'Habits & Routines',
     destination: 'growth',
+    packGroup: 'core',
     description: 'Track daily consistency, gentle rhythms, and cues without streak guilt.',
     view: 'habits',
   },
@@ -82,39 +86,44 @@ export const CAPABILITY_CATALOG: CapabilityMeta[] = [
     id: 'health',
     label: 'Gym & Training',
     destination: 'growth',
+    packGroup: 'core',
     description: '7-day workout split builder, 1-tap session logging, and training adherence inside Growth.',
     view: 'health',
   },
   {
     id: 'contacts',
-    label: 'People & Relationships',
+    label: 'Personal CRM & People',
     destination: 'knowledge',
-    description: 'Keep notes, context, and follow-up dates for important people inside Knowledge.',
+    packGroup: 'core',
+    description: 'Keep notes, context, and follow-up dates for collaborators, mentors, and people inside Knowledge.',
     view: 'contacts',
   },
   {
-    id: 'academics',
-    label: 'Academics & Courses',
-    destination: 'knowledge',
-    description: 'Courses, credits, GPA calculation, and exam deadlines inside Knowledge.',
-    firestoreModule: 'academics',
-    view: 'student',
-  },
-  {
     id: 'agency',
-    label: 'Client & Agency Pipeline',
+    label: 'Agency & Client CRM',
     destination: 'organise',
-    description: 'Leads, discovery, active retainers, and recurring value inside Organise.',
+    packGroup: 'advanced',
+    description: 'Manage client leads, discovery, retainers, next actions, and recurring pipeline inside Organise.',
     firestoreModule: 'agency',
     view: 'agency',
   },
   {
     id: 'finance',
-    label: 'Personal Finance',
+    label: 'Personal Finance Ledger',
     destination: 'organise',
-    description: 'Accounts, transactions, cashflow, and subscriptions inside Organise.',
+    packGroup: 'advanced',
+    description: 'Track accounts, monthly cashflow transactions, and subscriptions cleanly inside Organise.',
     firestoreModule: 'finance',
     view: 'finance',
+  },
+  {
+    id: 'academics',
+    label: 'Academics & Courses',
+    destination: 'knowledge',
+    packGroup: 'advanced',
+    description: 'Track courses, credits, GPA calculations, and exam schedules inside Knowledge.',
+    firestoreModule: 'academics',
+    view: 'student',
   },
 ];
 

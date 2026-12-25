@@ -7,6 +7,7 @@ import {
   FocusTagId,
   LifeAreaConfigs,
   LifeAreaId,
+  OccupationSituationId,
   OverviewSectionId,
   PrimaryDestination,
   SeededTemplateItem,
@@ -148,6 +149,34 @@ export interface OptionMeta<T extends string> {
   label: string;
   description: string;
 }
+
+export const OCCUPATION_OPTIONS: OptionMeta<OccupationSituationId>[] = [
+  {
+    id: 'entrepreneur',
+    label: 'Founder / Entrepreneur',
+    description: 'Building a business, product, or venture.',
+  },
+  {
+    id: 'freelancer',
+    label: 'Freelancer / Consultant',
+    description: 'Managing clients, deliverables, and income.',
+  },
+  {
+    id: 'professional',
+    label: 'Young Professional',
+    description: 'Advancing career growth alongside daily routines.',
+  },
+  {
+    id: 'side_builder',
+    label: 'Side Builder',
+    description: 'Launching an independent project beside employment.',
+  },
+  {
+    id: 'student',
+    label: 'Ambitious Student',
+    description: 'Balancing coursework, exams, and personal growth.',
+  },
+];
 
 export const BOTTLENECK_OPTIONS: OptionMeta<BottleneckId>[] = [
   {
@@ -310,6 +339,15 @@ export function sanitizeUserLifeProfile(raw: unknown): UserLifeProfile | undefin
   if (!raw || typeof raw !== 'object') return undefined;
   const obj = raw as Record<string, unknown>;
 
+  const occupation: OccupationSituationId | undefined =
+    obj.occupation === 'entrepreneur' ||
+    obj.occupation === 'freelancer' ||
+    obj.occupation === 'professional' ||
+    obj.occupation === 'side_builder' ||
+    obj.occupation === 'student'
+      ? obj.occupation
+      : undefined;
+
   const selectedAreas = cleanEnumArray<LifeAreaId>(obj.selectedAreas, ALL_LIFE_AREA_IDS, 6);
   const primaryRaw = cleanEnumArray<LifeAreaId>(obj.primaryAreas, ALL_LIFE_AREA_IDS, 2);
   const primaryAreas = primaryRaw.filter((id) => selectedAreas.includes(id)).slice(0, 2);
@@ -432,6 +470,7 @@ export function sanitizeUserLifeProfile(raw: unknown): UserLifeProfile | undefin
     : [];
 
   return {
+    ...(occupation ? { occupation } : {}),
     selectedAreas,
     primaryAreas,
     focusTags,
@@ -983,6 +1022,10 @@ export function buildLifeProfileAiContext(
   dailyState?: { lightDay?: boolean; activeMoment?: CheckInMomentId; freshStart?: boolean }
 ): string {
   const lines: string[] = [];
+  if (profile?.occupation) {
+    const occLabel = OCCUPATION_OPTIONS.find((o) => o.id === profile.occupation)?.label || profile.occupation;
+    lines.push(`User situation: ${occLabel}`);
+  }
   if (profile && (profile.selectedAreas?.length ?? 0) > 0) {
     const areas = (profile.selectedAreas ?? []).map((id) => getAreaMeta(id).label).join(', ');
     lines.push(`Selected life areas: ${areas}`);

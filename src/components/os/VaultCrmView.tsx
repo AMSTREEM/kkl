@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, BookOpen, CheckCircle2, Link2, Pencil, Plus, Search, SlidersHorizontal, Star, Trash2, Users, X } from 'lucide-react';
+import { ArrowLeft, BookOpen, CheckCircle2, Link2, Pencil, Plus, Search, SlidersHorizontal, Sparkles, Star, Trash2, Users, X } from 'lucide-react';
+import type { IntelligenceEngineId } from '../../core/billingPlans';
 import {
   CollectionPageState,
   EditorFontPreference,
@@ -42,6 +43,7 @@ interface VaultCrmViewProps {
   onCreateVault: (input: Omit<VaultEntry, 'id' | 'ownerId'>) => Promise<{ ok: boolean; entry: VaultEntry }>;
   onUpdateVault: (next: VaultEntry, debounced?: boolean) => void;
   onDeleteVault: (id: string) => Promise<boolean>;
+  onOpenAiEngine?: (engine: IntelligenceEngineId, prompt: string) => void;
 }
 
 export function VaultCrmView({
@@ -56,6 +58,7 @@ export function VaultCrmView({
   onCreateVault,
   onUpdateVault,
   onDeleteVault,
+  onOpenAiEngine,
 }: VaultCrmViewProps) {
   const todayIso = toLocalIsoDate();
 
@@ -280,17 +283,34 @@ export function VaultCrmView({
             : 'Structured contacts with organizations, follow-up cadence, urgency filtering, and last-contact tracking.'
         }
         actions={
-          hideTabs ? undefined : (
-            <SlidingPillTabs
-              layoutId="forma-vault-tab-pill"
-              value={activeTab}
-              onChange={onChangeTab}
-              options={[
-                { id: 'vault', label: 'Vault', icon: BookOpen },
-                { id: 'contacts', label: 'Personal CRM', icon: Users, badge: dueFollowUpsCount > 0 ? dueFollowUpsCount : undefined },
-              ]}
-            />
-          )
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenAiEngine && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  onOpenAiEngine(
+                    'knowledge',
+                    'Help me connect notes, triage open items, and convert ideas into actionable tasks or drafts.'
+                  )
+                }
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Connect &amp; convert
+              </Button>
+            )}
+            {!hideTabs && (
+              <SlidingPillTabs
+                layoutId="forma-vault-tab-pill"
+                value={activeTab}
+                onChange={onChangeTab}
+                options={[
+                  { id: 'vault', label: 'Vault', icon: BookOpen },
+                  { id: 'contacts', label: 'Personal CRM', icon: Users, badge: dueFollowUpsCount > 0 ? dueFollowUpsCount : undefined },
+                ]}
+              />
+            )}
+          </div>
         }
       />
 

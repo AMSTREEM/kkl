@@ -6,12 +6,14 @@ import {
   Check,
   History,
   Loader2,
+  Lock,
   LogIn,
   Maximize2,
   Minimize2,
   RotateCcw,
   Send,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   X,
@@ -26,6 +28,12 @@ import {
   UserLifeProfile,
   WorkspaceView,
 } from '../../types/os';
+import {
+  getIntelligenceEngineMeta,
+  INTELLIGENCE_ENGINES,
+  IntelligenceEngineId,
+} from '../../core/billingPlans';
+import type { AiQuotaUsage } from '../../lib/billingClient';
 import { AiClientError, requestFormaAssist } from '../../core/aiClient';
 import { buildLifeProfileAiContext, getAreaMeta } from '../../core/lifeProfile';
 import { MOTION_SPRING } from '../MotionPrimitives';
@@ -53,6 +61,7 @@ interface ChatMessage {
   undoneIndices?: number[];
   error?: boolean;
   authRequired?: boolean;
+  proRequired?: boolean;
 }
 
 interface FormaAiDrawerProps {
@@ -71,8 +80,14 @@ interface FormaAiDrawerProps {
   onOpenArchitect: () => void;
   onStartTour?: () => void;
   isAuthenticated?: boolean;
+  hasProAccess?: boolean;
+  trialActive?: boolean;
+  trialDaysRemaining?: number;
+  aiUsage?: AiQuotaUsage;
+  onUsageUpdated?: (usage: AiQuotaUsage) => void;
+  onOpenBilling?: () => void;
   onOpenAuth?: () => void;
-  handoffPrompt?: { id: number; text: string } | null;
+  handoffPrompt?: { id: number; text: string; engine?: IntelligenceEngineId } | null;
   onExecuteAction: (action: AiProposedAction) => Promise<AiActionExecutionResult>;
 }
 
@@ -176,6 +191,12 @@ export function FormaAiDrawer({
   onOpenArchitect,
   onStartTour,
   isAuthenticated = true,
+  hasProAccess = true,
+  trialActive = false,
+  trialDaysRemaining = 0,
+  aiUsage,
+  onUsageUpdated,
+  onOpenBilling,
   onOpenAuth,
   handoffPrompt,
   onExecuteAction,
@@ -186,6 +207,7 @@ export function FormaAiDrawer({
     activeMoment,
     freshStart: freshStartActive,
   });
+  const [selectedEngine, setSelectedEngine] = useState<IntelligenceEngineId>('personal');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
   const [consumedHandoffId, setConsumedHandoffId] = useState(0);
@@ -196,11 +218,20 @@ export function FormaAiDrawer({
 
   if (handoffPrompt && handoffPrompt.id !== consumedHandoffId) {
     setConsumedHandoffId(handoffPrompt.id);
+    if (handoffPrompt.engine) {
+      setSelectedEngine(handoffPrompt.engine);
+    }
     if (handoffPrompt.text.trim()) {
       setDraft(handoffPrompt.text.trim());
       setActiveTab('chat');
     }
   }
+
+  const engineMeta = getIntelligenceEngineMeta(selectedEngine);
+  const engineLockedForFree = isAuthenticated && !hasProAccess && engineMeta.tier === 'pro';
+  const freeQuotaExhausted =
+    isAuthenticated && !hasProAccess && Boolean(aiUsage && aiUsage.remaining <= 0);
+  const aiLocked = engineLockedForFree || freeQuotaExhausted;
 
   const sendMessage = async (textInput?: string) => {
     const clean = (textInput ?? draft).trim();
@@ -224,12 +255,16 @@ export function FormaAiDrawer({
       const mergedContext = [contextSummary, lifeProfileContext].filter(Boolean).join('\n');
       const res = await requestFormaAssist({
         message: clean,
+        engine: selectedEngine,
         destination,
         activeView,
         enabledCapabilities: config.enabledCapabilities,
         contextSummary: mergedContext,
         history: historyPayload,
       });
+      if (res.usage) {
+        onUsageUpdated?.(res.usage);
+      }
       setMessages((prev) => [
         ...prev,
         {
@@ -246,6 +281,10 @@ export function FormaAiDrawer({
       ]);
     } catch (err) {
       const isAuthErr = err instanceof AiClientError && err.code === 'auth_required';
+      const isProErr = err instanceof AiClientError && err.code === 'pro_required';
+      if (err instanceof AiClientError && err.aiUsage) {
+        onUsageUpdated?.(err.aiUsage);
+      }
       setMessages((prev) => [
         ...prev,
         {
@@ -253,11 +292,15 @@ export function FormaAiDrawer({
           role: 'assistant',
           text: isAuthErr
             ? 'Sign in with Google to use live FORMA AI across your workspace.'
+            : isProErr
+            ? err.message ||
+              'Upgrade to FORMA Pro ($2/mo or $19.99/yr) to unlock all 8 Intelligence Engines and 250 monthly runs.'
             : err instanceof Error
             ? err.message
             : 'FORMA AI is temporarily unavailable right now.',
           error: true,
           authRequired: isAuthErr,
+          proRequired: isProErr,
         },
       ]);
     } finally {
@@ -423,7 +466,7 @@ export function FormaAiDrawer({
               </div>
             </div>
 
-            {/* Mode tabs */}
+            {/* Mode tabs + quota */}
             <div className="px-4 sm:px-5 pt-2.5 pb-2 border-b border-rule/70 flex items-center justify-between gap-2 shrink-0 bg-canvas/40">
               <div className="flex items-center gap-1">
                 <button
@@ -452,19 +495,59 @@ export function FormaAiDrawer({
                   Activity ({auditLog.length})
                 </button>
               </div>
-              {onStartTour && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onStartTour();
-                  }}
-                  className="text-[11px] text-ink-muted hover:text-ink transition-colors cursor-pointer"
-                >
-                  Walkthrough guide
-                </button>
-              )}
+              <div className="flex items-center gap-2.5">
+                {isAuthenticated && aiUsage && (
+                  <span
+                    className="font-mono text-[10px] uppercase tracking-[0.08em] text-ink-muted tabular-nums"
+                    title="Monthly AI fair-use allowance"
+                  >
+                    {aiUsage.used}/{aiUsage.limit} runs
+                  </span>
+                )}
+                {onStartTour && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onStartTour();
+                    }}
+                    className="text-[11px] text-ink-muted hover:text-ink transition-colors cursor-pointer"
+                  >
+                    Guide
+                  </button>
+                )}
+              </div>
             </div>
+
+            {/* 8 Intelligence Engines mode selector */}
+            {activeTab === 'chat' && (
+              <div className="px-4 sm:px-5 py-2 border-b border-rule/60 bg-canvas/25 shrink-0">
+                <div className="flex items-center gap-1.5 overflow-x-auto forma-scroll pb-0.5">
+                  {INTELLIGENCE_ENGINES.map((eng) => {
+                    const active = selectedEngine === eng.id;
+                    const locked = isAuthenticated && !hasProAccess && eng.tier === 'pro';
+                    return (
+                      <button
+                        key={eng.id}
+                        type="button"
+                        onClick={() => setSelectedEngine(eng.id)}
+                        title={eng.description}
+                        aria-pressed={active}
+                        className={cn(
+                          'shrink-0 h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer',
+                          active
+                            ? 'bg-accent text-accent-ink border-accent'
+                            : 'bg-surface text-ink-secondary border-rule hover:text-ink hover:border-rule-strong'
+                        )}
+                      >
+                        {locked && <Lock className="w-2.5 h-2.5 opacity-75" />}
+                        <span>{eng.shortName}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Body */}
             <div className="flex-1 overflow-y-auto forma-scroll p-4 sm:p-5 space-y-4">
@@ -512,16 +595,39 @@ export function FormaAiDrawer({
               ) : messages.length === 0 ? (
                 <div className="space-y-5">
                   <div className="rounded-2xl bg-canvas border border-rule p-4 space-y-2.5">
-                    <p className="text-xs text-ink font-medium">
-                      {isAuthenticated
-                        ? 'Grounded across your active workspace.'
-                        : 'Sign in for live FORMA AI.'}
-                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs text-ink font-medium">
+                        {!isAuthenticated
+                          ? 'Sign in for live FORMA AI.'
+                          : engineLockedForFree
+                          ? `${engineMeta.name} requires FORMA Pro.`
+                          : freeQuotaExhausted
+                          ? 'Free monthly AI allowance reached.'
+                          : engineMeta.name}
+                      </p>
+                      <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-ink-muted">
+                        {engineMeta.tier === 'free' ? 'Free + Pro' : 'Pro'}
+                      </span>
+                    </div>
                     <p className="text-xs text-ink-secondary leading-relaxed">
-                      {isAuthenticated
-                        ? 'Ask FORMA AI to plan tasks, schedule calendar blocks, capture notes, start drafts, log habits, or adjust your workspace. You always review and approve every change before it executes.'
-                        : 'Live AI requests require a signed-in Google account. You can keep organising manually in preview, or open Personalise my FORMA to adjust your layout directly.'}
+                      {!isAuthenticated
+                        ? 'Live AI requests require a signed-in Google account. You can keep organising manually in preview, or open Personalise my FORMA to adjust your layout directly.'
+                        : engineLockedForFree
+                        ? `${engineMeta.description} Switch to Personal Intelligence (12 free runs/mo) or upgrade to FORMA Pro ($2/mo or $19.99/yr) to unlock all 8 engines.`
+                        : freeQuotaExhausted
+                        ? 'You have used all 12 free Personal Intelligence runs this month. Upgrade to FORMA Pro ($2/mo or $19.99/yr) for 250 monthly runs across all 8 engines.'
+                        : `${engineMeta.description} You always review and approve every change before it executes.`}
                     </p>
+                    {isAuthenticated && !hasProAccess && !aiLocked && (
+                      <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-ink-muted tabular-nums">
+                        Personal AI · {aiUsage ? `${aiUsage.remaining}/${aiUsage.limit} free runs left this month` : '12 runs/mo free'}
+                      </p>
+                    )}
+                    {isAuthenticated && hasProAccess && trialActive && trialDaysRemaining > 0 && (
+                      <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted tabular-nums">
+                        7-Day Pro trial · {trialDaysRemaining} {trialDaysRemaining === 1 ? 'day' : 'days'} left
+                      </p>
+                    )}
                     {!isAuthenticated && onOpenAuth && (
                       <Button
                         size="sm"
@@ -534,6 +640,33 @@ export function FormaAiDrawer({
                         <LogIn className="w-3.5 h-3.5" />
                         Sign in with Google
                       </Button>
+                    )}
+                    {aiLocked && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {onOpenBilling && (
+                          <Button
+                            size="sm"
+                            onClick={() => {
+                              onClose();
+                              onOpenBilling();
+                            }}
+                            className="min-h-[38px] rounded-full"
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            Upgrade ($2/mo)
+                          </Button>
+                        )}
+                        {engineLockedForFree && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setSelectedEngine('personal')}
+                            className="min-h-[38px] rounded-full"
+                          >
+                            Use Personal (Free)
+                          </Button>
+                        )}
+                      </div>
                     )}
                     {(lightDayActive || freshStartActive || (effectiveLifeProfile && effectiveLifeProfile.selectedAreas.length > 0)) && (
                       <p className="text-[11px] text-ink-muted pt-2 border-t border-rule/70">
@@ -552,12 +685,12 @@ export function FormaAiDrawer({
                     )}
                   </div>
 
-                  {isAuthenticated && (
+                  {isAuthenticated && !aiLocked && (
                     <div className="space-y-2">
                       <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
-                        Suggested for {destination}
+                        Suggested for {engineMeta.shortName} · {destination}
                       </p>
-                      {suggestions.map((s) => (
+                      {[engineMeta.defaultPrompt, ...suggestions].slice(0, 4).map((s) => (
                         <button
                           key={s}
                           type="button"
@@ -612,6 +745,21 @@ export function FormaAiDrawer({
                               >
                                 <LogIn className="w-3.5 h-3.5" />
                                 Sign in with Google
+                              </Button>
+                            </div>
+                          )}
+                          {msg.proRequired && onOpenBilling && (
+                            <div>
+                              <Button
+                                size="sm"
+                                onClick={() => {
+                                  onClose();
+                                  onOpenBilling();
+                                }}
+                                className="min-h-[36px] rounded-full"
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                Upgrade to FORMA Pro
                               </Button>
                             </div>
                           )}
@@ -759,37 +907,70 @@ export function FormaAiDrawer({
 
             {/* Composer */}
             {activeTab === 'chat' && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void sendMessage();
-                }}
-                className="p-3.5 border-t border-rule flex items-center gap-2 shrink-0 bg-surface"
-              >
-                <Input
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  autoFocus={open && isAuthenticated}
-                  placeholder={
-                    isAuthenticated
-                      ? 'Ask FORMA AI to plan, draft, organise, or adapt…'
-                      : draft.trim()
-                      ? `Sign in with Google to ask: “${draft.trim()}”`
-                      : 'Sign in with Google to send live AI requests'
-                  }
-                  className="flex-1 h-11 text-xs"
-                  disabled={sending || !isAuthenticated}
-                />
-                <Button
-                  type="submit"
-                  size="icon"
-                  className="h-11 w-11 rounded-full shrink-0"
-                  disabled={!draft.trim() || sending || !isAuthenticated}
-                  aria-label="Send message to FORMA AI"
+              aiLocked && onOpenBilling ? (
+                <div className="p-3.5 border-t border-rule flex flex-wrap items-center justify-between gap-2.5 shrink-0 bg-surface">
+                  <span className="text-xs text-ink-secondary">
+                    {engineLockedForFree
+                      ? `${engineMeta.shortName} engine requires FORMA Pro ($2/mo).`
+                      : 'Free AI allowance reached (12/12). Upgrade for $2/mo.'}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {engineLockedForFree && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setSelectedEngine('personal')}
+                        className="rounded-full"
+                      >
+                        Personal (Free)
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        onClose();
+                        onOpenBilling();
+                      }}
+                      className="rounded-full"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      Upgrade
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void sendMessage();
+                  }}
+                  className="p-3.5 border-t border-rule flex items-center gap-2 shrink-0 bg-surface"
                 >
-                  <Send className="w-4 h-4" />
-                </Button>
-              </form>
+                  <Input
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    autoFocus={open && isAuthenticated}
+                    placeholder={
+                      isAuthenticated
+                        ? 'Ask FORMA AI to plan, draft, organise, or adapt…'
+                        : draft.trim()
+                        ? `Sign in with Google to ask: “${draft.trim()}”`
+                        : 'Sign in with Google to send live AI requests'
+                    }
+                    className="flex-1 h-11 text-xs"
+                    disabled={sending || !isAuthenticated}
+                  />
+                  <Button
+                    type="submit"
+                    size="icon"
+                    className="h-11 w-11 rounded-full shrink-0"
+                    disabled={!draft.trim() || sending || !isAuthenticated}
+                    aria-label="Send message to FORMA AI"
+                  >
+                    <Send className="w-4 h-4" />
+                  </Button>
+                </form>
+              )
             )}
           </motion.aside>
         </>
