@@ -63,6 +63,8 @@ interface OsShellProps {
   isPro?: boolean;
   trialActive?: boolean;
   trialDaysRemaining?: number;
+  billingStatus?: 'free' | 'active' | 'trialing' | 'past_due' | 'canceled';
+  cancelAtPeriodEnd?: boolean;
   onOpenBilling?: () => void;
   children: React.ReactNode;
 }
@@ -147,6 +149,8 @@ export function OsShell({
   isPro = false,
   trialActive = false,
   trialDaysRemaining = 0,
+  billingStatus,
+  cancelAtPeriodEnd = false,
   onOpenBilling,
   children,
 }: OsShellProps) {
@@ -570,14 +574,24 @@ export function OsShell({
                       <span className="flex items-center gap-2.5">
                         <ShieldCheck className="w-3.5 h-3.5 text-ink-muted shrink-0" />
                         <span>
-                          {isPro
+                          {billingStatus === 'past_due'
+                            ? 'Fix Pro Payment'
+                            : isPro
                             ? 'FORMA Pro Membership'
                             : trialActive
                             ? 'FORMA Pro Trial'
                             : 'Upgrade to FORMA Pro'}
                         </span>
                       </span>
-                      {isPro ? (
+                      {billingStatus === 'past_due' ? (
+                        <span className="font-mono text-[10px] uppercase tracking-wider text-danger">
+                          Past due
+                        </span>
+                      ) : isPro && cancelAtPeriodEnd ? (
+                        <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+                          Ending
+                        </span>
+                      ) : isPro ? (
                         <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
                           Active
                         </span>
@@ -886,14 +900,24 @@ export function OsShell({
                     <span className="flex items-center gap-2.5">
                       <ShieldCheck className="w-4 h-4 text-ink-muted shrink-0" />
                       <span>
-                        {isPro
+                        {billingStatus === 'past_due'
+                          ? 'Fix Pro Payment'
+                          : isPro
                           ? 'FORMA Pro Membership'
                           : trialActive
                           ? 'FORMA Pro Trial'
                           : 'Upgrade to FORMA Pro'}
                       </span>
                     </span>
-                    {isPro ? (
+                    {billingStatus === 'past_due' ? (
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-danger">
+                        Past due
+                      </span>
+                    ) : isPro && cancelAtPeriodEnd ? (
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+                        Ending
+                      </span>
+                    ) : isPro ? (
                       <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
                         Active
                       </span>

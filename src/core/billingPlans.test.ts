@@ -11,6 +11,7 @@ import {
   PLAN_COMPARISON_ROWS,
   PRO_MONTHLY_AI_LIMIT,
   PRO_TRIAL_DAYS,
+  resolveSubscriptionLifecycle,
 } from './billingPlans';
 
 test('FORMA commercial plans expose transparent Free and $2/mo Pro pricing tiers', () => {
@@ -65,4 +66,61 @@ test('computeTrialStatus calculates 7-day Pro trial window accurately', () => {
   assert.equal(invalid.trialActive, false);
   assert.equal(invalid.trialDaysRemaining, 0);
   assert.equal(invalid.trialEndsAt, null);
+});
+
+test('resolveSubscriptionLifecycle cleanly distinguishes all 10 subscription states', () => {
+  const base = {
+    isPro: false,
+    trialActive: false,
+    trialDaysRemaining: 0,
+    trialEndsAt: null,
+    planInterval: null,
+    status: 'free' as const,
+    currentPeriodEnd: null,
+    cancelAtPeriodEnd: false,
+    canceledAt: null,
+    aiRemaining: 10,
+  };
+
+  assert.equal(resolveSubscriptionLifecycle(base).state, 'free_active');
+  assert.equal(resolveSubscriptionLifecycle({ ...base, aiRemaining: 0 }).state, 'free_exhausted');
+  assert.equal(
+    resolveSubscriptionLifecycle({ ...base, trialActive: true, trialDaysRemaining: 5, status: 'trialing' }).state,
+    'trial_active'
+  );
+  assert.equal(
+    resolveSubscriptionLifecycle({ ...base, trialActive: true, trialDaysRemaining: 2, status: 'trialing' }).state,
+    'trial_expiring'
+  );
+  assert.equal(
+    resolveSubscriptionLifecycle({ ...base, trialEndsAt: '2026-06-08T12:00:00.000Z' }).state,
+    'trial_ended'
+  );
+  assert.equal(
+    resolveSubscriptionLifecycle({ ...base, isPro: true, status: 'active', planInterval: 'monthly' }).state,
+    'pro_monthly'
+  );
+  assert.equal(
+    resolveSubscriptionLifecycle({ ...base, isPro: true, status: 'active', planInterval: 'yearly' }).state,
+    'pro_annual'
+  );
+  assert.equal(
+    resolveSubscriptionLifecycle({
+      ...base,
+      isPro: true,
+      status: 'active',
+      planInterval: 'monthly',
+      cancelAtPeriodEnd: true,
+      currentPeriodEnd: '2026-07-01T00:00:00.000Z',
+    }).state,
+    'cancel_pending'
+  );
+  assert.equal(
+    resolveSubscriptionLifecycle({ ...base, status: 'canceled' }).state,
+    'canceled'
+  );
+  assert.equal(
+    resolveSubscriptionLifecycle({ ...base, status: 'past_due' }).state,
+    'past_due'
+  );
 });

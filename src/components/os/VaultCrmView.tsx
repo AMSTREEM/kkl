@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, BookOpen, CheckCircle2, Link2, Pencil, Plus, Search, SlidersHorizontal, Sparkles, Star, Trash2, Users, X } from 'lucide-react';
+import { ArrowLeft, BookOpen, CheckCircle2, FolderKanban, Link2, ListTodo, Pencil, Plus, Search, SlidersHorizontal, Sparkles, Star, Trash2, Users, X } from 'lucide-react';
 import type { IntelligenceEngineId } from '../../core/billingPlans';
 import {
   CollectionPageState,
@@ -43,6 +43,8 @@ interface VaultCrmViewProps {
   onCreateVault: (input: Omit<VaultEntry, 'id' | 'ownerId'>) => Promise<{ ok: boolean; entry: VaultEntry }>;
   onUpdateVault: (next: VaultEntry, debounced?: boolean) => void;
   onDeleteVault: (id: string) => Promise<boolean>;
+  onPromoteNoteToTask?: (entry: VaultEntry) => Promise<void>;
+  onPromoteNoteToProject?: (entry: VaultEntry) => Promise<void>;
   onOpenAiEngine?: (engine: IntelligenceEngineId, prompt: string) => void;
 }
 
@@ -58,6 +60,8 @@ export function VaultCrmView({
   onCreateVault,
   onUpdateVault,
   onDeleteVault,
+  onPromoteNoteToTask,
+  onPromoteNoteToProject,
   onOpenAiEngine,
 }: VaultCrmViewProps) {
   const todayIso = toLocalIsoDate();
@@ -439,10 +443,34 @@ export function VaultCrmView({
                           ]}
                         />
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="hidden sm:inline font-mono text-[10px] text-ink-muted pr-1.5 tabular-nums">
                           {noteMeta.words} words · ~{noteMeta.readMins}m read
                         </span>
+                        {onPromoteNoteToTask && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void onPromoteNoteToTask(selectedEntry)}
+                            className="h-8 px-2.5 text-[11px]"
+                            title="Create a linked task in Work from this note"
+                          >
+                            <ListTodo className="w-3 h-3" />
+                            <span className="hidden md:inline">To Task</span>
+                          </Button>
+                        )}
+                        {onPromoteNoteToProject && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void onPromoteNoteToProject(selectedEntry)}
+                            className="h-8 px-2.5 text-[11px]"
+                            title="Promote this note into an active Project in Work"
+                          >
+                            <FolderKanban className="w-3 h-3" />
+                            <span className="hidden md:inline">To Project</span>
+                          </Button>
+                        )}
                         <Button
                           variant={propsOpen ? 'default' : 'outline'}
                           size="sm"
@@ -744,13 +772,9 @@ export function VaultCrmView({
                               </div>
 
                               {(person.contactTags?.length ?? 0) > 0 && (
-                                <div className="mt-3 flex flex-wrap gap-1">
-                                  {person.contactTags?.map((tag) => (
-                                    <span key={tag} className="px-2 py-0.5 rounded-full bg-canvas border border-rule font-mono text-[10px] text-ink-muted">
-                                      #{tag}
-                                    </span>
-                                  ))}
-                                </div>
+                                <p className="mt-3 font-mono text-[10px] text-ink-muted truncate">
+                                  {(person.contactTags ?? []).map((tag) => `#${tag}`).join(' · ')}
+                                </p>
                               )}
                             </div>
 

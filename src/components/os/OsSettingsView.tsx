@@ -70,6 +70,7 @@ import {
   updateBackgroundPushSchedule,
 } from '../../lib/pushNotifications';
 import type { BillingConfigResponse, BillingStatusResponse } from '../../lib/billingClient';
+import { resolveSubscriptionLifecycle } from '../../core/billingPlans';
 import { PendingSyncBanner } from './LoadingAndEmptyStates';
 import { PWAInstallButton } from './PwaControls';
 import { SlidingPillTabs, SpotlightCard, SpringProgressBar } from '../MotionPrimitives';
@@ -413,60 +414,72 @@ export function OsSettingsView({
       </SpotlightCard>
 
       {/* Membership & Plan */}
-      {onOpenBilling && (
-        <SpotlightCard className="rounded-[26px] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <p className="text-xs font-medium text-ink-muted">Membership &amp; Plan</p>
-              {billingStatus?.isPro ? (
-                <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border border-rule-strong text-ink">
-                  <ShieldCheck className="w-3 h-3" />
-                  FORMA Pro
-                </span>
-              ) : billingStatus?.trialActive ? (
-                <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border border-rule-strong text-ink tabular-nums">
-                  <Sparkles className="w-3 h-3" />
-                  Trial · {billingStatus.trialDaysRemaining}d left
-                </span>
-              ) : null}
+      {onOpenBilling && (() => {
+        const lifecycle = billingStatus
+          ? resolveSubscriptionLifecycle({
+              isPro: billingStatus.isPro,
+              trialActive: billingStatus.trialActive,
+              trialDaysRemaining: billingStatus.trialDaysRemaining,
+              trialEndsAt: billingStatus.trialEndsAt,
+              planInterval: billingStatus.planInterval,
+              status: billingStatus.status,
+              currentPeriodEnd: billingStatus.currentPeriodEnd,
+              cancelAtPeriodEnd: billingStatus.cancelAtPeriodEnd,
+              canceledAt: billingStatus.canceledAt,
+              aiRemaining: billingStatus.aiUsage?.remaining,
+            })
+          : null;
+        return (
+          <SpotlightCard className="rounded-[26px] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                <span className="font-medium">Membership &amp; Plan</span>
+                {lifecycle && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      className={cn(
+                        'font-mono text-[11px] tabular-nums',
+                        lifecycle.requiresPaymentRecovery ? 'text-danger font-medium' : 'text-ink-secondary'
+                      )}
+                    >
+                      {lifecycle.badgeLabel}
+                    </span>
+                  </>
+                )}
+              </div>
+              <p className="mt-1 font-display text-lg font-semibold text-ink tabular-nums">
+                {lifecycle ? lifecycle.headline : 'FORMA Free ($0)'}
+              </p>
+              <p className="text-xs text-ink-secondary mt-0.5 leading-relaxed">
+                {lifecycle
+                  ? `${lifecycle.detail}${
+                      billingStatus?.aiUsage
+                        ? ` Monthly AI: ${billingStatus.aiUsage.used}/${billingStatus.aiUsage.limit} used.`
+                        : ''
+                    }`
+                  : billingConfig?.stripeConfigured
+                  ? 'Upgrade to FORMA Pro ($2/mo or $19.99/yr) to unlock all 8 Intelligence Engines, 250 monthly runs, Google Calendar sync, and background push.'
+                  : 'Core workspace plus limited Personal AI (12 runs/mo) stays free forever. FORMA Pro ($2/mo or $19.99/yr) unlocks all 8 Intelligence Engines, Google Calendar sync, and background push.'}
+              </p>
             </div>
-            <p className="mt-1 font-display text-lg font-semibold text-ink tabular-nums">
-              {billingStatus?.isPro
-                ? 'FORMA Pro Membership Active'
-                : billingStatus?.trialActive
-                ? `7-Day Pro Trial (${billingStatus.trialDaysRemaining} ${
-                    billingStatus.trialDaysRemaining === 1 ? 'day' : 'days'
-                  } left)`
-                : 'FORMA Free ($0)'}
-            </p>
-            <p className="text-xs text-ink-secondary mt-0.5">
-              {billingStatus?.isPro
-                ? `Active ${billingStatus.planInterval || 'Pro'} subscription${
-                    billingStatus.currentPeriodEnd
-                      ? ` · renews ${billingStatus.currentPeriodEnd.slice(0, 10)}`
-                      : ''
-                  }.${
-                    billingStatus.aiUsage
-                      ? ` AI usage: ${billingStatus.aiUsage.used}/${billingStatus.aiUsage.limit} runs this month.`
-                      : ''
-                  }`
-                : billingStatus?.trialActive
-                ? `Full access to all 8 Intelligence Engines, Google Calendar sync, and background push during your 7-day trial. Stay Pro anytime for $2/mo or $19.99/yr.`
-                : billingConfig?.stripeConfigured
-                ? 'Upgrade to FORMA Pro ($2/mo or $19.99/yr) to unlock all 8 Intelligence Engines, 250 monthly runs, Google Calendar sync, and background push.'
-                : 'Core workspace plus limited Personal AI (12 runs/mo) stays free forever. FORMA Pro ($2/mo or $19.99/yr) unlocks all 8 Intelligence Engines, Google Calendar sync, and background push.'}
-            </p>
-          </div>
-          <Button
-            variant={billingStatus?.isPro ? 'outline' : 'default'}
-            onClick={onOpenBilling}
-            className="shrink-0"
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            {billingStatus?.isPro ? 'Manage Billing' : 'Upgrade to FORMA Pro'}
-          </Button>
-        </SpotlightCard>
-      )}
+            <Button
+              variant={billingStatus?.isPro ? 'outline' : 'default'}
+              onClick={onOpenBilling}
+              className="shrink-0 min-h-[42px]"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              {lifecycle?.requiresPaymentRecovery
+                ? 'Update Payment Method'
+                : billingStatus?.isPro
+                ? 'Manage Billing'
+                : lifecycle?.state === 'canceled'
+                ? 'Resubscribe to Pro'
+                : 'Upgrade to FORMA Pro'}
+            </Button>
+          </SpotlightCard>
+        );
+      })()}
 
       {/* Install App, Calendar Sync & Gentle Morning Nudges */}
       <SpotlightCard className="rounded-[26px] p-5 sm:p-6 space-y-5">
@@ -683,14 +696,14 @@ export function OsSettingsView({
               <p className="text-xs font-medium text-ink-muted">Setup &amp; Guidance</p>
               <h2 className="font-display text-lg font-semibold text-ink">Quick Setup &amp; Architect</h2>
               <p className="text-xs text-ink-secondary">
-                Re-run the 4-step setup anytime, or open the full Environment Architect for deeper customization.
+                Re-run the 3-step setup anytime, or open the full Environment Architect for deeper customization.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               {onOpenTour && (
                 <Button variant="outline" size="sm" onClick={onOpenTour} className="min-h-[40px]">
                   <Compass className="w-3.5 h-3.5" />
-                  4-Step Setup
+                  3-Step Setup
                 </Button>
               )}
               {onOpenArchitect && (

@@ -6,7 +6,13 @@ import type {
   WorkspaceView,
 } from '../types/os';
 import { isCapabilityEnabled } from '../core/environment';
-import { formatSessionLabel, getScheduledSessionForDate, readGymState } from '../core/gymTraining';
+import {
+  calculateWeeklyTrainingAdherence,
+  formatSessionLabel,
+  getScheduledSessionForDate,
+  readGymState,
+} from '../core/gymTraining';
+import { buildLifeProfileAiContext } from '../core/lifeProfile';
 import { addDaysIso, toLocalIsoDate } from '../core/osEngine';
 import type { useOrynWorkspace } from '../hooks/useOrynWorkspace';
 import type { ToastItem } from '../components/ToastHost';
@@ -355,9 +361,10 @@ export function buildAiContextSummary(
   const todayIso = toLocalIsoDate();
   const caps = environmentConfig.enabledCapabilities;
   const openTasksAll = os.tasks.filter((t) => t.status !== 'done');
+  const completedTasksAll = os.tasks.filter((t) => t.status === 'done');
   const overdueTasks = openTasksAll.filter((t) => Boolean(t.dueDate) && t.dueDate < todayIso);
   const dueTodayTasks = openTasksAll.filter((t) => t.dueDate === todayIso);
-  const openTasks = openTasksAll.slice(0, 10);
+  const openTasks = openTasksAll.slice(0, 12);
   const upcomingEvents = os.events
     .filter((e) => e.date >= todayIso)
     .sort((a, b) => a.date.localeCompare(b.date) || (a.startTime || '').localeCompare(b.startTime || ''))
@@ -367,19 +374,32 @@ export function buildAiContextSummary(
   const recentNotes = os.vault
     .filter((v) => v.kind !== 'contact' && v.kind !== 'health')
     .slice(0, 6);
-  const inboxItems = os.vault.filter((v) => v.kind === 'inbox' && v.status === 'to_review').slice(0, 4);
+  const inboxItems = os.vault.filter((v) => v.kind === 'inbox' && v.status === 'to_review').slice(0, 5);
+  const crmContacts = os.vault.filter((v) => v.kind === 'contact');
+  const dueContacts = crmContacts.filter(
+    (c) => Boolean(c.contactFollowUpDate) && c.contactFollowUpDate! <= todayIso
+  );
+
+  const profileContext = buildLifeProfileAiContext(environmentConfig.userLifeProfile);
 
   const lines = [
     `Local today date: ${todayIso}`,
     `Currency: ${os.profile.currencyCode} · GPA scale: ${os.profile.gpaScale}`,
+    profileContext ? `Personal profile:\n${profileContext}` : '',
     `Enabled capabilities: ${caps.join(', ') || 'none'}`,
     `Overview sections order: ${environmentConfig.overviewSections.join(', ')}`,
-    `Task load: ${openTasksAll.length} open (${dueTodayTasks.length} due today, ${overdueTasks.length} overdue)`,
+    `Task velocity: ${openTasksAll.length} open (${dueTodayTasks.length} due today, ${overdueTasks.length} overdue) · ${completedTasksAll.length} completed overall`,
+    `Recently completed tasks: ${
+      completedTasksAll
+        .slice(0, 4)
+        .map((t) => `"${t.title}"`)
+        .join('; ') || 'none'
+    }`,
     `Open tasks (${openTasksAll.length}): ${
       openTasks
         .map(
           (t) =>
-            `[${t.id}] "${t.title}" (${t.priority}${t.dueDate ? `, due ${t.dueDate}${t.dueTime ? ` ${t.dueTime}` : ''}` : ''})`
+            `[${t.id}] "${t.title}" (${t.priority}${t.dueDate ? `, due ${t.dueDate}${t.dueTime ? ` ${t.dueTime}` : ''}` : ''}${t.projectId ? `, project:${t.projectId}` : ''})`
         )
         .join('; ') || 'none'
     }`,
@@ -393,16 +413,36 @@ export function buildAiContextSummary(
     }`,
     `Active projects (${activeProjsAll.length}): ${
       activeProjs
-        .map(
-          (p) =>
-            `[${p.id}] "${p.title}" (${p.status}${p.dueDate ? `, due ${p.dueDate}` : ''}, steps:${p.actionSteps?.length ?? 0})`
-        )
+        .map((p) => {
+          const nextSteps = (p.actionSteps || []).slice(0, 2).join(' -> ');
+          return `[${p.id}] "${p.title}" (${p.status}${p.dueDate ? `, due ${p.dueDate}` : ''}, steps:${p.actionSteps?.length ?? 0}${nextSteps ? `, next: ${nextSteps}` : ''})`;
+        })
         .join('; ') || 'none'
     }`,
     `Inbox waiting (${inboxCount}): ${inboxItems.map((i) => `"${i.title}"`).join('; ') || 'none'}`,
-    `Recent notes: ${recentNotes.map((n) => `[${n.id}] "${n.title}" (${n.topic || 'General'})`).join('; ') || 'none'}`,
-  ];
+    `Recent notes (${recentNotes.length}): ${
+      recentNotes
+        .map((n) => {
+          const excerpt = n.body.replace(/\s+/g, ' ').trim().slice(0, 90);
+          return `[${n.id}] "${n.title}" (${n.topic || 'General'}${excerpt ? `: ${excerpt}` : ''})`;
+        })
+        .join('; ') || 'none'
+    }`,
+  ].filter(Boolean);
 
+  if (caps.includes('contacts') || crmContacts.length > 0) {
+    lines.push(
+      `Personal CRM contacts (${crmContacts.length}, ${dueContacts.length} due): ${
+        crmContacts
+          .slice(0, 6)
+          .map(
+            (c) =>
+              `"${c.title}"${c.contactOrganization ? ` (${c.contactOrganization})` : ''}${c.contactFollowUpDate ? ` follow-up:${c.contactFollowUpDate}` : ''}`
+          )
+          .join('; ') || 'none'
+      }`
+    );
+  }
   if (caps.includes('habits')) {
     const last7Isos = Array.from({ length: 7 }, (_, i) => addDaysIso(todayIso, -i));
     lines.push(
@@ -423,8 +463,9 @@ export function buildAiContextSummary(
     const gym = readGymState(owner);
     const todaySplit = getScheduledSessionForDate(gym, todayIso);
     const todayLog = gym.logs[todayIso];
+    const adherence = calculateWeeklyTrainingAdherence(gym, todayIso);
     lines.push(
-      `Gym today: ${formatSessionLabel(todaySplit)} (${todayLog?.status || 'planned'})`
+      `Gym today: ${formatSessionLabel(todaySplit)} (${todayLog?.status || 'planned'}) · 7d adherence ${adherence.completed}/${adherence.scheduled}`
     );
   }
   if (caps.includes('academics')) {
@@ -439,7 +480,7 @@ export function buildAiContextSummary(
           .slice(0, 6)
           .map(
             (c) =>
-              `${c.company} (${c.stage}, ${c.monthlyValue}${c.nextAction ? `, next: ${c.nextAction}${c.nextActionDate ? ` @ ${c.nextActionDate}` : ''}` : ''})`
+              `${c.name} @ ${c.company} (${c.stage}, ${c.monthlyValue}${c.nextAction ? `, next: ${c.nextAction}${c.nextActionDate ? ` @ ${c.nextActionDate}` : ''}` : ''})`
           )
           .join('; ') || 'none'
       }`
@@ -448,5 +489,5 @@ export function buildAiContextSummary(
   if (caps.includes('finance')) {
     lines.push(`Finance entries count: ${os.finance.length}`);
   }
-  return lines.join('\n').slice(0, 3200);
+  return lines.join('\n').slice(0, 4600);
 }

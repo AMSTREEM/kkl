@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CalendarDays, CheckCircle2, Dumbbell, SlidersHorizontal, Sparkles } from 'lucide-react';
 import type { IntelligenceEngineId } from '../../core/billingPlans';
-import { HabitItem, OsCalendarEvent, ProjectOrGoal, TaskItem, UserLifeProfile, WorkspaceView } from '../../types/os';
+import { AgencyClient, HabitItem, OsCalendarEvent, ProjectOrGoal, TaskItem, UserLifeProfile, VaultEntry, WorkspaceView } from '../../types/os';
 import {
   build30DayGymHeatmap,
   calculateWeeklyTrainingAdherence,
@@ -57,6 +57,8 @@ interface ReviewViewProps {
   tasks: TaskItem[];
   habits?: HabitItem[];
   events: OsCalendarEvent[];
+  clients?: AgencyClient[];
+  vault?: VaultEntry[];
   userLifeProfile?: UserLifeProfile;
   gymEnabled?: boolean;
   onOpenArchitect?: () => void;
@@ -107,6 +109,8 @@ export function ReviewView({
   tasks,
   habits = [],
   events,
+  clients = [],
+  vault = [],
   userLifeProfile,
   gymEnabled = true,
   onOpenArchitect,
@@ -382,6 +386,33 @@ export function ReviewView({
             </p>
           </div>
         </div>
+        {(() => {
+          const crmDueCount =
+            clients.filter((c) => c.stage !== 'completed' && Boolean(c.nextActionDate) && c.nextActionDate <= todayIso).length +
+            vault.filter((v) => v.kind === 'contact' && Boolean(v.contactFollowUpDate) && v.contactFollowUpDate! <= todayIso).length;
+          const notesCount = vault.filter((v) => v.kind !== 'contact' && v.kind !== 'inbox').length;
+          const inboxPending = vault.filter((v) => v.kind === 'inbox' && v.status === 'to_review').length;
+          const parts: string[] = [];
+          if (activeGoals.length > 0) parts.push(`${activeGoals.length} active project${activeGoals.length === 1 ? '' : 's'}`);
+          if (crmDueCount > 0) parts.push(`${crmDueCount} CRM follow-up${crmDueCount === 1 ? '' : 's'} due`);
+          if (notesCount > 0) parts.push(`${notesCount} Vault note${notesCount === 1 ? '' : 's'}`);
+          if (inboxPending > 0) parts.push(`${inboxPending} Inbox item${inboxPending === 1 ? '' : 's'} to triage`);
+          if (parts.length === 0) return null;
+          return (
+            <div className="mt-4 pt-3.5 border-t border-rule flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted tabular-nums">
+              <span>{parts.join(' · ')}</span>
+              {crmDueCount > 0 && onNavigate && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate(clients.length > 0 ? 'agency' : 'contacts')}
+                  className="font-medium text-ink hover:underline underline-offset-4 cursor-pointer"
+                >
+                  Open follow-ups
+                </button>
+              )}
+            </div>
+          );
+        })()}
       </RoomCard>
 
       <AnimatePresence>

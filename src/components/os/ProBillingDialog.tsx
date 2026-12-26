@@ -1,5 +1,15 @@
-import { useState } from 'react';
-import { Check, ExternalLink, Loader2, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  ExternalLink,
+  Loader2,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import type { CurrencyCode } from '../../types/os';
 import {
   BillingInterval,
@@ -8,7 +18,9 @@ import {
   formatPlanPriceLabel,
   formatRegionalPriceHint,
   INTELLIGENCE_ENGINES,
+  IntelligenceEngineId,
   PLAN_COMPARISON_ROWS,
+  resolveSubscriptionLifecycle,
 } from '../../core/billingPlans';
 import {
   BillingConfigResponse,
@@ -16,14 +28,8 @@ import {
   createStripeBillingPortalSession,
   createStripeCheckoutSession,
 } from '../../lib/billingClient';
+import { MOTION_EASE, SpringProgressBar, useDocumentScrollLock } from '../MotionPrimitives';
 import { Button } from '../ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '../ui/dialog';
 import { cn } from '../../lib/utils';
 
 interface ProBillingDialogProps {
@@ -37,6 +43,24 @@ interface ProBillingDialogProps {
   onToast: (msg: string, tone?: 'neutral' | 'positive' | 'danger') => void;
 }
 
+const VALUE_PILLARS = [
+  {
+    eyebrow: '01. Think clearly',
+    title: 'One calm daily view across everything you build',
+    body: 'Connect goals, tasks, deadlines, client follow-ups, notes, and training splits without jumping between five disconnected tools.',
+  },
+  {
+    eyebrow: '02. Execute better',
+    title: 'Eight Intelligence Engines grounded in your workspace',
+    body: 'Break goals into concrete project steps, prep client outreach, and adapt schedules around your real energy — always with your approval.',
+  },
+  {
+    eyebrow: '03. Stay consistent',
+    title: 'Disciplined momentum without streak guilt',
+    body: 'Protect your peak deep-work hours, recover smoothly after travel or crunch weeks, and track real weekly progress.',
+  },
+] as const;
+
 export function ProBillingDialog({
   open,
   onClose,
@@ -47,10 +71,26 @@ export function ProBillingDialog({
   currencyCode,
   onToast,
 }: ProBillingDialogProps) {
-  const [interval, setInterval] = useState<BillingInterval>('yearly');
+  const [interval, setInterval] = useState<BillingInterval>(
+    billingStatus.planInterval === 'monthly' ? 'monthly' : 'yearly'
+  );
+  const [selectedEngineId, setSelectedEngineId] = useState<IntelligenceEngineId>('orchestration');
   const [busy, setBusy] = useState(false);
   const [externalActionUrl, setExternalActionUrl] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useDocumentScrollLock(open);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, busy, onClose]);
 
   const proPlan = FORMA_PLANS[1];
   const personalPlan = FORMA_PLANS[0];
@@ -64,6 +104,27 @@ export function ProBillingDialog({
     interval === 'yearly'
       ? Boolean(billingConfig?.yearlyConfigured)
       : Boolean(billingConfig?.monthlyConfigured);
+
+  const lifecycle = resolveSubscriptionLifecycle({
+    isPro: billingStatus.isPro,
+    trialActive: billingStatus.trialActive,
+    trialDaysRemaining: billingStatus.trialDaysRemaining,
+    trialEndsAt: billingStatus.trialEndsAt,
+    planInterval: billingStatus.planInterval,
+    status: billingStatus.status,
+    currentPeriodEnd: billingStatus.currentPeriodEnd,
+    cancelAtPeriodEnd: billingStatus.cancelAtPeriodEnd,
+    canceledAt: billingStatus.canceledAt,
+    aiRemaining: billingStatus.aiUsage?.remaining,
+  });
+
+  const activeEngine =
+    INTELLIGENCE_ENGINES.find((eng) => eng.id === selectedEngineId) ?? INTELLIGENCE_ENGINES[0];
+
+  const aiUsagePct =
+    billingStatus.aiUsage && billingStatus.aiUsage.limit > 0
+      ? Math.round((billingStatus.aiUsage.used / billingStatus.aiUsage.limit) * 100)
+      : 0;
 
   const openStripeRedirect = (url: string) => {
     setExternalActionUrl(url);
@@ -89,8 +150,11 @@ export function ProBillingDialog({
     setErrorMsg(null);
     setExternalActionUrl(null);
     try {
-      const { url } = await createStripeCheckoutSession(interval);
-      openStripeRedirect(url);
+      const res = await createStripeCheckoutSession(interval);
+      if (res.redirectedToPortal) {
+        onToast('Redirecting to your Stripe Billing Portal to manage your subscription.', 'neutral');
+      }
+      openStripeRedirect(res.url);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to start Stripe Checkout.';
       setErrorMsg(msg);
@@ -117,324 +181,589 @@ export function ProBillingDialog({
     }
   };
 
+  const scrollToPlans = () => {
+    const target = document.getElementById('forma-pro-plans');
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) onClose();
-      }}
-    >
-      <DialogContent className="max-w-3xl p-6 sm:p-8 max-h-[90svh] overflow-y-auto forma-scroll">
-        <DialogHeader>
-          <div className="flex items-center justify-between gap-3">
-            <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted">
-              FORMA Membership
-            </span>
-            {billingStatus.isPro ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-rule-strong bg-canvas px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-ink">
-                <ShieldCheck className="w-3 h-3" />
-                Pro Active
-              </span>
-            ) : billingStatus.trialActive ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-rule-strong bg-canvas px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-ink tabular-nums">
-                <Sparkles className="w-3 h-3" />
-                Trial · {billingStatus.trialDaysRemaining}d left
-              </span>
-            ) : isAuthenticated && billingStatus.trialEndsAt ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-rule bg-canvas px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                Trial Ended · Free Active
-              </span>
-            ) : null}
-          </div>
-          <DialogTitle className="mt-1 font-display text-2xl sm:text-3xl tracking-tight">
-            {billingStatus.isPro
-              ? 'Your FORMA Pro Membership'
-              : billingStatus.trialActive
-              ? `${billingStatus.trialDaysRemaining} ${
-                  billingStatus.trialDaysRemaining === 1 ? 'day' : 'days'
-                } left in your Pro trial`
-              : 'Build your life. Don’t just manage it.'}
-          </DialogTitle>
-          <DialogDescription>
-            {billingStatus.isPro
-              ? `Plan status: ${billingStatus.status}${
-                  billingStatus.planInterval ? ` (${billingStatus.planInterval})` : ''
-                }${
-                  billingStatus.currentPeriodEnd
-                    ? ` · renews ${billingStatus.currentPeriodEnd.slice(0, 10)}`
-                    : ''
-                }.`
-              : billingStatus.trialActive
-              ? 'You have full access to all 8 Intelligence Engines, Google Calendar sync, and background push during your 7-day no-card trial.'
-              : 'FORMA Free ($0) includes your core workspace and limited Personal AI (12 runs/mo). Upgrade to FORMA Pro ($2/mo or $19.99/yr) for all 8 Intelligence Engines, 250 monthly runs, Google Calendar sync, and background push.'}
-          </DialogDescription>
-        </DialogHeader>
-
-        {billingStatus.aiUsage && (
-          <div className="mt-3 rounded-xl border border-rule bg-canvas px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="text-ink-secondary">
-              Monthly AI fair-use allowance ({billingStatus.aiUsage.tier === 'free' ? 'FORMA Free' : 'FORMA Pro'})
-            </span>
-            <span className="font-mono text-[11px] text-ink tabular-nums">
-              {billingStatus.aiUsage.used} / {billingStatus.aiUsage.limit} used · {billingStatus.aiUsage.remaining} left
-            </span>
-          </div>
-        )}
-
-        {/* Billing Interval Toggle */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rule bg-canvas p-2.5">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setInterval('monthly')}
-              className={cn(
-                'min-h-[36px] px-4 rounded-xl text-xs font-medium transition-colors cursor-pointer tabular-nums',
-                interval === 'monthly'
-                  ? 'bg-accent text-accent-ink'
-                  : 'text-ink-secondary hover:text-ink'
-              )}
-            >
-              Monthly (${proPlan.monthlyPriceUsd}/mo)
-            </button>
-            <button
-              type="button"
-              onClick={() => setInterval('yearly')}
-              className={cn(
-                'min-h-[36px] px-4 rounded-xl text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-2 tabular-nums',
-                interval === 'yearly'
-                  ? 'bg-accent text-accent-ink'
-                  : 'text-ink-secondary hover:text-ink'
-              )}
-            >
-              <span>Annual (${proPlan.yearlyPriceUsd}/yr)</span>
-              {savingsPct > 0 && (
-                <span
-                  className={cn(
-                    'font-mono text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded',
-                    interval === 'yearly'
-                      ? 'bg-accent-ink/15 text-accent-ink'
-                      : 'border border-rule-strong text-ink-muted'
-                  )}
-                >
-                  Save {savingsPct}%
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="forma-pro-overlay-title"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18, ease: MOTION_EASE }}
+          className="fixed inset-0 z-50 bg-canvas text-ink overflow-y-auto forma-scroll"
+        >
+          {/* Band 1: Minimal Hairline Editorial Top Bar */}
+          <header className="sticky top-0 z-20 h-14 border-b border-rule bg-surface/92 backdrop-blur-md">
+            <div className="mx-auto max-w-[1160px] h-full px-4 sm:px-8 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="font-display text-xs font-semibold tracking-[0.1em] text-ink whitespace-nowrap shrink-0">
+                  FORMA Membership
                 </span>
-              )}
-            </button>
-          </div>
-          <div className="px-2 text-right">
-            <span className="font-mono text-[11px] text-ink-muted tabular-nums block">
-              {priceDisplay.effectiveMonthlyLabel}
-            </span>
-            {regionalHint && (
-              <span className="font-mono text-[10px] text-ink-muted/80 tabular-nums block">
-                {regionalHint}
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Two-column plan cards */}
-        <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Personal Tier */}
-          <div className="rounded-[24px] border border-rule bg-canvas p-5 flex flex-col justify-between">
-            <div>
-              <div className="flex items-baseline justify-between gap-2">
-                <h3 className="font-display text-lg font-semibold text-ink">{personalPlan.name}</h3>
-                <span className="font-display text-2xl font-semibold text-ink tabular-nums">$0</span>
+                <span className="hidden sm:inline text-ink-muted" aria-hidden="true">·</span>
+                <span className="hidden sm:inline font-mono text-[11px] text-ink-muted truncate tabular-nums">
+                  {lifecycle.badgeLabel}
+                </span>
               </div>
-              <p className="mt-1.5 text-xs text-ink-secondary leading-relaxed">
-                {personalPlan.tagline}
-              </p>
-              <ul className="mt-4 space-y-2.5">
-                {personalPlan.features.map((feat) => (
-                  <li key={feat.label} className="flex items-start gap-2 text-xs text-ink-secondary">
-                    <Check className="w-3.5 h-3.5 mt-0.5 shrink-0 text-ink-muted" />
-                    <span>{feat.label}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div className="mt-5 pt-4 border-t border-rule">
-              <span className="text-xs font-medium text-ink-muted">
-                {billingStatus.isPro ? 'Included in your membership' : 'Current baseline plan'}
-              </span>
-            </div>
-          </div>
 
-          {/* FORMA Pro Tier */}
-          <div className="rounded-[24px] border border-rule-strong bg-surface p-5 flex flex-col justify-between">
-            <div>
-              <div className="flex items-baseline justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <h3 className="font-display text-lg font-semibold text-ink">{proPlan.name}</h3>
-                  <span className="font-mono text-[10px] uppercase tracking-[0.14em] px-2 py-0.5 rounded-full border border-rule-strong text-ink">
-                    {proPlan.badge}
-                  </span>
-                </div>
-                <div className="text-right">
-                  <span className="font-display text-2xl font-semibold text-ink tabular-nums">
-                    {priceDisplay.amountLabel}
-                  </span>
-                  <span className="ml-1 text-[11px] text-ink-muted">{priceDisplay.cadenceLabel}</span>
-                </div>
-              </div>
-              <p className="mt-1.5 text-xs text-ink-secondary leading-relaxed">{proPlan.tagline}</p>
-              <ul className="mt-4 space-y-2.5">
-                {proPlan.features.map((feat) => (
-                  <li
-                    key={feat.label}
-                    className={cn(
-                      'flex items-start gap-2 text-xs',
-                      feat.highlight ? 'text-ink font-medium' : 'text-ink-secondary'
-                    )}
+              <div className="flex items-center gap-2 shrink-0">
+                {lifecycle.canManagePortal && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handlePortal()}
+                    disabled={busy}
+                    className="hidden sm:inline-flex min-h-[38px] whitespace-nowrap"
                   >
-                    <Sparkles className="w-3.5 h-3.5 mt-0.5 shrink-0 text-ink" />
-                    <span>{feat.label}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="mt-5 pt-4 border-t border-rule space-y-2.5">
-              {billingStatus.isPro ? (
-                <Button
-                  className="w-full"
-                  variant="outline"
-                  onClick={() => void handlePortal()}
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Billing Portal
+                  </Button>
+                )}
+                <button
+                  type="button"
+                  onClick={onClose}
                   disabled={busy}
+                  aria-label="Close membership view"
+                  className="h-10 w-10 rounded-lg border border-rule bg-canvas text-ink-secondary hover:text-ink hover:border-rule-strong inline-flex items-center justify-center transition-colors duration-150 cursor-pointer"
                 >
-                  {busy ? (
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </header>
+
+          {/* Main Editorial Canvas */}
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 6 }}
+            transition={{ duration: 0.2, ease: MOTION_EASE }}
+            className="mx-auto max-w-[1160px] px-4 sm:px-8 py-8 sm:py-12 space-y-12 sm:space-y-14"
+          >
+            {/* Band 2: Value Header & Active Lifecycle State */}
+            <section className="space-y-8">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-end">
+                <div className="lg:col-span-8 space-y-3">
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-ink-muted tabular-nums">
+                    <span>{lifecycle.badgeLabel}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>$2/mo or $19.99/yr</span>
+                    <span aria-hidden="true">·</span>
+                    <span>7-day no-card trial</span>
+                  </div>
+                  <h1
+                    id="forma-pro-overlay-title"
+                    className="font-display text-3xl sm:text-4xl lg:text-[2.75rem] font-semibold tracking-[-0.035em] leading-[1.08] text-ink text-balance"
+                  >
+                    {lifecycle.state === 'free_active'
+                      ? 'Build your life. Don’t just manage it.'
+                      : lifecycle.headline}
+                  </h1>
+                  <p className="text-sm sm:text-base text-ink-secondary leading-relaxed max-w-2xl">
+                    {lifecycle.detail}
+                  </p>
+                </div>
+
+                {/* Live AI Quota & Primary Recovery/Action Block */}
+                <div className="lg:col-span-4 rounded-2xl border border-rule bg-surface p-4 sm:p-5 space-y-3">
+                  {billingStatus.aiUsage ? (
                     <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      Opening billing portal…
+                      <div className="flex items-baseline justify-between gap-2 text-xs">
+                        <span className="text-ink-secondary font-medium">Monthly AI runs</span>
+                        <span className="font-mono text-ink tabular-nums">
+                          {billingStatus.aiUsage.used} / {billingStatus.aiUsage.limit}
+                        </span>
+                      </div>
+                      <SpringProgressBar percent={aiUsagePct} heightClass="h-1.5" />
+                      <p className="text-[11px] text-ink-muted tabular-nums">
+                        {billingStatus.aiUsage.remaining} runs remaining this month ({billingStatus.aiUsage.tier === 'pro' ? 'Pro allowance' : 'Free allowance'}).
+                      </p>
                     </>
                   ) : (
                     <>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      Manage Subscription &amp; Invoices
+                      <p className="text-xs font-medium text-ink">Transparent monthly allowance</p>
+                      <p className="text-xs text-ink-secondary leading-relaxed">
+                        Sign in with Google to activate your automatic 7-day Pro trial with 250 monthly runs.
+                      </p>
                     </>
                   )}
-                </Button>
-              ) : !isAuthenticated ? (
-                <Button className="w-full" onClick={() => void handleCheckout()}>
-                  Sign in with Google to Upgrade
-                </Button>
-              ) : billingConfig?.stripeConfigured && intervalConfigured ? (
-                <Button className="w-full" onClick={() => void handleCheckout()} disabled={busy}>
-                  {busy ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      Preparing Stripe Checkout…
-                    </>
+
+                  {lifecycle.requiresPaymentRecovery ? (
+                    <Button
+                      className="w-full min-h-[44px]"
+                      onClick={() => void handlePortal()}
+                      disabled={busy}
+                    >
+                      {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <AlertTriangle className="w-4 h-4" />}
+                      Update Payment Method
+                    </Button>
+                  ) : lifecycle.canManagePortal && billingStatus.isPro ? (
+                    <Button
+                      variant="outline"
+                      className="w-full min-h-[44px]"
+                      onClick={() => void handlePortal()}
+                      disabled={busy}
+                    >
+                      {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ExternalLink className="w-4 h-4" />}
+                      {lifecycle.state === 'cancel_pending'
+                        ? 'Resume in Billing Portal'
+                        : 'Manage Subscription'}
+                    </Button>
                   ) : (
-                    `Upgrade to FORMA Pro (${priceDisplay.amountLabel})`
+                    <Button className="w-full min-h-[44px]" onClick={scrollToPlans}>
+                      {isAuthenticated ? 'Compare Free & Pro' : 'See Membership Options'}
+                      <ArrowRight className="w-4 h-4" />
+                    </Button>
                   )}
-                </Button>
-              ) : (
-                <div className="rounded-xl border border-rule bg-canvas px-3.5 py-2.5 text-[11px] text-ink-secondary leading-relaxed">
-                  Live Stripe Checkout activates once server billing keys (
-                  <code className="font-mono">STRIPE_SECRET_KEY</code> and{' '}
-                  <code className="font-mono">
-                    {interval === 'yearly' ? 'STRIPE_PRICE_YEARLY_ID' : 'STRIPE_PRICE_MONTHLY_ID'}
-                  </code>
-                  ) are configured in environment secrets.
+                </div>
+              </div>
+
+              {lifecycle.requiresPaymentRecovery && (
+                <div
+                  role="alert"
+                  className="rounded-2xl border border-danger/45 bg-danger/8 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                >
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold text-ink flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-danger shrink-0" />
+                      Action required: renewal payment could not be completed
+                    </p>
+                    <p className="text-xs text-ink-secondary leading-relaxed">
+                      Your saved tasks, projects, notes, and clients remain safe. Update your card in Stripe Billing Portal to restore Pro engines and Google Calendar sync.
+                    </p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    onClick={() => void handlePortal()}
+                    disabled={busy}
+                    className="shrink-0 min-h-[44px]"
+                  >
+                    Open Billing Portal
+                  </Button>
                 </div>
               )}
-            </div>
-          </div>
-        </div>
 
-        {/* External Stripe fallback banner for embedded preview iframes */}
-        {externalActionUrl && (
-          <div className="mt-4 rounded-2xl border border-rule-strong bg-canvas p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="text-xs text-ink-secondary">
-              <p className="font-medium text-ink">Continue in secure Stripe window</p>
-              <p className="mt-0.5 text-ink-muted">
-                If Checkout did not open automatically inside this embedded preview, open it directly below.
-              </p>
-            </div>
-            <a
-              href={externalActionUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-2 min-h-[38px] px-4 rounded-xl bg-accent text-accent-ink text-xs font-medium shrink-0"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              Open Stripe Checkout
-            </a>
-          </div>
-        )}
-
-        {errorMsg && (
-          <div
-            role="alert"
-            className="mt-4 rounded-2xl border border-danger/40 bg-danger/10 px-4 py-3 text-xs text-danger"
-          >
-            {errorMsg}
-          </div>
-        )}
-
-        {/* 8 Intelligence Engines summary */}
-        <div className="mt-6 pt-5 border-t border-rule">
-          <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
-            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-ink-muted">
-              8 Intelligence Engines
-            </p>
-            <span className="text-[11px] text-ink-muted">
-              1 included free (12/mo) · All 8 in Pro (250/mo)
-            </span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {INTELLIGENCE_ENGINES.map((eng) => (
-              <div
-                key={eng.id}
-                className="rounded-2xl border border-rule bg-canvas px-3.5 py-3 space-y-1"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-ink">{eng.name}</span>
-                  <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
-                    {eng.tier === 'free' ? 'Free + Pro' : 'Pro'}
-                  </span>
-                </div>
-                <p className="text-[11px] text-ink-secondary leading-snug">{eng.description}</p>
+              {/* Think clearly · Execute better · Stay consistent */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {VALUE_PILLARS.map((pillar) => (
+                  <div
+                    key={pillar.eyebrow}
+                    className="rounded-2xl border border-rule bg-surface p-5 space-y-2"
+                  >
+                    <p className="font-mono text-[11px] text-ink-muted">{pillar.eyebrow}</p>
+                    <h2 className="font-display text-base font-semibold tracking-[-0.02em] text-ink text-balance">
+                      {pillar.title}
+                    </h2>
+                    <p className="text-xs text-ink-secondary leading-relaxed">{pillar.body}</p>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </div>
+            </section>
 
-        {/* Feature Comparison Matrix */}
-        <div className="mt-6 pt-5 border-t border-rule">
-          <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-ink-muted mb-3">
-            Plan Comparison
-          </p>
-          <div className="rounded-2xl border border-rule overflow-hidden divide-y divide-rule">
-            <div className="grid grid-cols-12 bg-canvas px-4 py-2.5 text-[11px] font-medium text-ink-muted">
-              <div className="col-span-8">Capability</div>
-              <div className="col-span-2 text-center">Free</div>
-              <div className="col-span-2 text-center">Pro</div>
-            </div>
-            {PLAN_COMPARISON_ROWS.map((row) => (
-              <div key={row.label} className="grid grid-cols-12 items-center px-4 py-2.5 text-xs">
-                <div className="col-span-8 text-ink-secondary pr-2">{row.label}</div>
-                <div className="col-span-2 flex justify-center">
-                  {row.includedInPersonal ? (
-                    <Check className="w-3.5 h-3.5 text-ink" aria-label="Included in Personal" />
-                  ) : (
-                    <X className="w-3.5 h-3.5 text-ink-muted/50" aria-label="Not in Personal" />
-                  )}
+            {/* Band 3: Interactive 8-Engine Explorer */}
+            <section aria-label="Eight Intelligence Engines explorer" className="space-y-5 pt-2 border-t border-rule">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 pt-4">
+                <div>
+                  <h2 className="font-display text-xl sm:text-2xl font-semibold tracking-[-0.025em] text-ink">
+                    Eight specialized Intelligence Engines
+                  </h2>
+                  <p className="text-xs sm:text-sm text-ink-secondary mt-1">
+                    Select any engine to inspect what workspace data it reads and what it produces for your week.
+                  </p>
                 </div>
-                <div className="col-span-2 flex justify-center">
-                  {row.includedInPro ? (
-                    <Check className="w-3.5 h-3.5 text-ink" aria-label="Included in Pro" />
-                  ) : (
-                    <X className="w-3.5 h-3.5 text-ink-muted/50" aria-label="Not in Pro" />
-                  )}
+                <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                  1 free (12/mo) · All 8 in Pro (250/mo)
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+                <div className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-1.5">
+                  {INTELLIGENCE_ENGINES.map((eng, idx) => {
+                    const selected = eng.id === activeEngine.id;
+                    return (
+                      <button
+                        key={eng.id}
+                        type="button"
+                        onClick={() => setSelectedEngineId(eng.id)}
+                        aria-pressed={selected}
+                        className={cn(
+                          'min-h-[48px] px-4 py-2.5 rounded-xl border text-left flex items-center justify-between gap-3 transition-colors duration-150 cursor-pointer',
+                          selected
+                            ? 'bg-accent text-accent-ink border-accent'
+                            : 'bg-surface text-ink border-rule hover:border-rule-strong'
+                        )}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={cn(
+                              'font-mono text-[10px] tabular-nums shrink-0',
+                              selected ? 'text-accent-ink/75' : 'text-ink-muted'
+                            )}
+                          >
+                            0{idx + 1}.
+                          </span>
+                          <span className="text-xs sm:text-sm font-medium truncate">{eng.shortName}</span>
+                        </span>
+                        <span
+                          className={cn(
+                            'font-mono text-[10px] shrink-0 whitespace-nowrap',
+                            selected ? 'text-accent-ink/85' : 'text-ink-muted'
+                          )}
+                        >
+                          {eng.tier === 'free' ? 'Free + Pro' : 'Pro'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="lg:col-span-7 rounded-2xl border border-rule bg-surface p-6 sm:p-7 flex flex-col justify-between gap-6">
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] text-ink-muted">
+                        {activeEngine.tier === 'free' ? 'Included in FORMA Free & Pro' : 'Included in FORMA Pro'}
+                      </span>
+                      {lifecycle.hasProAccess || activeEngine.tier === 'free' ? (
+                        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-ink">
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          Available in your plan
+                        </span>
+                      ) : (
+                        <span className="font-mono text-[11px] text-ink-muted">
+                          Unlocks with Pro ($2/mo)
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      <h3 className="font-display text-xl sm:text-2xl font-semibold tracking-[-0.025em] text-ink">
+                        {activeEngine.name}
+                      </h3>
+                      <p className="text-sm text-ink-secondary leading-relaxed">
+                        {activeEngine.description}
+                      </p>
+                    </div>
+
+                    <div className="pt-4 border-t border-rule grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+                          Workspace inputs
+                        </p>
+                        <p className="text-xs text-ink-secondary leading-relaxed">
+                          {activeEngine.workspaceInputs}
+                        </p>
+                      </div>
+                      <div className="space-y-1">
+                        <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+                          Practical outcome
+                        </p>
+                        <p className="text-xs text-ink-secondary leading-relaxed">
+                          {activeEngine.sampleInsight}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-rule bg-canvas px-4 py-3 space-y-1">
+                    <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+                      Example prompt inside FORMA AI
+                    </p>
+                    <p className="text-xs text-ink leading-relaxed">
+                      “{activeEngine.defaultPrompt}”
+                    </p>
+                  </div>
                 </div>
               </div>
-            ))}
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
+            </section>
+
+            {/* Band 4: Plan Comparison & Checkout */}
+            <section id="forma-pro-plans" className="space-y-6 pt-2 border-t border-rule">
+              <div className="flex flex-wrap items-center justify-between gap-4 pt-4">
+                <div>
+                  <h2 className="font-display text-xl sm:text-2xl font-semibold tracking-[-0.025em] text-ink">
+                    Simple, builder-friendly pricing
+                  </h2>
+                  <p className="text-xs sm:text-sm text-ink-secondary mt-0.5">
+                    Full personal OS free forever. Upgrade only for multi-engine AI orchestration, Calendar sync, and background push.
+                  </p>
+                </div>
+
+                {/* Cadence switcher */}
+                <div className="flex flex-col items-start sm:items-end gap-1">
+                  <div className="inline-flex items-center gap-1 p-1 rounded-xl border border-rule bg-surface">
+                    <button
+                      type="button"
+                      onClick={() => setInterval('monthly')}
+                      className={cn(
+                        'min-h-[40px] px-4 rounded-lg text-xs font-medium transition-colors duration-150 cursor-pointer tabular-nums whitespace-nowrap',
+                        interval === 'monthly'
+                          ? 'bg-accent text-accent-ink'
+                          : 'text-ink-secondary hover:text-ink'
+                      )}
+                    >
+                      Monthly (${proPlan.monthlyPriceUsd}/mo)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setInterval('yearly')}
+                      className={cn(
+                        'min-h-[40px] px-4 rounded-lg text-xs font-medium transition-colors duration-150 cursor-pointer inline-flex items-center gap-2 tabular-nums whitespace-nowrap',
+                        interval === 'yearly'
+                          ? 'bg-accent text-accent-ink'
+                          : 'text-ink-secondary hover:text-ink'
+                      )}
+                    >
+                      <span>Annual (${proPlan.yearlyPriceUsd}/yr)</span>
+                      {savingsPct > 0 && (
+                        <span
+                          className={cn(
+                            'font-mono text-[10px] tracking-wider',
+                            interval === 'yearly' ? 'opacity-85' : 'text-ink-muted'
+                          )}
+                        >
+                          · Save {savingsPct}%
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                  <div className="px-1 font-mono text-[10px] text-ink-muted tabular-nums">
+                    <span>{priceDisplay.effectiveMonthlyLabel}</span>
+                    {regionalHint && <span> · {regionalHint}</span>}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+                {/* FORMA Free */}
+                <div className="rounded-[24px] border border-rule bg-surface p-6 flex flex-col justify-between gap-6">
+                  <div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <div>
+                        <p className="font-mono text-[11px] text-ink-muted">Core personal OS</p>
+                        <h3 className="mt-1 font-display text-xl font-semibold text-ink">
+                          {personalPlan.name}
+                        </h3>
+                      </div>
+                      <span className="font-display text-3xl font-semibold text-ink tabular-nums">$0</span>
+                    </div>
+                    <p className="mt-2 text-xs text-ink-secondary leading-relaxed">
+                      {personalPlan.tagline}
+                    </p>
+                    <ul className="mt-5 space-y-2.5">
+                      {personalPlan.features.map((feat) => (
+                        <li key={feat.label} className="flex items-start gap-2.5 text-xs text-ink-secondary">
+                          <Check className="w-3.5 h-3.5 mt-0.5 shrink-0 text-ink-muted" />
+                          <span>{feat.label}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="pt-4 border-t border-rule flex items-center justify-between text-xs text-ink-muted">
+                    <span>
+                      {billingStatus.isPro
+                        ? 'Included in your Pro membership'
+                        : 'Active baseline plan'}
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums">12 AI runs/mo</span>
+                  </div>
+                </div>
+
+                {/* FORMA Pro */}
+                <div className="rounded-[24px] border border-rule-strong bg-surface p-6 flex flex-col justify-between gap-6">
+                  <div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <div>
+                        <p className="font-mono text-[11px] text-ink-muted">
+                          {proPlan.badge} · 250 AI runs/mo
+                        </p>
+                        <h3 className="mt-1 font-display text-xl font-semibold text-ink">
+                          {proPlan.name}
+                        </h3>
+                      </div>
+                      <div className="text-right">
+                        <span className="font-display text-3xl font-semibold text-ink tabular-nums">
+                          {priceDisplay.amountLabel}
+                        </span>
+                        <span className="ml-1 text-xs text-ink-muted">{priceDisplay.cadenceLabel}</span>
+                      </div>
+                    </div>
+                    <p className="mt-2 text-xs text-ink-secondary leading-relaxed">
+                      {proPlan.tagline}
+                    </p>
+                    <ul className="mt-5 space-y-2.5">
+                      {proPlan.features.map((feat) => (
+                        <li
+                          key={feat.label}
+                          className={cn(
+                            'flex items-start gap-2.5 text-xs',
+                            feat.highlight ? 'text-ink font-medium' : 'text-ink-secondary'
+                          )}
+                        >
+                          <Sparkles className="w-3.5 h-3.5 mt-0.5 shrink-0 text-ink" />
+                          <span>{feat.label}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="pt-4 border-t border-rule space-y-2.5">
+                    {lifecycle.requiresPaymentRecovery ? (
+                      <Button
+                        className="w-full min-h-[44px]"
+                        onClick={() => void handlePortal()}
+                        disabled={busy}
+                      >
+                        {busy ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            Opening billing portal…
+                          </>
+                        ) : (
+                          <>
+                            <AlertTriangle className="w-4 h-4" />
+                            Update Payment Method
+                          </>
+                        )}
+                      </Button>
+                    ) : billingStatus.isPro ? (
+                      <Button
+                        className="w-full min-h-[44px]"
+                        variant="outline"
+                        onClick={() => void handlePortal()}
+                        disabled={busy}
+                      >
+                        {busy ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            Opening billing portal…
+                          </>
+                        ) : (
+                          <>
+                            <ExternalLink className="w-4 h-4" />
+                            {lifecycle.state === 'cancel_pending'
+                              ? 'Resume or Manage Subscription'
+                              : 'Manage Subscription & Invoices'}
+                          </>
+                        )}
+                      </Button>
+                    ) : !isAuthenticated ? (
+                      <Button className="w-full min-h-[44px]" onClick={() => void handleCheckout()}>
+                        Sign in with Google to Start Trial or Upgrade
+                      </Button>
+                    ) : billingConfig?.stripeConfigured && intervalConfigured ? (
+                      <div className="space-y-2">
+                        <Button
+                          className="w-full min-h-[44px]"
+                          onClick={() => void handleCheckout()}
+                          disabled={busy}
+                        >
+                          {busy ? (
+                            <>
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                              Preparing Stripe Checkout…
+                            </>
+                          ) : lifecycle.state === 'canceled' ? (
+                            `Resubscribe to FORMA Pro (${priceDisplay.amountLabel})`
+                          ) : (
+                            `Upgrade to FORMA Pro (${priceDisplay.amountLabel})`
+                          )}
+                        </Button>
+                        {lifecycle.state === 'canceled' && lifecycle.canManagePortal && (
+                          <Button
+                            variant="ghost"
+                            className="w-full min-h-[40px] text-xs"
+                            onClick={() => void handlePortal()}
+                            disabled={busy}
+                          >
+                            View past invoices in Billing Portal
+                          </Button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="rounded-xl border border-rule bg-canvas px-3.5 py-3 text-xs text-ink-secondary leading-relaxed">
+                        Live Stripe Checkout activates once server billing secrets (
+                        <code className="font-mono">STRIPE_SECRET_KEY</code> and{' '}
+                        <code className="font-mono">
+                          {interval === 'yearly' ? 'STRIPE_PRICE_YEARLY_ID' : 'STRIPE_PRICE_MONTHLY_ID'}
+                        </code>
+                        ) are configured.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {externalActionUrl && (
+                <div className="rounded-2xl border border-rule-strong bg-surface p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-xs text-ink-secondary">
+                    <p className="font-medium text-ink">Continue in secure Stripe window</p>
+                    <p className="mt-0.5 text-ink-muted">
+                      If Checkout did not open automatically inside this embedded preview, open it directly below.
+                    </p>
+                  </div>
+                  <a
+                    href={externalActionUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-accent text-accent-ink text-xs font-medium shrink-0"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Open Stripe Checkout
+                  </a>
+                </div>
+              )}
+
+              {errorMsg && (
+                <div
+                  role="alert"
+                  className="rounded-2xl border border-danger/40 bg-danger/10 px-4 py-3 text-xs text-danger"
+                >
+                  {errorMsg}
+                </div>
+              )}
+
+              {/* Concrete Capability Table */}
+              <div className="pt-4">
+                <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-ink-muted mb-3">
+                  Exact Plan Breakdown
+                </p>
+                <div className="rounded-2xl border border-rule bg-surface overflow-hidden divide-y divide-rule">
+                  <div className="grid grid-cols-12 bg-canvas px-4 py-3 text-xs font-medium text-ink-muted">
+                    <div className="col-span-8">Capability</div>
+                    <div className="col-span-2 text-center">Free</div>
+                    <div className="col-span-2 text-center">Pro</div>
+                  </div>
+                  {PLAN_COMPARISON_ROWS.map((row) => (
+                    <div key={row.label} className="grid grid-cols-12 items-center px-4 py-3 text-xs sm:text-[13px]">
+                      <div className="col-span-8 text-ink-secondary pr-3">{row.label}</div>
+                      <div className="col-span-2 flex justify-center">
+                        {row.includedInPersonal ? (
+                          <Check className="w-4 h-4 text-ink" aria-label="Included in Free" />
+                        ) : (
+                          <X className="w-4 h-4 text-ink-muted/45" aria-label="Not in Free" />
+                        )}
+                      </div>
+                      <div className="col-span-2 flex justify-center">
+                        {row.includedInPro ? (
+                          <Check className="w-4 h-4 text-ink" aria-label="Included in Pro" />
+                        ) : (
+                          <X className="w-4 h-4 text-ink-muted/45" aria-label="Not in Pro" />
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

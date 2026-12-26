@@ -35,6 +35,7 @@ import {
   TaskItem,
   TaskStatus,
   UserLifeProfile,
+  VaultEntry,
   WorkspaceView,
 } from '../../types/os';
 import { isCapabilityEnabled } from '../../core/environment';
@@ -100,6 +101,7 @@ interface OverviewViewProps {
   clients: AgencyClient[];
   finance: FinanceEntry[];
   events: OsCalendarEvent[];
+  vault?: VaultEntry[];
   onSetTaskStatus: (id: string, status: TaskStatus) => void;
   onToggleHabitToday: (habitId: string, iso: string) => Promise<boolean> | boolean | void;
   onNavigate: (view: WorkspaceView) => void;
@@ -783,6 +785,9 @@ export const OverviewView = memo(function OverviewView({
   tasks,
   habits,
   projects,
+  clients,
+  events,
+  vault = [],
   onSetTaskStatus,
   onToggleHabitToday,
   onNavigate,
@@ -1036,6 +1041,112 @@ export const OverviewView = memo(function OverviewView({
   }, [sortedOpenTasks, selectedTaskId, preferredFocusTaskId]);
 
   const oneThingDoneState = Boolean(lastCompletedTask && !selectedTaskId);
+
+  const attentionItems = useMemo(() => {
+    const items: Array<{
+      id: string;
+      domain: string;
+      title: string;
+      detail: string;
+      view: WorkspaceView;
+      urgent?: boolean;
+    }> = [];
+
+    const projectById = new Map(projects.map((p) => [p.id, p]));
+    const urgentTasks = sortedOpenTasks.filter(
+      (t) =>
+        t.id !== oneThingTask?.id &&
+        Boolean(t.dueDate) &&
+        t.dueDate <= todayIso
+    );
+    if (urgentTasks.length > 0) {
+      const top = urgentTasks[0];
+      const linkedProj = top.projectId ? projectById.get(top.projectId)?.title : undefined;
+      const overdue = top.dueDate < todayIso;
+      items.push({
+        id: `task-${top.id}`,
+        domain: overdue ? 'Work · Overdue' : 'Work · Due today',
+        title: top.title,
+        detail: linkedProj
+          ? `${linkedProj}${urgentTasks.length > 1 ? ` · +${urgentTasks.length - 1} more due` : ''}`
+          : urgentTasks.length > 1
+          ? `+${urgentTasks.length - 1} other due tasks`
+          : `Due ${top.dueDate}`,
+        view: 'tasks',
+        urgent: overdue,
+      });
+    }
+
+    const dueAgency = clients
+      .filter((c) => c.stage !== 'completed' && Boolean(c.nextActionDate) && c.nextActionDate <= todayIso)
+      .sort((a, b) => a.nextActionDate.localeCompare(b.nextActionDate));
+    const dueContacts = vault
+      .filter((v) => v.kind === 'contact' && Boolean(v.contactFollowUpDate) && v.contactFollowUpDate! <= todayIso)
+      .sort((a, b) => (a.contactFollowUpDate || '').localeCompare(b.contactFollowUpDate || ''));
+
+    if (dueAgency.length > 0) {
+      const topClient = dueAgency[0];
+      const totalCrm = dueAgency.length + dueContacts.length;
+      items.push({
+        id: `client-${topClient.id}`,
+        domain: 'Clients · Follow-up',
+        title: topClient.company ? `${topClient.name} (${topClient.company})` : topClient.name,
+        detail: topClient.nextAction
+          ? `${topClient.nextAction}${totalCrm > 1 ? ` · +${totalCrm - 1} more` : ''}`
+          : `Due ${topClient.nextActionDate}`,
+        view: 'agency',
+        urgent: topClient.nextActionDate < todayIso,
+      });
+    } else if (dueContacts.length > 0) {
+      const topPerson = dueContacts[0];
+      items.push({
+        id: `contact-${topPerson.id}`,
+        domain: 'People · Follow-up',
+        title: topPerson.title,
+        detail: [
+          topPerson.contactOrganization || topPerson.contactRole || 'Check-in due',
+          dueContacts.length > 1 ? `+${dueContacts.length - 1} more` : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        view: 'contacts',
+        urgent: (topPerson.contactFollowUpDate || '') < todayIso,
+      });
+    }
+
+    const todayEvents = events
+      .filter((e) => e.date === todayIso)
+      .slice()
+      .sort((a, b) => (a.startTime || '23:59').localeCompare(b.startTime || '23:59'));
+    if (todayEvents.length > 0) {
+      const nextEv = todayEvents[0];
+      items.push({
+        id: `event-${nextEv.id}`,
+        domain: nextEv.kind === 'deadline' ? 'Schedule · Deadline' : 'Schedule · Today',
+        title: nextEv.title,
+        detail: nextEv.allDay
+          ? `All day${todayEvents.length > 1 ? ` · +${todayEvents.length - 1} more today` : ''}`
+          : `${nextEv.startTime}${nextEv.endTime ? `–${nextEv.endTime}` : ''}${todayEvents.length > 1 ? ` · +${todayEvents.length - 1} more` : ''}`,
+        view: 'calendar',
+      });
+    } else if (items.length < 3) {
+      const inboxToReview = vault.filter((v) => v.kind === 'inbox' && v.status === 'to_review');
+      if (inboxToReview.length > 0) {
+        items.push({
+          id: 'inbox-triage',
+          domain: 'Inbox · Waiting',
+          title: inboxToReview[0].title,
+          detail:
+            inboxToReview.length > 1
+              ? `${inboxToReview.length} captured thoughts ready to organize`
+              : 'Ready to promote into a task or note',
+          view: 'inbox',
+        });
+      }
+    }
+
+    return items.slice(0, 3);
+  }, [projects, sortedOpenTasks, oneThingTask?.id, todayIso, clients, vault, events]);
 
   const goodHabits = useMemo(
     () => habits.filter((h) => h.polarity !== 'bad'),
@@ -1675,6 +1786,52 @@ export const OverviewView = memo(function OverviewView({
           </section>
         </div>
       </div>
+
+      {/* Unified Cross-Module Attention Strip */}
+      {attentionItems.length > 0 && (
+        <section
+          aria-label="Cross-module attention"
+          className="rounded-2xl border border-rule bg-surface p-4 sm:p-5 space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-ink-muted">
+              Needs attention · Deadlines, CRM &amp; schedule
+            </p>
+            <span className="font-mono text-[10px] text-ink-muted tabular-nums">
+              {attentionItems.length} {attentionItems.length === 1 ? 'signal' : 'signals'}
+            </span>
+          </div>
+          <ul className="divide-y divide-rule">
+            {attentionItems.map((item) => (
+              <li key={item.id} className="first:pt-0 last:pb-0 py-2">
+                <button
+                  type="button"
+                  onClick={() => onNavigate(item.view)}
+                  className="w-full min-h-[44px] flex items-center justify-between gap-3 rounded-xl px-2.5 py-1.5 -mx-2.5 hover:bg-canvas transition-colors text-left cursor-pointer group"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span
+                        className={cn(
+                          'font-mono text-[10px] uppercase tracking-wider',
+                          item.urgent ? 'text-[var(--forma-cobalt)] font-semibold' : 'text-ink-muted'
+                        )}
+                      >
+                        {item.domain}
+                      </span>
+                      <span className="text-xs text-ink-muted truncate">{item.detail}</span>
+                    </div>
+                    <p className="text-sm font-medium text-ink truncate mt-0.5">
+                      {item.title}
+                    </p>
+                  </div>
+                  <ArrowUpRight className="w-4 h-4 text-ink-muted group-hover:text-ink shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* 3. Daily Tiny Habits with 7-Day Rhythm Dot Trails */}
       {habitsEnabled && (

@@ -7,30 +7,52 @@ import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import Stripe from 'stripe';
 import * as webpush from 'web-push';
 
 const PORT = Number(process.env.PORT) || 3000;
 const MODEL = 'gemini-helium';
+const DEFAULT_FIRESTORE_DATABASE_ID = 'ai-studio-2257517d-b120-4245-9c1f-3300ac8a3fd5';
 
-function loadFirebaseProjectId(): string {
-  const fromEnv = process.env.FIREBASE_PROJECT_ID?.trim() || process.env.GOOGLE_CLOUD_PROJECT?.trim();
-  if (fromEnv) return fromEnv;
+function loadFirebaseAppletConfig(): { projectId: string; databaseId: string } {
+  const envProject = process.env.FIREBASE_PROJECT_ID?.trim() || process.env.GOOGLE_CLOUD_PROJECT?.trim() || '';
+  const envDb = process.env.FIRESTORE_DATABASE_ID?.trim() || '';
   try {
     const raw = fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8');
-    const parsed = JSON.parse(raw) as { projectId?: unknown };
-    return typeof parsed.projectId === 'string' ? parsed.projectId.trim() : '';
+    const parsed = JSON.parse(raw) as { projectId?: unknown; firestoreDatabaseId?: unknown };
+    return {
+      projectId: envProject || (typeof parsed.projectId === 'string' ? parsed.projectId.trim() : ''),
+      databaseId:
+        envDb ||
+        (typeof parsed.firestoreDatabaseId === 'string' && parsed.firestoreDatabaseId.trim()
+          ? parsed.firestoreDatabaseId.trim()
+          : DEFAULT_FIRESTORE_DATABASE_ID),
+    };
   } catch {
-    return '';
+    return {
+      projectId: envProject,
+      databaseId: envDb || DEFAULT_FIRESTORE_DATABASE_ID,
+    };
   }
 }
 
-const FIREBASE_PROJECT_ID = loadFirebaseProjectId();
+const FIREBASE_CONFIG = loadFirebaseAppletConfig();
+const FIREBASE_PROJECT_ID = FIREBASE_CONFIG.projectId;
 const adminApp = FIREBASE_PROJECT_ID
   ? getApps().length
     ? getApp()
     : initializeApp({ projectId: FIREBASE_PROJECT_ID })
   : null;
+
+let adminDb: Firestore | null = null;
+if (adminApp) {
+  try {
+    adminDb = getFirestore(adminApp, FIREBASE_CONFIG.databaseId);
+  } catch {
+    adminDb = null;
+  }
+}
 
 const AI_RATE_WINDOW_MS = 10 * 60 * 1000;
 const AI_RATE_LIMIT_PER_UID = 30;
@@ -516,6 +538,8 @@ interface StoredEntitlement {
   planInterval: 'monthly' | 'yearly' | null;
   status: BillingStatusCode;
   currentPeriodEnd: string | null;
+  cancelAtPeriodEnd?: boolean;
+  canceledAt?: string | null;
   stripeCustomerId?: string;
 }
 
@@ -533,6 +557,7 @@ const ENTITLEMENT_SECRET =
 
 const entitlementsByUid = new Map<string, StoredEntitlement>();
 const stripeCustomerByUid = new Map<string, string>();
+const uidByStripeCustomer = new Map<string, string>();
 const PRO_TRIAL_DAYS = 7;
 const FREE_MONTHLY_AI_LIMIT = 12;
 const PRO_MONTHLY_AI_LIMIT = 250;
@@ -540,6 +565,95 @@ const AI_CACHE_TTL_MS = 3 * 60 * 1000;
 const accountCreationIsoByUid = new Map<string, string>();
 const firstSeenIsoByUid = new Map<string, string>();
 const aiUsageByUidMonth = new Map<string, number>();
+let firestoreAdminAvailable = Boolean(adminDb);
+
+async function persistServerBillingDoc(uid: string, ent: StoredEntitlement): Promise<void> {
+  if (!adminDb || !firestoreAdminAvailable) return;
+  try {
+    await adminDb
+      .collection('_formaServerBilling')
+      .doc(uid)
+      .set(
+        {
+          isPro: ent.isPro,
+          planInterval: ent.planInterval,
+          status: ent.status,
+          currentPeriodEnd: ent.currentPeriodEnd,
+          cancelAtPeriodEnd: Boolean(ent.cancelAtPeriodEnd),
+          canceledAt: ent.canceledAt || null,
+          stripeCustomerId: ent.stripeCustomerId || null,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+  } catch {
+    firestoreAdminAvailable = false;
+  }
+}
+
+async function loadServerBillingDoc(uid: string): Promise<StoredEntitlement | null> {
+  if (!adminDb || !firestoreAdminAvailable) return null;
+  try {
+    const snap = await adminDb.collection('_formaServerBilling').doc(uid).get();
+    if (!snap.exists) return null;
+    const data = snap.data() as Record<string, unknown> | undefined;
+    if (!data) return null;
+    const statusRaw = typeof data.status === 'string' ? data.status : 'free';
+    const status: BillingStatusCode =
+      statusRaw === 'active' || statusRaw === 'trialing' || statusRaw === 'past_due' || statusRaw === 'canceled'
+        ? statusRaw
+        : 'free';
+    const ent: StoredEntitlement = {
+      isPro: Boolean(data.isPro),
+      planInterval: data.planInterval === 'yearly' ? 'yearly' : data.planInterval === 'monthly' ? 'monthly' : null,
+      status,
+      currentPeriodEnd: typeof data.currentPeriodEnd === 'string' ? data.currentPeriodEnd : null,
+      cancelAtPeriodEnd: Boolean(data.cancelAtPeriodEnd),
+      canceledAt: typeof data.canceledAt === 'string' ? data.canceledAt : null,
+      stripeCustomerId: typeof data.stripeCustomerId === 'string' ? data.stripeCustomerId : undefined,
+    };
+    if (ent.stripeCustomerId) {
+      stripeCustomerByUid.set(uid, ent.stripeCustomerId);
+      uidByStripeCustomer.set(ent.stripeCustomerId, uid);
+    }
+    entitlementsByUid.set(uid, ent);
+    return ent;
+  } catch {
+    firestoreAdminAvailable = false;
+    return null;
+  }
+}
+
+async function hydrateMonthlyUsageFromStore(uid: string, monthKey: string): Promise<number | null> {
+  if (!adminDb || !firestoreAdminAvailable) return null;
+  try {
+    const snap = await adminDb.collection('_formaServerUsage').doc(`${uid}_${monthKey}`).get();
+    if (!snap.exists) return null;
+    const used = Number((snap.data() as { used?: unknown } | undefined)?.used);
+    if (!Number.isFinite(used) || used < 0) return null;
+    const key = `${uid}:${monthKey}`;
+    const mem = aiUsageByUidMonth.get(key) ?? 0;
+    const merged = Math.max(mem, Math.floor(used));
+    aiUsageByUidMonth.set(key, merged);
+    return merged;
+  } catch {
+    firestoreAdminAvailable = false;
+    return null;
+  }
+}
+
+async function persistMonthlyUsageToStore(uid: string, monthKey: string, used: number): Promise<void> {
+  if (!adminDb || !firestoreAdminAvailable) return;
+  try {
+    await adminDb
+      .collection('_formaServerUsage')
+      .doc(`${uid}_${monthKey}`)
+      .set({ uid, monthKey, used, updatedAt: new Date().toISOString() }, { merge: true });
+  } catch {
+    firestoreAdminAvailable = false;
+  }
+}
+
 const aiResponseCache = new Map<
   string,
   {
@@ -594,7 +708,9 @@ function getMonthlyUsageSnapshot(
 function incrementMonthlyUsage(uid: string): void {
   const monthKey = getUtcMonthKey();
   const key = `${uid}:${monthKey}`;
-  aiUsageByUidMonth.set(key, (aiUsageByUidMonth.get(key) ?? 0) + 1);
+  const nextVal = (aiUsageByUidMonth.get(key) ?? 0) + 1;
+  aiUsageByUidMonth.set(key, nextVal);
+  void persistMonthlyUsageToStore(uid, monthKey, nextVal);
   if (aiUsageByUidMonth.size > 5000) {
     const activeSuffix = `:${monthKey}`;
     for (const k of aiUsageByUidMonth.keys()) {
@@ -671,6 +787,8 @@ function signEntitlementToken(uid: string, ent: StoredEntitlement): string {
     planInterval: ent.planInterval,
     status: ent.status,
     currentPeriodEnd: ent.currentPeriodEnd,
+    cancelAtPeriodEnd: Boolean(ent.cancelAtPeriodEnd),
+    canceledAt: ent.canceledAt || null,
     exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
   };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
@@ -693,6 +811,8 @@ function verifyEntitlementToken(token: unknown, expectedUid: string): StoredEnti
       planInterval?: 'monthly' | 'yearly' | null;
       status?: BillingStatusCode;
       currentPeriodEnd?: string | null;
+      cancelAtPeriodEnd?: boolean;
+      canceledAt?: string | null;
       exp?: number;
     };
     if (parsed.uid !== expectedUid) return null;
@@ -702,6 +822,8 @@ function verifyEntitlementToken(token: unknown, expectedUid: string): StoredEnti
       planInterval: parsed.planInterval === 'yearly' ? 'yearly' : parsed.planInterval === 'monthly' ? 'monthly' : null,
       status: parsed.status || 'free',
       currentPeriodEnd: typeof parsed.currentPeriodEnd === 'string' ? parsed.currentPeriodEnd : null,
+      cancelAtPeriodEnd: Boolean(parsed.cancelAtPeriodEnd),
+      canceledAt: typeof parsed.canceledAt === 'string' ? parsed.canceledAt : null,
     };
   } catch {
     return null;
@@ -725,7 +847,7 @@ function recordStripeEntitlement(
       ? 'active'
       : sub.status === 'trialing'
       ? 'trialing'
-      : sub.status === 'past_due'
+      : sub.status === 'past_due' || sub.status === 'unpaid'
       ? 'past_due'
       : 'canceled';
   const isPro = status === 'active' || status === 'trialing';
@@ -734,17 +856,62 @@ function recordStripeEntitlement(
   const periodEndUnix = (sub as unknown as { current_period_end?: number }).current_period_end;
   const currentPeriodEnd =
     typeof periodEndUnix === 'number' ? new Date(periodEndUnix * 1000).toISOString() : null;
+  const canceledUnix = (sub as unknown as { canceled_at?: number | null }).canceled_at;
+  const canceledAt = typeof canceledUnix === 'number' ? new Date(canceledUnix * 1000).toISOString() : null;
+  const cancelAtPeriodEnd = Boolean(sub.cancel_at_period_end);
   const customerId = typeof sub.customer === 'string' ? sub.customer : sub.customer?.id;
-  if (customerId) stripeCustomerByUid.set(uid, customerId);
+  if (customerId) {
+    stripeCustomerByUid.set(uid, customerId);
+    uidByStripeCustomer.set(customerId, uid);
+  }
   const ent: StoredEntitlement = {
     isPro,
     planInterval,
     status,
     currentPeriodEnd,
+    cancelAtPeriodEnd,
+    canceledAt,
     stripeCustomerId: customerId,
   };
   entitlementsByUid.set(uid, ent);
+  void persistServerBillingDoc(uid, ent);
   return ent;
+}
+
+async function resolveUidForStripeCustomer(
+  customerId: string | undefined,
+  metaUid?: unknown
+): Promise<string> {
+  if (typeof metaUid === 'string' && metaUid.trim()) {
+    const cleanUid = metaUid.trim();
+    if (customerId) {
+      stripeCustomerByUid.set(cleanUid, customerId);
+      uidByStripeCustomer.set(customerId, cleanUid);
+    }
+    return cleanUid;
+  }
+  if (!customerId) return '';
+  const mapped = uidByStripeCustomer.get(customerId);
+  if (mapped) return mapped;
+  for (const [k, v] of stripeCustomerByUid.entries()) {
+    if (v === customerId) {
+      uidByStripeCustomer.set(customerId, k);
+      return k;
+    }
+  }
+  if (stripeClient) {
+    try {
+      const cust = await stripeClient.customers.retrieve(customerId);
+      if (cust && !('deleted' in cust) && typeof cust.metadata?.uid === 'string' && cust.metadata.uid) {
+        uidByStripeCustomer.set(customerId, cust.metadata.uid);
+        stripeCustomerByUid.set(cust.metadata.uid, customerId);
+        return cust.metadata.uid;
+      }
+    } catch {
+      // Ignore Stripe customer lookup errors
+    }
+  }
+  return '';
 }
 
 async function resolveBillingState(
@@ -760,13 +927,19 @@ async function resolveBillingState(
   planInterval: 'monthly' | 'yearly' | null;
   status: BillingStatusCode;
   currentPeriodEnd: string | null;
+  cancelAtPeriodEnd: boolean;
+  canceledAt: string | null;
   entitlementToken?: string;
 }> {
   let ent = entitlementsByUid.get(uid) || null;
 
+  if (!ent) {
+    ent = await loadServerBillingDoc(uid);
+  }
+
   if (!ent && entitlementToken) {
     const verified = verifyEntitlementToken(entitlementToken, uid);
-    if (verified && verified.isPro) {
+    if (verified && (verified.isPro || verified.status === 'past_due' || verified.status === 'canceled')) {
       ent = verified;
       entitlementsByUid.set(uid, ent);
     }
@@ -782,7 +955,9 @@ async function resolveBillingState(
           limit: 5,
         });
         const activeSub =
-          list.data.find((s) => s.status === 'active' || s.status === 'trialing') || list.data[0];
+          list.data.find((s) => s.status === 'active' || s.status === 'trialing') ||
+          list.data.find((s) => s.status === 'past_due' || s.status === 'unpaid') ||
+          list.data[0];
         if (activeSub) {
           ent = recordStripeEntitlement(uid, activeSub);
         }
@@ -795,7 +970,7 @@ async function resolveBillingState(
   const creationIso = await resolveAccountCreationIso(uid, authTimeSec);
   const trial = computeTrialStatus(creationIso);
   const isPro = Boolean(ent?.isPro);
-  const hasProAccess = isPro || trial.trialActive;
+  const hasProAccess = ent?.status === 'past_due' ? false : isPro || trial.trialActive;
 
   return {
     isPro,
@@ -806,6 +981,8 @@ async function resolveBillingState(
     planInterval: ent?.planInterval ?? null,
     status: ent?.status ?? (trial.trialActive ? 'trialing' : 'free'),
     currentPeriodEnd: ent?.currentPeriodEnd ?? null,
+    cancelAtPeriodEnd: Boolean(ent?.cancelAtPeriodEnd),
+    canceledAt: ent?.canceledAt ?? null,
     entitlementToken: ent?.isPro ? signEntitlementToken(uid, ent) : undefined,
   };
 }
@@ -854,7 +1031,7 @@ async function createServer() {
   app.post(
     '/api/billing/webhook',
     express.raw({ type: 'application/json', limit: '256kb' }),
-    (req, res) => {
+    async (req, res) => {
       if (!stripeClient || !stripeWebhookSecret) {
         res.status(503).json({ error: 'Stripe webhook is not configured.' });
         return;
@@ -878,9 +1055,37 @@ async function createServer() {
         event.type === 'customer.subscription.deleted'
       ) {
         const sub = event.data.object as Stripe.Subscription;
-        const uid = typeof sub.metadata?.uid === 'string' ? sub.metadata.uid : '';
+        const customerId = typeof sub.customer === 'string' ? sub.customer : sub.customer?.id;
+        const uid = await resolveUidForStripeCustomer(customerId, sub.metadata?.uid);
         if (uid) {
           recordStripeEntitlement(uid, sub);
+        }
+      } else if (event.type === 'invoice.payment_failed' || event.type === 'invoice.paid') {
+        const invoice = event.data.object as Stripe.Invoice & { subscription?: string | Stripe.Subscription };
+        const customerId = typeof invoice.customer === 'string' ? invoice.customer : invoice.customer?.id;
+        const subId =
+          typeof invoice.subscription === 'string' ? invoice.subscription : invoice.subscription?.id;
+        const uid = await resolveUidForStripeCustomer(customerId);
+        if (uid && subId) {
+          try {
+            const sub = await stripeClient.subscriptions.retrieve(subId);
+            recordStripeEntitlement(uid, sub);
+          } catch {
+            if (event.type === 'invoice.payment_failed') {
+              const prev = entitlementsByUid.get(uid);
+              const nextEnt: StoredEntitlement = {
+                isPro: false,
+                planInterval: prev?.planInterval ?? 'monthly',
+                status: 'past_due',
+                currentPeriodEnd: prev?.currentPeriodEnd ?? null,
+                cancelAtPeriodEnd: Boolean(prev?.cancelAtPeriodEnd),
+                canceledAt: prev?.canceledAt ?? null,
+                stripeCustomerId: customerId || prev?.stripeCustomerId,
+              };
+              entitlementsByUid.set(uid, nextEnt);
+              void persistServerBillingDoc(uid, nextEnt);
+            }
+          }
         }
       } else if (event.type === 'checkout.session.completed') {
         const session = event.data.object as Stripe.Checkout.Session;
@@ -892,6 +1097,21 @@ async function createServer() {
           typeof session.customer === 'string' ? session.customer : session.customer?.id;
         if (uid && customerId) {
           stripeCustomerByUid.set(uid, customerId);
+          uidByStripeCustomer.set(customerId, uid);
+        }
+        const subId =
+          typeof session.subscription === 'string' ? session.subscription : session.subscription?.id;
+        if (uid && subId) {
+          try {
+            const sub = await stripeClient.subscriptions.retrieve(subId);
+            recordStripeEntitlement(
+              uid,
+              sub,
+              session.metadata?.interval === 'yearly' ? 'yearly' : 'monthly'
+            );
+          } catch {
+            // Will reconcile via verify-session or subscription webhook
+          }
         }
       }
 
@@ -1081,6 +1301,7 @@ async function createServer() {
   app.post('/api/billing/status', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
     const uid = req.verifiedUid!;
     const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    await hydrateMonthlyUsageFromStore(uid, getUtcMonthKey());
     const state = await resolveBillingState(uid, body.entitlementToken, req.authTimeSec);
     res.json({
       ...state,
@@ -1110,7 +1331,29 @@ async function createServer() {
 
     try {
       const baseUrl = resolveAppBaseUrl(req);
-      const existingCustomerId = stripeCustomerByUid.get(uid);
+      const currentState = await resolveBillingState(
+        uid,
+        body.entitlementToken ?? req.headers['x-forma-entitlement'],
+        req.authTimeSec
+      );
+      const existingCustomerId =
+        stripeCustomerByUid.get(uid) || entitlementsByUid.get(uid)?.stripeCustomerId;
+
+      if (
+        existingCustomerId &&
+        (currentState.isPro || currentState.status === 'past_due')
+      ) {
+        const portal = await stripeClient.billingPortal.sessions.create({
+          customer: existingCustomerId,
+          return_url: `${baseUrl}/?autostart=1`,
+        });
+        res.json({
+          portalUrl: portal.url,
+          alreadySubscribed: true,
+        });
+        return;
+      }
+
       const session = await stripeClient.checkout.sessions.create({
         mode: 'subscription',
         line_items: [{ price: priceId, quantity: 1 }],
@@ -1170,7 +1413,7 @@ async function createServer() {
       const trial = computeTrialStatus(creationIso);
       const billingSummary = {
         isPro: ent.isPro,
-        hasProAccess: ent.isPro || trial.trialActive,
+        hasProAccess: ent.status === 'past_due' ? false : ent.isPro || trial.trialActive,
         trialActive: trial.trialActive,
       };
       res.json({
@@ -1180,6 +1423,8 @@ async function createServer() {
         planInterval: ent.planInterval,
         status: ent.status,
         currentPeriodEnd: ent.currentPeriodEnd,
+        cancelAtPeriodEnd: Boolean(ent.cancelAtPeriodEnd),
+        canceledAt: ent.canceledAt ?? null,
         entitlementToken: ent.isPro ? signEntitlementToken(uid, ent) : undefined,
         aiUsage: getMonthlyUsageSnapshot(uid, billingSummary),
       });
@@ -1194,8 +1439,12 @@ async function createServer() {
       return;
     }
     const uid = req.verifiedUid!;
-    const customerId =
+    let customerId =
       stripeCustomerByUid.get(uid) || entitlementsByUid.get(uid)?.stripeCustomerId;
+    if (!customerId) {
+      const stored = await loadServerBillingDoc(uid);
+      customerId = stored?.stripeCustomerId;
+    }
     if (!customerId) {
       res.status(400).json({
         error: 'No Stripe customer record is linked to this session yet.',
@@ -1227,6 +1476,7 @@ async function createServer() {
         body.entitlementToken ?? req.headers['x-forma-entitlement'],
         req.authTimeSec
       );
+      await hydrateMonthlyUsageFromStore(uid, getUtcMonthKey());
       const usageBefore = getMonthlyUsageSnapshot(uid, billing);
       if (usageBefore.remaining <= 0) {
         logAiAudit('/api/ai/architect/discover', uid, billing.hasProAccess ? 429 : 402, startedAt);
@@ -1375,6 +1625,7 @@ async function createServer() {
         body.entitlementToken ?? req.headers['x-forma-entitlement'],
         req.authTimeSec
       );
+      await hydrateMonthlyUsageFromStore(uid, getUtcMonthKey());
       const usageBefore = getMonthlyUsageSnapshot(uid, billing);
       if (usageBefore.remaining <= 0) {
         logAiAudit('/api/ai/architect', uid, billing.hasProAccess ? 429 : 402, startedAt);
@@ -1622,6 +1873,7 @@ async function createServer() {
         body.entitlementToken ?? req.headers['x-forma-entitlement'],
         req.authTimeSec
       );
+      await hydrateMonthlyUsageFromStore(uid, getUtcMonthKey());
       const usageBefore = getMonthlyUsageSnapshot(uid, billing);
 
       if (PRO_ONLY_ENGINES.has(engine) && !billing.hasProAccess) {
@@ -1638,7 +1890,7 @@ async function createServer() {
       const destination = clampString(body.destination, 32) || 'overview';
       const activeView = clampString(body.activeView, 32) || 'command';
       const enabledCaps = filterAllowed(body.enabledCapabilities, ALLOWED_CAPABILITIES);
-      const contextSummary = clampString(body.contextSummary, 3600);
+      const contextSummary = clampString(body.contextSummary, 4800);
       const history = formatTranscript(body.history).slice(-6);
 
       const cacheInput = JSON.stringify({
@@ -2111,8 +2363,9 @@ async function createServer() {
   }
 
   // Morning Briefing Background Push Dispatcher (checks every 60s when VAPID is active)
+  let pushTimer: ReturnType<typeof setInterval> | null = null;
   if (webPushReady) {
-    setInterval(() => {
+    pushTimer = setInterval(() => {
       void (async () => {
         const now = new Date();
         for (const [uid, subs] of pushSubscriptionsByUid.entries()) {
@@ -2145,6 +2398,13 @@ async function createServer() {
       })();
     }, 60_000);
   }
+
+  httpServer.on('close', () => {
+    if (pushTimer) {
+      clearInterval(pushTimer);
+      pushTimer = null;
+    }
+  });
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`FORMA server running on http://0.0.0.0:${PORT}`);

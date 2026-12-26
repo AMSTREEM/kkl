@@ -371,6 +371,7 @@ export interface TaskItem {
   projectId?: string;
   courseId?: string;
   clientId?: string;
+  sourceNoteId?: string;
   isExam: boolean;
   notes?: string;
   createdAt?: string;

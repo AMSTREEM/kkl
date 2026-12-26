@@ -1,4 +1,6 @@
 import {
+  BottleneckId,
+  EnergyWindowId,
   EnvironmentConfig,
   OccupationSituationId,
   OptionalModuleId,
@@ -1301,7 +1303,11 @@ export const TINY_HABIT_OPTIONS: TinyHabitOption[] = [
 export function buildLifeProfileFromQuickSetup(
   selectedCardIds: QuickSetupAreaCardId[],
   existing?: UserLifeProfile,
-  occupation?: OccupationSituationId
+  occupation?: OccupationSituationId,
+  options?: {
+    energyWindow?: EnergyWindowId;
+    bottleneck?: BottleneckId;
+  }
 ): {
   userLifeProfile: UserLifeProfile;
   enabledCapabilities: EnvironmentConfig['enabledCapabilities'];
@@ -1327,13 +1333,19 @@ export function buildLifeProfileFromQuickSetup(
   if (capSet.has('health')) capSet.add('habits');
 
   const resolvedOccupation = occupation ?? existing?.occupation;
-  if (occupation === 'entrepreneur' || occupation === 'freelancer') {
+  if (resolvedOccupation === 'entrepreneur' || resolvedOccupation === 'freelancer') {
     capSet.add('agency');
-  } else if (occupation === 'side_builder') {
+  } else if (resolvedOccupation === 'side_builder') {
     capSet.add('finance');
-  } else if (occupation === 'student') {
+  } else if (resolvedOccupation === 'student') {
     capSet.add('academics');
   }
+
+  const resolvedEnergyWindow: EnergyWindowId =
+    options?.energyWindow ?? existing?.rhythm?.energyWindow ?? 'early_morning';
+  const resolvedBottleneck: BottleneckId =
+    options?.bottleneck ?? existing?.bottleneck ?? 'overwhelm';
+  const existingCheckIns = existing?.rhythm?.checkInMoments ?? [];
 
   const userLifeProfile: UserLifeProfile = {
     ...(resolvedOccupation ? { occupation: resolvedOccupation } : {}),
@@ -1341,8 +1353,11 @@ export function buildLifeProfileFromQuickSetup(
     primaryAreas: primaryAreas.slice(0, 3),
     focusTags: existing?.focusTags ?? [],
     areaConfigs: existing?.areaConfigs ?? {},
-    bottleneck: existing?.bottleneck ?? 'overwhelm',
-    rhythm: existing?.rhythm ?? { energyWindow: 'early_morning', checkInMoments: ['morning'] },
+    bottleneck: resolvedBottleneck,
+    rhythm: {
+      energyWindow: resolvedEnergyWindow,
+      checkInMoments: existingCheckIns.length > 0 ? existingCheckIns : ['morning'],
+    },
     seededTemplates: existing?.seededTemplates ?? [],
     updatedAt: new Date().toISOString(),
   };

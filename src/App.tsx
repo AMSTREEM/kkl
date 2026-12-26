@@ -14,6 +14,7 @@ import {
   TaskStatus,
   ThemeMode,
   UserLifeProfile,
+  VaultEntry,
   WorkspaceView,
 } from './types/os';
 import {
@@ -1500,7 +1501,11 @@ function FormaOrynApp() {
       const { userLifeProfile, enabledCapabilities } = buildLifeProfileFromQuickSetup(
         payload.selectedCardIds,
         environmentConfigRef.current.userLifeProfile,
-        payload.occupation
+        payload.occupation,
+        {
+          energyWindow: payload.energyWindow,
+          bottleneck: payload.bottleneck,
+        }
       );
       await persistEnvironmentPatch({
         userLifeProfile,
@@ -1520,15 +1525,20 @@ function FormaOrynApp() {
         }
       }
       clearLandingSeed();
+      const existingHabitTitles = new Set(
+        os.habits.map((h) => h.title.trim().toLowerCase())
+      );
       for (const h of payload.tinyHabits) {
-        if (h.title.trim()) {
-          await handleQuickCreateHabit(h.title.trim(), h.cue, false);
+        const cleanHabit = h.title.trim();
+        if (cleanHabit && !existingHabitTitles.has(cleanHabit.toLowerCase())) {
+          existingHabitTitles.add(cleanHabit.toLowerCase());
+          await handleQuickCreateHabit(cleanHabit, h.cue, false);
         }
       }
       setShowTourInvite(false);
       setGuideOpen(false);
       setActiveView('command');
-      pushToast(cleanName ? `Welcome, ${cleanName}. Your day is ready.` : 'Your day is ready.', 'positive');
+      pushToast(cleanName ? `Welcome, ${cleanName}. Your workspace is ready.` : 'Your workspace is ready.', 'positive');
     },
     [os, effectiveUid, persistEnvironmentPatch, handleQuickCreateTask, handleQuickCreateHabit, pushToast]
   );
@@ -1588,6 +1598,52 @@ function FormaOrynApp() {
       return res.ok;
     },
     [os]
+  );
+
+  const handlePromoteNoteToTask = useCallback(
+    async (entry: VaultEntry) => {
+      const ok = await os.createTask({
+        title: entry.title.trim() || 'Untitled note task',
+        domain: 'life',
+        status: 'todo',
+        priority: 'normal',
+        dueDate: toLocalIsoDate(),
+        areaId: entry.areaId || 'knowledge',
+        projectId: '',
+        sourceNoteId: entry.id,
+        isExam: false,
+        notes: entry.body.trim().slice(0, 400),
+      });
+      if (ok) {
+        pushToast(`Added "${entry.title}" to Tasks in Work.`, 'positive');
+      } else {
+        pushToast('Could not create task from note.', 'danger');
+      }
+    },
+    [os, pushToast]
+  );
+
+  const handlePromoteNoteToProject = useCallback(
+    async (entry: VaultEntry) => {
+      const ok = await os.createProject({
+        kind: 'project',
+        title: entry.title.trim() || 'Untitled project',
+        purpose: entry.body.trim().slice(0, 280),
+        successCriteria: '',
+        domain: 'life',
+        areaId: entry.areaId || 'personal_dev',
+        quarter: 'Q1',
+        status: 'in_progress',
+        actionSteps: [],
+        dueDate: '',
+      });
+      if (ok) {
+        pushToast(`Promoted "${entry.title}" to Projects in Work.`, 'positive');
+      } else {
+        pushToast('Could not promote note to project.', 'danger');
+      }
+    },
+    [os, pushToast]
   );
 
   const seedStarterTemplates = useCallback(
@@ -1884,6 +1940,8 @@ function FormaOrynApp() {
           isPro={effectiveBillingStatus.isPro}
           trialActive={effectiveBillingStatus.trialActive}
           trialDaysRemaining={effectiveBillingStatus.trialDaysRemaining}
+          billingStatus={effectiveBillingStatus.status}
+          cancelAtPeriodEnd={Boolean(effectiveBillingStatus.cancelAtPeriodEnd)}
           onOpenBilling={() => setBillingOpen(true)}
         >
           {activeDestination === 'organise' && (
@@ -1948,6 +2006,7 @@ function FormaOrynApp() {
                   clients={os.clients}
                   finance={os.finance}
                   events={os.events}
+                  vault={os.vault}
                   onSetTaskStatus={handleOverviewTaskStatus}
                   onToggleHabitToday={handleOverviewHabitToggle}
                   onNavigate={handleSelectView}
@@ -2111,6 +2170,8 @@ function FormaOrynApp() {
                   onCreateVault={os.createVaultEntry}
                   onUpdateVault={os.updateVaultEntry}
                   onDeleteVault={os.deleteVaultEntry}
+                  onPromoteNoteToTask={handlePromoteNoteToTask}
+                  onPromoteNoteToProject={handlePromoteNoteToProject}
                   onOpenAiEngine={handleOpenAiEngine}
                 />
               )}
@@ -2178,6 +2239,8 @@ function FormaOrynApp() {
                   tasks={os.tasks}
                   habits={os.habits}
                   events={os.events}
+                  clients={os.clients}
+                  vault={os.vault}
                   userLifeProfile={environmentConfig.userLifeProfile}
                   gymEnabled={isCapabilityEnabled(environmentConfig, 'health')}
                   onOpenArchitect={() => handleOpenArchitect('customise')}

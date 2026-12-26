@@ -25,6 +25,8 @@ export interface BillingStatusResponse {
   planInterval: BillingInterval | null;
   status: 'free' | 'active' | 'trialing' | 'past_due' | 'canceled';
   currentPeriodEnd: string | null;
+  cancelAtPeriodEnd?: boolean;
+  canceledAt?: string | null;
   entitlementToken?: string;
   aiUsage?: AiQuotaUsage;
 }
@@ -38,6 +40,8 @@ const DEFAULT_FREE_STATUS: BillingStatusResponse = {
   planInterval: null,
   status: 'free',
   currentPeriodEnd: null,
+  cancelAtPeriodEnd: false,
+  canceledAt: null,
 };
 
 const ENTITLEMENT_STORAGE_PREFIX = 'forma_pro_entitlement_v1:';
@@ -130,6 +134,8 @@ export async function fetchBillingStatus(): Promise<BillingStatusResponse> {
       planInterval: raw.planInterval === 'monthly' || raw.planInterval === 'yearly' ? raw.planInterval : null,
       status: raw.status || 'free',
       currentPeriodEnd: typeof raw.currentPeriodEnd === 'string' ? raw.currentPeriodEnd : null,
+      cancelAtPeriodEnd: Boolean(raw.cancelAtPeriodEnd),
+      canceledAt: typeof raw.canceledAt === 'string' ? raw.canceledAt : null,
       entitlementToken: typeof raw.entitlementToken === 'string' ? raw.entitlementToken : undefined,
       aiUsage:
         raw.aiUsage &&
@@ -150,7 +156,7 @@ export async function fetchBillingStatus(): Promise<BillingStatusResponse> {
     };
     if (data.isPro && data.entitlementToken) {
       writeStoredEntitlementToken(user.uid, data.entitlementToken);
-    } else if (!data.isPro && storedToken) {
+    } else if (!data.isPro && data.status !== 'past_due' && data.status !== 'canceled' && storedToken) {
       writeStoredEntitlementToken(user.uid, null);
     }
     return data;
@@ -161,7 +167,7 @@ export async function fetchBillingStatus(): Promise<BillingStatusResponse> {
 
 export async function createStripeCheckoutSession(
   interval: BillingInterval
-): Promise<{ url: string }> {
+): Promise<{ url: string; redirectedToPortal?: boolean }> {
   const { idToken } = await getIdTokenOrThrow();
   const res = await fetch('/api/billing/checkout', {
     method: 'POST',
@@ -171,7 +177,14 @@ export async function createStripeCheckoutSession(
     },
     body: JSON.stringify({ interval }),
   });
-  const payload = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+  const payload = (await res.json().catch(() => ({}))) as {
+    url?: string;
+    portalUrl?: string;
+    error?: string;
+  };
+  if (payload.portalUrl && payload.portalUrl.startsWith('https://')) {
+    return { url: payload.portalUrl, redirectedToPortal: true };
+  }
   if (!res.ok || !payload.url || !payload.url.startsWith('https://')) {
     throw new Error(payload.error || 'Could not start Stripe Checkout.');
   }

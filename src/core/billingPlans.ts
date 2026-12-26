@@ -20,6 +20,8 @@ export interface IntelligenceEngineMeta {
   description: string;
   tier: 'free' | 'pro';
   defaultPrompt: string;
+  workspaceInputs: string;
+  sampleInsight: string;
 }
 
 export const INTELLIGENCE_ENGINES: readonly IntelligenceEngineMeta[] = [
@@ -30,6 +32,8 @@ export const INTELLIGENCE_ENGINES: readonly IntelligenceEngineMeta[] = [
     description: 'Natural-language workspace Q&A, quick capture, and confirmed action execution with undo.',
     tier: 'free',
     defaultPrompt: 'What deserves my focus first today based on my open priorities?',
+    workspaceInputs: 'Today’s priorities, inbox queue, active project, and peak energy window',
+    sampleInsight: 'Highlights your highest-leverage step and turns plain text into confirmed workspace actions.',
   },
   {
     id: 'orchestration',
@@ -38,6 +42,8 @@ export const INTELLIGENCE_ENGINES: readonly IntelligenceEngineMeta[] = [
     description: 'Connects long-term goals to daily actions, spots neglected responsibilities, and balances priorities.',
     tier: 'pro',
     defaultPrompt: 'Orchestrate my day: highlight priority conflicts, neglected goals, and what matters most right now.',
+    workspaceInputs: '30-day goals, open tasks, calendar blocks, habits, and gym training split',
+    sampleInsight: 'Prevents overcommitting by balancing deep build work, client obligations, and recovery in one plan.',
   },
   {
     id: 'adaptive_planning',
@@ -46,6 +52,8 @@ export const INTELLIGENCE_ENGINES: readonly IntelligenceEngineMeta[] = [
     description: 'Builds realistic schedules, blocks focus time, and cleanly replans overdue work around real energy.',
     tier: 'pro',
     defaultPrompt: 'Replan my week realistically: prioritize open tasks, clear overdue items, and suggest clean time blocks.',
+    workspaceInputs: 'Overdue deadlines, today’s timed calendar events, and energy peak preference',
+    sampleInsight: 'Reschedules slipping tasks across open calendar slots without streak shame or unrealistic packing.',
   },
   {
     id: 'project_execution',
@@ -54,6 +62,8 @@ export const INTELLIGENCE_ENGINES: readonly IntelligenceEngineMeta[] = [
     description: 'Breaks ambitious projects into concrete milestones & task sequences and flags stalled work.',
     tier: 'pro',
     defaultPrompt: 'Review my active or stalled projects and break down clear next milestones and actionable tasks.',
+    workspaceInputs: 'Project purpose, success criteria, existing actionSteps, and stalled due dates',
+    sampleInsight: 'Turns vague outcomes like "Launch v2" into ordered next milestones with concrete deliverables.',
   },
   {
     id: 'reflection',
@@ -62,6 +72,8 @@ export const INTELLIGENCE_ENGINES: readonly IntelligenceEngineMeta[] = [
     description: 'Compares stated goals against actual output, surfaces recurring obstacles, and sharpens next week.',
     tier: 'pro',
     defaultPrompt: 'Analyse my recent progress against my goals, spot friction patterns, and recommend 3 clear adjustments.',
+    workspaceInputs: 'Weekly completed tasks vs planned priorities, habit consistency, and obstacle profile',
+    sampleInsight: 'Pinpoints where planned time diverged from completed output and names one practical adjustment.',
   },
   {
     id: 'business_growth',
@@ -70,6 +82,8 @@ export const INTELLIGENCE_ENGINES: readonly IntelligenceEngineMeta[] = [
     description: 'Summarizes active clients, identifies overdue follow-ups, preps meetings, and drafts outreach.',
     tier: 'pro',
     defaultPrompt: 'Review my client pipeline, flag overdue follow-ups, and draft crisp next-step messages.',
+    workspaceInputs: 'Agency CRM deals, monthly retainers, Personal CRM contacts, and follow-up dates',
+    sampleInsight: 'Surfaces overdue client check-ins, retainer deliverables due soon, and ready-to-send outreach notes.',
   },
   {
     id: 'consistency',
@@ -78,6 +92,8 @@ export const INTELLIGENCE_ENGINES: readonly IntelligenceEngineMeta[] = [
     description: 'Spots habit and training slip patterns and builds practical post-disruption recovery plans.',
     tier: 'pro',
     defaultPrompt: 'Check my recent habit and training consistency and build a realistic 3-day recovery rhythm.',
+    workspaceInputs: 'Rolling habit completion windows, gym split adherence, and consistency bottleneck',
+    sampleInsight: 'Rebuilds momentum gently after travel or crunch weeks using scaled micro-anchors.',
   },
   {
     id: 'knowledge',
@@ -86,12 +102,36 @@ export const INTELLIGENCE_ENGINES: readonly IntelligenceEngineMeta[] = [
     description: 'Connects Knowledge Vault notes, summarizes key thinking, and converts raw captures into projects.',
     tier: 'pro',
     defaultPrompt: 'Connect themes across my recent Knowledge Vault notes and Inbox captures and turn promising ideas into action.',
+    workspaceInputs: 'Inbox backlog, Vault note excerpts, Creative Studio drafts, and active topics',
+    sampleInsight: 'Links scattered research notes into a concrete project brief or draft outline ready to ship.',
   },
 ] as const;
 
 export const PRO_TRIAL_DAYS = 7;
 export const FREE_MONTHLY_AI_LIMIT = 12;
 export const PRO_MONTHLY_AI_LIMIT = 250;
+
+export type SubscriptionLifecycleState =
+  | 'free_active'
+  | 'free_exhausted'
+  | 'trial_active'
+  | 'trial_expiring'
+  | 'trial_ended'
+  | 'pro_monthly'
+  | 'pro_annual'
+  | 'cancel_pending'
+  | 'canceled'
+  | 'past_due';
+
+export interface SubscriptionLifecycleSummary {
+  state: SubscriptionLifecycleState;
+  badgeLabel: string;
+  headline: string;
+  detail: string;
+  hasProAccess: boolean;
+  requiresPaymentRecovery: boolean;
+  canManagePortal: boolean;
+}
 
 export interface PlanFeatureItem {
   label: string;
@@ -140,6 +180,155 @@ export function computeTrialStatus(
     trialActive: true,
     trialDaysRemaining,
     trialEndsAt,
+  };
+}
+
+export function resolveSubscriptionLifecycle(input: {
+  isPro: boolean;
+  trialActive: boolean;
+  trialDaysRemaining: number;
+  trialEndsAt: string | null;
+  planInterval: BillingInterval | null;
+  status: 'free' | 'active' | 'trialing' | 'past_due' | 'canceled';
+  currentPeriodEnd: string | null;
+  cancelAtPeriodEnd?: boolean;
+  canceledAt?: string | null;
+  aiRemaining?: number | null;
+}): SubscriptionLifecycleSummary {
+  const periodDate = input.currentPeriodEnd ? input.currentPeriodEnd.slice(0, 10) : null;
+  const trialDate = input.trialEndsAt ? input.trialEndsAt.slice(0, 10) : null;
+
+  if (input.status === 'past_due') {
+    return {
+      state: 'past_due',
+      badgeLabel: 'Payment needed',
+      headline: 'Payment needs attention',
+      detail:
+        'Your recent FORMA Pro renewal payment could not be processed. Update your payment method in the Billing Portal to keep all 8 engines and live sync active.',
+      hasProAccess: false,
+      requiresPaymentRecovery: true,
+      canManagePortal: true,
+    };
+  }
+
+  if (input.isPro && input.cancelAtPeriodEnd) {
+    return {
+      state: 'cancel_pending',
+      badgeLabel: periodDate ? `Ends ${periodDate}` : 'Cancellation scheduled',
+      headline: 'Pro active until period ends',
+      detail: periodDate
+        ? `Your FORMA Pro subscription stays active with all 8 engines until ${periodDate}, after which your account returns to FORMA Free.`
+        : 'Your FORMA Pro subscription is scheduled to end after this billing cycle.',
+      hasProAccess: true,
+      requiresPaymentRecovery: false,
+      canManagePortal: true,
+    };
+  }
+
+  if (input.isPro && input.planInterval === 'yearly') {
+    return {
+      state: 'pro_annual',
+      badgeLabel: 'Pro Annual',
+      headline: 'FORMA Pro Annual ($19.99/yr)',
+      detail: periodDate
+        ? `All 8 Intelligence Engines, 250 monthly runs, Google Calendar sync, and background push are active. Renews ${periodDate}.`
+        : 'All 8 Intelligence Engines, 250 monthly runs, Google Calendar sync, and background push are active.',
+      hasProAccess: true,
+      requiresPaymentRecovery: false,
+      canManagePortal: true,
+    };
+  }
+
+  if (input.isPro) {
+    return {
+      state: 'pro_monthly',
+      badgeLabel: 'Pro Monthly',
+      headline: 'FORMA Pro Monthly ($2/mo)',
+      detail: periodDate
+        ? `All 8 Intelligence Engines, 250 monthly runs, Google Calendar sync, and background push are active. Renews ${periodDate}.`
+        : 'All 8 Intelligence Engines, 250 monthly runs, Google Calendar sync, and background push are active.',
+      hasProAccess: true,
+      requiresPaymentRecovery: false,
+      canManagePortal: true,
+    };
+  }
+
+  if (input.trialActive && input.trialDaysRemaining <= 2) {
+    const dayWord = input.trialDaysRemaining === 1 ? 'day' : 'days';
+    return {
+      state: 'trial_expiring',
+      badgeLabel: `Trial · ${input.trialDaysRemaining}d left`,
+      headline: `Your 7-day Pro trial ends in ${input.trialDaysRemaining} ${dayWord}`,
+      detail:
+        'Keep all 8 Intelligence Engines, two-way Google Calendar sync, and morning push briefings for $2/mo or $19.99/yr — or continue on Free anytime.',
+      hasProAccess: true,
+      requiresPaymentRecovery: false,
+      canManagePortal: false,
+    };
+  }
+
+  if (input.trialActive) {
+    return {
+      state: 'trial_active',
+      badgeLabel: `Trial · ${input.trialDaysRemaining}d left`,
+      headline: `7-Day Pro Trial Active (${input.trialDaysRemaining} days left)`,
+      detail: trialDate
+        ? `You have full access to all 8 Intelligence Engines, Google Calendar sync, and background push until ${trialDate} — no card required.`
+        : 'You have full access to all 8 Intelligence Engines, Google Calendar sync, and background push — no card required.',
+      hasProAccess: true,
+      requiresPaymentRecovery: false,
+      canManagePortal: false,
+    };
+  }
+
+  if (input.status === 'canceled') {
+    return {
+      state: 'canceled',
+      badgeLabel: 'Subscription ended',
+      headline: 'Pro subscription canceled — Free OS active',
+      detail:
+        'Your core FORMA workspace, saved data, and 12 monthly Personal AI runs remain available. Resubscribe anytime for $2/mo or $19.99/yr.',
+      hasProAccess: false,
+      requiresPaymentRecovery: false,
+      canManagePortal: true,
+    };
+  }
+
+  if (typeof input.aiRemaining === 'number' && input.aiRemaining <= 0) {
+    return {
+      state: 'free_exhausted',
+      badgeLabel: 'Free · 0 runs left',
+      headline: 'Monthly Free AI runs used (12/12)',
+      detail:
+        'All manual workspace tools remain unlimited. Upgrade to FORMA Pro ($2/mo or $19.99/yr) for 250 monthly runs across all 8 Intelligence Engines.',
+      hasProAccess: false,
+      requiresPaymentRecovery: false,
+      canManagePortal: false,
+    };
+  }
+
+  if (input.trialEndsAt) {
+    return {
+      state: 'trial_ended',
+      badgeLabel: 'Trial ended',
+      headline: '7-day Pro trial ended — FORMA Free active',
+      detail:
+        'Your core workspace and 12 monthly Personal AI runs stay free forever. Upgrade for $2/mo or $19.99/yr to restore all 8 engines, Calendar sync, and push.',
+      hasProAccess: false,
+      requiresPaymentRecovery: false,
+      canManagePortal: false,
+    };
+  }
+
+  return {
+    state: 'free_active',
+    badgeLabel: 'FORMA Free',
+    headline: 'FORMA Free ($0)',
+    detail:
+      'Complete personal workspace across work, projects, habits, gym, CRM, finance, and Vault, plus 12 monthly Personal AI runs.',
+    hasProAccess: false,
+    requiresPaymentRecovery: false,
+    canManagePortal: false,
   };
 }
 

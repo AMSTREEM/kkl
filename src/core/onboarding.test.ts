@@ -349,3 +349,19 @@ test('tailored tour targets crm-workspace when navigating to contacts', () => {
   assert.equal(peopleStep.target, '[data-tour="crm-workspace"]');
 });
 
+test('buildLifeProfileFromQuickSetup persists energyWindow, bottleneck, and occupation capabilities', async () => {
+  const { buildLifeProfileFromQuickSetup } = await import('./onboarding');
+  const res = buildLifeProfileFromQuickSetup(
+    ['work_goals', 'health_energy'],
+    undefined,
+    'entrepreneur',
+    { energyWindow: 'late_night', bottleneck: 'shifting_schedule' }
+  );
+  assert.equal(res.userLifeProfile.occupation, 'entrepreneur');
+  assert.equal(res.userLifeProfile.rhythm.energyWindow, 'late_night');
+  assert.equal(res.userLifeProfile.bottleneck, 'shifting_schedule');
+  assert.ok(res.enabledCapabilities.includes('habits'));
+  assert.ok(res.enabledCapabilities.includes('health'));
+  assert.ok(res.enabledCapabilities.includes('agency'));
+});
+
