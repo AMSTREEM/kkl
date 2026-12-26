@@ -27,6 +27,7 @@ import {
 import {
   build30DayHabitHeatmap,
   buildWeeklyFocusSeries,
+  calculateIdentityLedger,
   formatWeeklyReflectionPrompts,
   GuidedReflectionPrompts,
   isWeekendDate,
@@ -79,22 +80,22 @@ const REFLECTION_FIELDS: Array<{
   {
     key: 'biggestWin',
     label: 'Biggest Win',
-    helper: 'What went well or felt quietly meaningful this week?',
-    placeholder: 'A moment, habit, or finished task worth appreciating…',
+    helper: 'What shipped, trained, or stayed consistent this week?',
+    placeholder: 'A deliverable shipped, training block kept, or habit held…',
     rows: 3,
   },
   {
     key: 'whatSlipped',
     label: 'What Slipped',
-    helper: 'Without guilt — what drained energy or missed its mark?',
-    placeholder: 'A distraction, overcommitment, or friction worth lightening…',
+    helper: 'Without guilt — where did friction, overload, or drift show up?',
+    placeholder: 'A stalled draft, overbooked day, or recovery boundary that bent…',
     rows: 2,
   },
   {
     key: 'nextOneThing',
     label: "Next Week's One Thing",
-    helper: 'If only one thing moves forward next week, what should it be?',
-    placeholder: 'The single focus that would make next week a win…',
+    helper: 'If only one build or discipline goal moves next week, what is it?',
+    placeholder: 'The single milestone or habit anchor that makes next week count…',
     rows: 2,
   },
 ];
@@ -204,6 +205,17 @@ export function ReviewView({
   const weeklyFocusTotalHours = useMemo(
     () => weeklyFocusSeries.reduce((sum, pt) => sum + pt.totalHours, 0),
     [weeklyFocusSeries]
+  );
+
+  const identityLedger = useMemo(
+    () =>
+      calculateIdentityLedger({
+        tasks,
+        habits,
+        gymLogs: gymEnabled ? gymState.logs : undefined,
+        todayIso,
+      }),
+    [tasks, habits, gymEnabled, gymState.logs, todayIso]
   );
 
   const activeGoals = useMemo(
@@ -355,14 +367,29 @@ export function ReviewView({
         )}
       </AnimatePresence>
 
-      {/* Auto-Generated Weekly Snapshot */}
+      {/* Auto-Generated Weekly Snapshot & Identity Ledger */}
       <RoomCard>
+        <div className="mb-4 pb-3.5 border-b border-rule flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+              Identity Ledger · {identityLedger.toneLabel}
+            </p>
+            <p className="text-sm sm:text-base font-medium text-ink mt-0.5">
+              {identityLedger.headline}
+            </p>
+          </div>
+          <span className="font-mono text-xs tabular-nums text-ink-secondary">
+            {identityLedger.executedCount}/{identityLedger.scheduledCount} non-negotiables · {identityLedger.activeDays30d} active days (30d)
+          </span>
+        </div>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 divide-y sm:divide-y-0 lg:divide-x divide-rule">
           <div className="pt-1 sm:pt-0 lg:pr-4">
-            <p className="text-xs text-ink-muted">Tasks completed</p>
+            <p className="text-xs text-ink-muted">30d Consistency</p>
             <p className="mt-1 font-display text-2xl font-semibold text-ink tabular-nums">
-              <AnimatedCounter value={snapshot.completedTasks} />
-              <span className="ml-2 text-xs font-sans font-normal text-ink-muted">{snapshot.openTasks} open</span>
+              <AnimatedCounter value={identityLedger.consistencyPct} suffix="%" />
+              <span className="ml-2 text-xs font-sans font-normal text-ink-muted">
+                {snapshot.completedTasks} done
+              </span>
             </p>
           </div>
           <div className="pt-1 sm:pt-0 lg:px-4">
@@ -757,7 +784,7 @@ export function ReviewView({
               <div>
                 <h2 className="font-display text-xl font-semibold text-ink">Guided Reflection</h2>
                 <p className="text-xs text-ink-muted mt-0.5">
-                  Three gentle prompts to close the week with clarity.
+                  Build your life—don’t just manage it. Close the week cleanly without guilt.
                 </p>
               </div>
               <span className="font-mono text-[11px] text-ink-muted tabular-nums">

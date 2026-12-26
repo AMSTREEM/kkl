@@ -33,16 +33,53 @@ test('currency conversion preserves original amount with zero repeated-switch dr
 });
 
 test('calculateGPA supports both 4.0 standard and 5.0 inverted scales', () => {
-  const seed = createStarterOsWorkspace('test', '2026-12-20');
-  const gpa4 = calculateGPA(seed.courses, '4.0');
+  const sampleCourses = [
+    {
+      id: 'c1',
+      ownerId: 'test',
+      code: 'CS 301',
+      name: 'Algorithms',
+      instructor: 'Dr. Lin',
+      schedule: 'Mon / Wed',
+      credits: 4,
+      gradePoints: 4.0,
+      letterGrade: 'A',
+      semester: 'Spring 2027',
+    },
+    {
+      id: 'c2',
+      ownerId: 'test',
+      code: 'DES 214',
+      name: 'Information Architecture',
+      instructor: 'Prof. Okafor',
+      schedule: 'Tue / Thu',
+      credits: 3,
+      gradePoints: 3.7,
+      letterGrade: 'A-',
+      semester: 'Spring 2027',
+    },
+    {
+      id: 'c3',
+      ownerId: 'test',
+      code: 'STAT 210',
+      name: 'Probability',
+      instructor: 'Dr. Patel',
+      schedule: 'Fri',
+      credits: 3,
+      gradePoints: 3.5,
+      letterGrade: 'B+',
+      semester: 'Spring 2027',
+    },
+  ];
+  const gpa4 = calculateGPA(sampleCourses, '4.0');
   assert.equal(gpa4.totalCredits, 10);
   assert.equal(gpa4.gpa, 3.76);
   assert.equal(gpa4.standingLabel, "Dean's List");
 
   const lowInverted = calculateGPA(
     [
-      { ...seed.courses[0], credits: 3, gradePoints: 1.25 },
-      { ...seed.courses[1], credits: 3, gradePoints: 1.5 },
+      { ...sampleCourses[0], credits: 3, gradePoints: 1.25 },
+      { ...sampleCourses[1], credits: 3, gradePoints: 1.5 },
     ],
     '5.0_ph'
   );

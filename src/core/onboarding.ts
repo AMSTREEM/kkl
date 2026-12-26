@@ -1279,10 +1279,10 @@ export const QUICK_SETUP_AREA_OPTIONS: QuickSetupAreaOption[] = [
 ];
 
 export const FOCUS_SUGGESTION_CHIPS: string[] = [
-  'Ship my v1 launch',
-  'Hit 4 gym sessions weekly',
-  'Protect 2h deep work mornings',
-  'Publish weekly build log',
+  'Ship my v1 product launch',
+  'Land 2 new retainer clients',
+  'Protect 2h deep build mornings',
+  'Publish weekly build log & outreach',
 ];
 
 export interface TinyHabitOption {
@@ -1300,6 +1300,78 @@ export const TINY_HABIT_OPTIONS: TinyHabitOption[] = [
   { id: 'read', label: 'Read two pages', cue: 'Before going to sleep' },
 ];
 
+export type BuilderIdentityTier = 'aspiring_builder' | 'active_builder' | 'self_improver';
+export type DailyTimeBudgetId = '30m' | '90m' | '3h_plus';
+
+export const BUILDER_IDENTITY_OPTIONS: Array<{
+  id: BuilderIdentityTier;
+  label: string;
+  description: string;
+  defaultOccupation: OccupationSituationId;
+  defaultAreas: QuickSetupAreaCardId[];
+}> = [
+  {
+    id: 'aspiring_builder',
+    label: 'Aspiring Builder',
+    description: 'Starting a business, product, or project — building real discipline and execution.',
+    defaultOccupation: 'side_builder',
+    defaultAreas: ['work_goals', 'daily_habits', 'create_ideas'],
+  },
+  {
+    id: 'active_builder',
+    label: 'Solopreneur & Freelancer',
+    description: 'Already working for yourself — juggling clients, projects, income, and life.',
+    defaultOccupation: 'entrepreneur',
+    defaultAreas: ['work_goals', 'crm_clients', 'daily_habits'],
+  },
+  {
+    id: 'self_improver',
+    label: 'Personal & Study Mode',
+    description: 'Optional discipline, gym splits, habits, and optional study tracking.',
+    defaultOccupation: 'professional',
+    defaultAreas: ['daily_habits', 'health_energy', 'work_goals'],
+  },
+];
+
+export const DAILY_TIME_BUDGET_OPTIONS: Array<{
+  id: DailyTimeBudgetId;
+  label: string;
+  hint: string;
+  taskCap: number;
+  blockMinutes: number;
+}> = [
+  { id: '30m', label: '30 min', hint: '1 non-negotiable today', taskCap: 1, blockMinutes: 30 },
+  { id: '90m', label: '90 min', hint: '2 focused tasks + 45m sprint', taskCap: 2, blockMinutes: 45 },
+  { id: '3h_plus', label: '3h+', hint: '5 priorities + 60m deep block', taskCap: 5, blockMinutes: 60 },
+];
+
+export const ONBOARDING_OBSTACLE_OPTIONS: Array<{
+  id: BottleneckId;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: 'forgetting',
+    label: 'Ideas stuck in drafts',
+    description: 'Big ambition, scattered notes, and not enough shipped milestones.',
+  },
+  {
+    id: 'low_energy',
+    label: 'Restarting from zero',
+    description: 'Strong streaks collapse once client crunches or heavy weeks hit.',
+  },
+  {
+    id: 'overwhelm',
+    label: 'Overwhelmed by long lists',
+    description: 'Opening 4 apps and 30 tasks kills momentum before you start.',
+  },
+  {
+    id: 'shifting_schedule',
+    label: 'Work colliding with health',
+    description: 'Deadlines keep swallowing gym splits, sleep, and personal growth.',
+  },
+];
+
 export function buildLifeProfileFromQuickSetup(
   selectedCardIds: QuickSetupAreaCardId[],
   existing?: UserLifeProfile,
@@ -1307,10 +1379,14 @@ export function buildLifeProfileFromQuickSetup(
   options?: {
     energyWindow?: EnergyWindowId;
     bottleneck?: BottleneckId;
+    identityTier?: BuilderIdentityTier;
+    identityTiers?: BuilderIdentityTier[];
+    dailyBudget?: DailyTimeBudgetId;
   }
 ): {
   userLifeProfile: UserLifeProfile;
   enabledCapabilities: EnvironmentConfig['enabledCapabilities'];
+  pace: 'simple' | 'full';
 } {
   const safeCards: QuickSetupAreaCardId[] =
     selectedCardIds.length > 0 ? selectedCardIds : ['work_goals', 'daily_habits'];
@@ -1332,7 +1408,39 @@ export function buildLifeProfileFromQuickSetup(
   // Always keep habits available if user selected Health & Energy so Today's habit loop works smoothly
   if (capSet.has('health')) capSet.add('habits');
 
-  const resolvedOccupation = occupation ?? existing?.occupation;
+  const tiers: BuilderIdentityTier[] = Array.from(
+    new Set([
+      ...(options?.identityTiers ?? []),
+      ...(options?.identityTier ? [options.identityTier] : []),
+    ])
+  );
+  const primaryTier =
+    tiers.includes('active_builder')
+      ? 'active_builder'
+      : tiers.includes('aspiring_builder')
+      ? 'aspiring_builder'
+      : tiers[0];
+
+  const resolvedOccupation =
+    occupation ??
+    (primaryTier
+      ? BUILDER_IDENTITY_OPTIONS.find((o) => o.id === primaryTier)?.defaultOccupation
+      : undefined) ??
+    existing?.occupation;
+
+  for (const tier of tiers) {
+    if (tier === 'active_builder') {
+      capSet.add('agency');
+      capSet.add('contacts');
+      capSet.add('habits');
+    } else if (tier === 'self_improver') {
+      capSet.add('habits');
+      capSet.add('health');
+    } else if (tier === 'aspiring_builder') {
+      capSet.add('habits');
+    }
+  }
+
   if (resolvedOccupation === 'entrepreneur' || resolvedOccupation === 'freelancer') {
     capSet.add('agency');
   } else if (resolvedOccupation === 'side_builder') {
@@ -1346,6 +1454,9 @@ export function buildLifeProfileFromQuickSetup(
   const resolvedBottleneck: BottleneckId =
     options?.bottleneck ?? existing?.bottleneck ?? 'overwhelm';
   const existingCheckIns = existing?.rhythm?.checkInMoments ?? [];
+
+  const pace: 'simple' | 'full' =
+    tiers.includes('active_builder') || options?.dailyBudget === '3h_plus' ? 'full' : 'simple';
 
   const userLifeProfile: UserLifeProfile = {
     ...(resolvedOccupation ? { occupation: resolvedOccupation } : {}),
@@ -1365,6 +1476,130 @@ export function buildLifeProfileFromQuickSetup(
   return {
     userLifeProfile,
     enabledCapabilities: Array.from(capSet),
+    pace,
+  };
+}
+
+export interface PersonalizedLaunchSeed {
+  project: {
+    title: string;
+    purpose: string;
+    successCriteria: string;
+    domain: 'life' | 'agency' | 'student';
+    quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4';
+    actionSteps: string[];
+    dueDate: string;
+  };
+  tasks: Array<{
+    title: string;
+    priority: 'now' | 'high' | 'normal';
+    domain: 'life' | 'agency' | 'student';
+    dueDate: string;
+  }>;
+  focusBlock: {
+    title: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+    domain: 'life' | 'agency' | 'student';
+  };
+}
+
+export function buildPersonalizedLaunchSeed(params: {
+  focusGoal: string;
+  identityTier?: BuilderIdentityTier;
+  identityTiers?: BuilderIdentityTier[];
+  dailyBudget?: DailyTimeBudgetId;
+  energyWindow?: EnergyWindowId;
+  todayIso: string;
+}): PersonalizedLaunchSeed | null {
+  const cleanGoal = params.focusGoal.trim().replace(/\s+/g, ' ').slice(0, 120);
+  if (!cleanGoal) return null;
+
+  const tiers = new Set([
+    ...(params.identityTiers ?? []),
+    ...(params.identityTier ? [params.identityTier] : []),
+  ]);
+  const domain: 'life' | 'agency' | 'student' =
+    tiers.has('active_builder') ? 'agency' : 'life';
+  const budgetMeta =
+    DAILY_TIME_BUDGET_OPTIONS.find((b) => b.id === params.dailyBudget) ??
+    DAILY_TIME_BUDGET_OPTIONS[1];
+
+  const month = Number(params.todayIso.slice(5, 7)) || 1;
+  const quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4' =
+    month <= 3 ? 'Q1' : month <= 6 ? 'Q2' : month <= 9 ? 'Q3' : 'Q4';
+
+  const startTime =
+    params.energyWindow === 'afternoon'
+      ? '13:30'
+      : params.energyWindow === 'late_night'
+      ? '20:30'
+      : '08:30';
+  const [sh, sm] = startTime.split(':').map(Number);
+  const endTotal = sh * 60 + sm + budgetMeta.blockMinutes;
+  const endTime = `${String(Math.floor(endTotal / 60)).padStart(2, '0')}:${String(endTotal % 60).padStart(2, '0')}`;
+
+  const [y, m, d] = params.todayIso.split('-').map(Number);
+  const dueDt = new Date(y || 2026, (m || 1) - 1, (d || 1) + 14);
+  const dueDate = `${dueDt.getFullYear()}-${String(dueDt.getMonth() + 1).padStart(2, '0')}-${String(dueDt.getDate()).padStart(2, '0')}`;
+
+  const allTasks: PersonalizedLaunchSeed['tasks'] = [
+    {
+      title: cleanGoal,
+      priority: 'now',
+      domain,
+      dueDate: params.todayIso,
+    },
+    {
+      title: `Define first shippable milestone for ${cleanGoal}`,
+      priority: 'high',
+      domain,
+      dueDate: params.todayIso,
+    },
+    {
+      title: `Lock 1 outreach or distribution step for ${cleanGoal}`,
+      priority: 'high',
+      domain,
+      dueDate: params.todayIso,
+    },
+    {
+      title: `Clear top bottleneck blocking ${cleanGoal}`,
+      priority: 'normal',
+      domain,
+      dueDate: params.todayIso,
+    },
+    {
+      title: `Log 5-minute progress note on ${cleanGoal}`,
+      priority: 'normal',
+      domain,
+      dueDate: params.todayIso,
+    },
+  ];
+
+  return {
+    project: {
+      title: cleanGoal,
+      purpose: `Primary 30-day focus configured during workspace setup.`,
+      successCriteria: 'First milestone shipped cleanly.',
+      domain,
+      quarter,
+      actionSteps: [
+        `Define clear finish line for ${cleanGoal}`,
+        `Complete first deep work sprint`,
+        `Ship milestone & log distribution follow-up`,
+        `Review progress in Weekly Review`,
+      ],
+      dueDate,
+    },
+    tasks: allTasks.slice(0, budgetMeta.taskCap),
+    focusBlock: {
+      title: `Focus: ${cleanGoal}`,
+      date: params.todayIso,
+      startTime,
+      endTime,
+      domain,
+    },
   };
 }
 

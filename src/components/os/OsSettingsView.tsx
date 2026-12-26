@@ -6,6 +6,8 @@ import {
   Bell,
   CalendarDays,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Compass,
   Download,
   LogIn,
@@ -39,12 +41,15 @@ import {
   ThemeMode,
   UserProfileData,
   VaultEntry,
+  WorkspaceTrackId,
 } from '../../types/os';
 import {
   CAPABILITY_CATALOG,
   isCapabilityEnabled,
   OVERVIEW_SECTION_CATALOG,
 } from '../../core/environment';
+import { OPTIONAL_LIFE_FOCUS_TAGS } from '../../core/lifeProfile';
+import { resolveWorkspaceTrack, WORKSPACE_TRACK_PRESETS } from '../../core/workspaceTrack';
 import { SUPPORTED_CURRENCIES, toLocalIsoDate } from '../../core/osEngine';
 import {
   ImportValidationResult,
@@ -53,6 +58,10 @@ import {
 } from '../../core/safeImport';
 import { FEEDBACK_TONE_OPTIONS } from '../../core/feedback';
 import { buildIcsCalendar, downloadIcsFile } from '../../core/calendarSync';
+import {
+  buildCsvWorkspaceExport,
+  buildMarkdownWorkspaceExport,
+} from '../../core/workspaceExport';
 import {
   dispatchMorningNudge,
   getNotificationPermissionState,
@@ -70,7 +79,13 @@ import {
   updateBackgroundPushSchedule,
 } from '../../lib/pushNotifications';
 import type { BillingConfigResponse, BillingStatusResponse } from '../../lib/billingClient';
-import { resolveSubscriptionLifecycle } from '../../core/billingPlans';
+import {
+  BillingInterval,
+  BillingPaymentRail,
+  formatCohortDeadlineShort,
+  PaidBillingPlanId,
+  resolveSubscriptionLifecycle,
+} from '../../core/billingPlans';
 import { PendingSyncBanner } from './LoadingAndEmptyStates';
 import { PWAInstallButton } from './PwaControls';
 import { SlidingPillTabs, SpotlightCard, SpringProgressBar } from '../MotionPrimitives';
@@ -131,12 +146,21 @@ interface OsSettingsViewProps {
   billingConfig?: BillingConfigResponse | null;
   billingStatus?: BillingStatusResponse;
   onOpenBilling?: () => void;
+  onInstantUpgrade?: (opts: {
+    planId: PaidBillingPlanId;
+    interval: BillingInterval;
+    rail?: BillingPaymentRail;
+  }) => void;
+  upgradingPlanId?: PaidBillingPlanId | null;
+  onToggleOptionalLifeTag?: (tagId: 'faith' | 'family') => void;
   googleConnected?: boolean;
   googleNeedsReconnect?: boolean;
   syncingGoogle?: boolean;
   lastGoogleSyncAt?: string | null;
   onConnectGoogleCalendar?: () => Promise<void>;
   onSyncGoogleCalendar?: () => void;
+  workspaceTrack?: WorkspaceTrackId;
+  onSwitchWorkspaceTrack?: (track: WorkspaceTrackId) => void | Promise<void>;
 }
 
 const MODULE_META: { id: OptionalModuleId; label: string; desc: string }[] = [
@@ -187,12 +211,17 @@ export function OsSettingsView({
   billingConfig,
   billingStatus,
   onOpenBilling,
+  onInstantUpgrade,
+  upgradingPlanId = null,
+  onToggleOptionalLifeTag,
   googleConnected = false,
   googleNeedsReconnect = false,
   syncingGoogle = false,
   lastGoogleSyncAt = null,
   onConnectGoogleCalendar,
   onSyncGoogleCalendar,
+  workspaceTrack: workspaceTrackProp,
+  onSwitchWorkspaceTrack,
 }: OsSettingsViewProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [validation, setValidation] = useState<ImportValidationResult | null>(null);
@@ -215,7 +244,13 @@ export function OsSettingsView({
   );
   const [pushState, setPushState] = useState<BackgroundPushState | null>(null);
   const [pushBusy, setPushBusy] = useState(false);
+  const [addOnsOpen, setAddOnsOpen] = useState(false);
   const hasProAccess = billingStatus ? billingStatus.hasProAccess : mode !== 'cloud';
+  const activeWorkspaceTrack =
+    workspaceTrackProp ?? resolveWorkspaceTrack(environmentConfig?.userLifeProfile);
+  const academicsEnabled = environmentConfig
+    ? isCapabilityEnabled(environmentConfig, 'academics')
+    : profile.enabledModules.includes('academics');
 
   useEffect(() => {
     let active = true;
@@ -350,6 +385,52 @@ export function OsSettingsView({
     URL.revokeObjectURL(url);
   };
 
+  const handleExportMarkdown = () => {
+    const todayIso = toLocalIsoDate();
+    const md = buildMarkdownWorkspaceExport({
+      exportedAtIso: new Date().toISOString(),
+      profile,
+      projects,
+      tasks,
+      habits,
+      vault,
+      clients,
+      events,
+      courses,
+    });
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `forma-workspace-${todayIso}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onShowToast?.('Exported Markdown (.md) archive.', 'positive');
+  };
+
+  const handleExportCsv = () => {
+    const todayIso = toLocalIsoDate();
+    const csv = buildCsvWorkspaceExport({
+      exportedAtIso: new Date().toISOString(),
+      profile,
+      projects,
+      tasks,
+      habits,
+      vault,
+      clients,
+      events,
+      courses,
+    });
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `forma-workspace-${todayIso}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onShowToast?.('Exported CSV (.csv) spreadsheet bundle.', 'positive');
+  };
+
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -414,10 +495,11 @@ export function OsSettingsView({
       </SpotlightCard>
 
       {/* Membership & Plan */}
-      {onOpenBilling && (() => {
+      {(onOpenBilling || onInstantUpgrade) && (() => {
         const lifecycle = billingStatus
           ? resolveSubscriptionLifecycle({
               isPro: billingStatus.isPro,
+              planTier: billingStatus.planTier,
               trialActive: billingStatus.trialActive,
               trialDaysRemaining: billingStatus.trialDaysRemaining,
               trialEndsAt: billingStatus.trialEndsAt,
@@ -429,6 +511,16 @@ export function OsSettingsView({
               aiRemaining: billingStatus.aiUsage?.remaining,
             })
           : null;
+        const cohort = billingConfig?.cohort;
+        const deadlineLabel = formatCohortDeadlineShort(cohort?.deadlineIso);
+        const cohortNotice = cohort
+          ? cohort.isOpen
+            ? `${cohort.batchLabel}: ${cohort.remainingSeats} / ${cohort.maxSeats} seats left at $${cohort.activeProMonthlyUsd}/mo${
+                deadlineLabel ? ` before ${deadlineLabel}` : ''
+              }`
+            : `${cohort.batchLabel} closed — standard rate $${cohort.activeProMonthlyUsd}/mo`
+          : null;
+
         return (
           <SpotlightCard className="rounded-[26px] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="min-w-0">
@@ -458,25 +550,46 @@ export function OsSettingsView({
                         ? ` Monthly AI: ${billingStatus.aiUsage.used}/${billingStatus.aiUsage.limit} used.`
                         : ''
                     }`
-                  : billingConfig?.stripeConfigured
-                  ? 'Upgrade to FORMA Pro ($2/mo or $19.99/yr) to unlock all 8 Intelligence Engines, 250 monthly runs, Google Calendar sync, and background push.'
-                  : 'Core workspace plus limited Personal AI (12 runs/mo) stays free forever. FORMA Pro ($2/mo or $19.99/yr) unlocks all 8 Intelligence Engines, Google Calendar sync, and background push.'}
+                  : 'Free OS stays unlimited forever. Pro ($6.49/mo · $59/yr) unlocks Auto-Recalibrate, Focus Shield & Calendar sync. Operator ($14.09/mo) adds Chief of Staff & 90-day forecasts.'}
               </p>
+              {cohortNotice && !billingStatus?.isPro && (
+                <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.1em] text-ink-muted tabular-nums">
+                  {cohortNotice}
+                </p>
+              )}
             </div>
-            <Button
-              variant={billingStatus?.isPro ? 'outline' : 'default'}
-              onClick={onOpenBilling}
-              className="shrink-0 min-h-[42px]"
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              {lifecycle?.requiresPaymentRecovery
-                ? 'Update Payment Method'
-                : billingStatus?.isPro
-                ? 'Manage Billing'
-                : lifecycle?.state === 'canceled'
-                ? 'Resubscribe to Pro'
-                : 'Upgrade to FORMA Pro'}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {!billingStatus?.isPro && onInstantUpgrade ? (
+                <Button
+                  disabled={Boolean(upgradingPlanId)}
+                  onClick={() => onInstantUpgrade({ planId: 'pro', interval: 'monthly' })}
+                  className="min-h-[42px]"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  {upgradingPlanId === 'pro'
+                    ? 'Opening checkout…'
+                    : `Start Pro · $${cohort?.activeProMonthlyUsd ?? 6.49}/mo`}
+                </Button>
+              ) : null}
+              {onOpenBilling && (
+                <Button
+                  variant={billingStatus?.isPro || !onInstantUpgrade ? (billingStatus?.isPro ? 'outline' : 'default') : 'outline'}
+                  onClick={onOpenBilling}
+                  className="min-h-[42px]"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  {lifecycle?.requiresPaymentRecovery
+                    ? 'Update Payment Method'
+                    : billingStatus?.isPro
+                    ? 'Manage Billing'
+                    : onInstantUpgrade
+                    ? 'Compare tiers & rails'
+                    : lifecycle?.state === 'canceled'
+                    ? 'Resubscribe to Pro'
+                    : 'Upgrade to FORMA Pro'}
+                </Button>
+              )}
+            </div>
           </SpotlightCard>
         );
       })()}
@@ -487,10 +600,10 @@ export function OsSettingsView({
           <div>
             <p className="text-xs font-medium text-ink-muted">Device, Calendar &amp; Push</p>
             <h2 className="mt-0.5 font-display text-lg font-semibold text-ink">
-              Install App, Google Calendar Sync &amp; Background Briefings
+              App Install, Calendar Sync &amp; Briefings
             </h2>
             <p className="text-xs text-ink-secondary mt-0.5">
-              Install FORMA offline, sync two-way with Google Calendar, or schedule morning device push briefings.
+              Offline PWA, two-way Google Calendar sync, and morning push.
             </p>
           </div>
           <div className="shrink-0">
@@ -519,10 +632,10 @@ export function OsSettingsView({
               <p className="text-xs text-ink-muted mt-1 leading-relaxed">
                 {mode === 'cloud'
                   ? !hasProAccess
-                    ? `Live two-way Google Calendar sync requires FORMA Pro ($2/mo or $19.99/yr). Exporting ${events.length} event(s) as .ics stays free.`
+                    ? `Two-way Google Calendar sync requires Pro ($6.49/mo · $59/yr). .ics export (${events.length} events) stays free.`
                     : lastGoogleSyncAt
-                    ? `Pull remote events and push FORMA blocks with diff confirmation before writes (last synced ${lastGoogleSyncAt}).`
-                    : 'Pull remote events and push FORMA blocks with explicit confirmation before any write.'
+                    ? `Two-way sync ready (last synced ${lastGoogleSyncAt}).`
+                    : 'Pull events and push FORMA blocks with diff preview.'
                   : `Sign in with Google to run live two-way Calendar sync, or export ${events.length} event(s) as .ics anytime.`}
               </p>
             </div>
@@ -585,7 +698,7 @@ export function OsSettingsView({
             </div>
 
             <p className="text-xs text-ink-muted leading-relaxed">
-              Receive a daily morning clarity briefing after your chosen time — inside FORMA and via background Web Push on installed browsers.
+              Daily morning clarity briefing inside FORMA and via Web Push.
             </p>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -696,14 +809,14 @@ export function OsSettingsView({
               <p className="text-xs font-medium text-ink-muted">Setup &amp; Guidance</p>
               <h2 className="font-display text-lg font-semibold text-ink">Quick Setup &amp; Architect</h2>
               <p className="text-xs text-ink-secondary">
-                Re-run the 3-step setup anytime, or open the full Environment Architect for deeper customization.
+                Re-run the 3-question setup anytime, or open the Environment Architect for deeper customization.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               {onOpenTour && (
                 <Button variant="outline" size="sm" onClick={onOpenTour} className="min-h-[40px]">
                   <Compass className="w-3.5 h-3.5" />
-                  3-Step Setup
+                  3-Question Setup
                 </Button>
               )}
               {onOpenArchitect && (
@@ -714,7 +827,7 @@ export function OsSettingsView({
               )}
               {onOpenGuide && (
                 <Button variant="ghost" size="sm" onClick={onOpenGuide} className="min-h-[40px]">
-                  Shortcuts
+                  How It Works &amp; Shortcuts
                 </Button>
               )}
             </div>
@@ -811,7 +924,9 @@ export function OsSettingsView({
         </SpotlightCard>
 
         <SpotlightCard className="rounded-[26px] p-5 sm:p-6 space-y-5 h-full">
-          <h2 className="font-display text-lg font-semibold text-ink">Currency &amp; Grading</h2>
+          <h2 className="font-display text-lg font-semibold text-ink">
+            {academicsEnabled ? 'Currency & Grading' : 'Display Currency'}
+          </h2>
           <div>
             <label htmlFor="currency-select" className="text-xs text-ink-muted block mb-2">
               Display Currency (preserves original amounts to avoid rounding drift)
@@ -828,30 +943,79 @@ export function OsSettingsView({
               }))}
             />
           </div>
-          <div>
-            <p className="text-xs text-ink-muted mb-2">GPA Calculation Scale</p>
-            <SlidingPillTabs
-              layoutId="forma-settings-gpa-pill"
-              size="sm"
-              className="bg-canvas"
-              value={profile.gpaScale}
-              onChange={onSetGpaScale}
-              options={[
-                { id: '4.0', label: '4.0 Standard' },
-                { id: '5.0_ph', label: '5.0 Inverted' },
-              ]}
-            />
-          </div>
+          {academicsEnabled && (
+            <div>
+              <p className="text-xs text-ink-muted mb-2">GPA Calculation Scale</p>
+              <SlidingPillTabs
+                layoutId="forma-settings-gpa-pill"
+                size="sm"
+                className="bg-canvas"
+                value={profile.gpaScale}
+                onChange={onSetGpaScale}
+                options={[
+                  { id: '4.0', label: '4.0 Standard' },
+                  { id: '5.0_ph', label: '5.0 Inverted' },
+                ]}
+              />
+            </div>
+          )}
         </SpotlightCard>
       </div>
 
-      {/* Personal Environment: Capabilities, Overview Sections & AI Architect (Never deletes records!) */}
+      {/* Personal Environment: Workspace Mode, Core Capabilities & Optional Add-Ons (Never deletes records!) */}
       <SpotlightCard className="rounded-[26px] p-5 sm:p-6 space-y-6">
+        {onSwitchWorkspaceTrack && (
+          <div className="pb-5 border-b border-rule space-y-3">
+            <div>
+              <p className="text-xs font-medium text-ink-muted">Workspace Mode</p>
+              <h2 className="mt-0.5 font-display text-lg font-semibold text-ink">
+                Switch between Aspiring Builder &amp; Solopreneur
+              </h2>
+              <p className="text-xs text-ink-muted mt-1 max-w-2xl">
+                Switching reorganizes your navigation bar, Today dashboard strips, and module defaults without deleting any saved tasks, projects, clients, money logs, or notes.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {(['aspiring_builder', 'solopreneur'] as WorkspaceTrackId[]).map((trackId) => {
+                const preset = WORKSPACE_TRACK_PRESETS[trackId];
+                const selected = activeWorkspaceTrack === trackId;
+                return (
+                  <button
+                    key={trackId}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => {
+                      if (!selected) void onSwitchWorkspaceTrack(trackId);
+                    }}
+                    className={cn(
+                      'rounded-2xl border p-4 text-left transition-colors cursor-pointer space-y-1.5',
+                      selected
+                        ? 'bg-accent text-accent-ink border-accent'
+                        : 'bg-canvas text-ink border-rule hover:border-rule-strong'
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold">{preset.label}</span>
+                      <span className="font-mono text-[10px] uppercase tracking-wider opacity-85 shrink-0">
+                        {selected ? 'Active' : 'Switch'}
+                      </span>
+                    </div>
+                    <p className={cn('text-[11px] font-medium', selected ? 'opacity-80' : 'text-ink-secondary')}>
+                      {preset.tagline}
+                    </p>
+                    <p className={cn('text-xs leading-relaxed', selected ? 'opacity-80' : 'text-ink-muted')}>
+                      {preset.description}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
           <div>
-            <p className="text-xs font-medium text-ink-muted">
-              Modules
-            </p>
+            <p className="text-xs font-medium text-ink-muted">Modules</p>
             <h2 className="mt-0.5 font-display text-lg font-semibold text-ink">
               Show or hide workspace modules
             </h2>
@@ -869,8 +1033,8 @@ export function OsSettingsView({
 
         {environmentConfig && onToggleCapability ? (
           <>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {CAPABILITY_CATALOG.filter((c) => c.packGroup === 'core').map((cap) => {
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {CAPABILITY_CATALOG.filter((c) => c.packGroup === 'core' && c.id !== 'health').map((cap) => {
                 const enabled = isCapabilityEnabled(environmentConfig, cap.id);
                 return (
                   <button
@@ -901,16 +1065,16 @@ export function OsSettingsView({
               })}
             </div>
 
-            {/* Business, Finance & Study Modules — equal first-class capabilities */}
+            {/* Solo Operator Modules (Clients & Money) */}
             <div className="pt-4 border-t border-rule space-y-3">
               <div>
-                <p className="text-xs font-semibold text-ink">Business, Finance &amp; Study Modules</p>
+                <p className="text-xs font-semibold text-ink">Client &amp; Cashflow Modules</p>
                 <p className="text-[11px] text-ink-muted mt-0.5">
-                  Enable Agency Client CRM, Personal Finance Ledger, or Academics alongside your routines anytime.
+                  Enable Agency Client CRM and Personal Finance Ledger when you are managing clients or independent revenue.
                 </p>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {CAPABILITY_CATALOG.filter((c) => c.packGroup === 'advanced').map((cap) => {
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {CAPABILITY_CATALOG.filter((c) => c.id === 'agency' || c.id === 'finance').map((cap) => {
                   const enabled = isCapabilityEnabled(environmentConfig, cap.id);
                   return (
                     <button
@@ -1030,17 +1194,105 @@ export function OsSettingsView({
                 </div>
               </div>
             )}
+
+            {/* Collapsed-by-default Optional Modules & Add-Ons (Gym & Training, Academics, Family & Community, Faith) */}
+            <div className="pt-4 border-t border-rule">
+              <button
+                type="button"
+                aria-expanded={addOnsOpen}
+                onClick={() => setAddOnsOpen((v) => !v)}
+                className="w-full flex items-center justify-between gap-3 py-1 text-left cursor-pointer group"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-ink group-hover:underline">
+                    Optional Modules &amp; Add-Ons
+                  </p>
+                  <p className="text-[11px] text-ink-muted mt-0.5">
+                    Gym &amp; Training, Academics (GPA/Exams), Family &amp; Community, and Faith routines — hidden by default so launch stays focused. Turning anything off never deletes saved records.
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-ink-muted shrink-0">
+                  {addOnsOpen ? 'Hide' : 'Show'}
+                  {addOnsOpen ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </span>
+              </button>
+
+              {addOnsOpen && (
+                <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {CAPABILITY_CATALOG.filter((c) => c.id === 'health' || c.id === 'academics').map((cap) => {
+                    const enabled = isCapabilityEnabled(environmentConfig, cap.id);
+                    return (
+                      <button
+                        key={cap.id}
+                        type="button"
+                        onClick={() => onToggleCapability(cap.id)}
+                        className={cn(
+                          'rounded-2xl border p-4 text-left transition-colors cursor-pointer min-h-[96px]',
+                          enabled
+                            ? 'bg-accent text-accent-ink border-accent'
+                            : 'bg-canvas text-ink border-rule hover:border-rule-strong'
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold">{cap.label}</span>
+                          <span className="text-[11px] font-medium shrink-0 opacity-85">
+                            {enabled ? 'Included' : 'Off'}
+                          </span>
+                        </div>
+                        <p className={cn('text-xs mt-1.5 leading-relaxed', enabled ? 'opacity-85' : 'text-ink-muted')}>
+                          {cap.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+
+                  {onToggleOptionalLifeTag &&
+                    OPTIONAL_LIFE_FOCUS_TAGS.map((tag) => {
+                      const enabled = Boolean(
+                        environmentConfig.userLifeProfile?.focusTags?.includes(tag.id)
+                      );
+                      return (
+                        <button
+                          key={tag.id}
+                          type="button"
+                          onClick={() => onToggleOptionalLifeTag(tag.id as 'faith' | 'family')}
+                          className={cn(
+                            'rounded-2xl border p-4 text-left transition-colors cursor-pointer min-h-[96px]',
+                            enabled
+                              ? 'bg-accent text-accent-ink border-accent'
+                              : 'bg-canvas text-ink border-rule hover:border-rule-strong'
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold">{tag.label}</span>
+                            <span className="text-[11px] font-medium shrink-0 opacity-85">
+                              {enabled ? 'Included' : 'Off'}
+                            </span>
+                          </div>
+                          <p className={cn('text-xs mt-1.5 leading-relaxed', enabled ? 'opacity-85' : 'text-ink-muted')}>
+                            {tag.description}
+                          </p>
+                        </button>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
           </>
         ) : (
           <div className="space-y-3">
             <div>
-              <p className="text-xs font-semibold text-ink">Business, Finance &amp; Study Modules</p>
+              <p className="text-xs font-semibold text-ink">Client &amp; Cashflow Modules</p>
               <p className="text-[11px] text-ink-muted mt-0.5">
-                Enable Agency Client CRM, Personal Finance Ledger, or Academics anytime.
+                Enable Agency Client CRM or Personal Finance Ledger anytime.
               </p>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {MODULE_META.map((mod) => {
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {MODULE_META.filter((m) => m.id !== 'academics').map((mod) => {
                 const enabled = profile.enabledModules.includes(mod.id);
                 return (
                   <button
@@ -1063,6 +1315,46 @@ export function OsSettingsView({
                 );
               })}
             </div>
+            <div className="pt-3 border-t border-rule">
+              <button
+                type="button"
+                aria-expanded={addOnsOpen}
+                onClick={() => setAddOnsOpen((v) => !v)}
+                className="w-full flex items-center justify-between gap-3 py-1 text-left cursor-pointer"
+              >
+                <span className="text-xs font-semibold text-ink">Optional Add-Ons (Academics)</span>
+                <span className="inline-flex items-center gap-1 text-xs text-ink-muted">
+                  {addOnsOpen ? 'Hide' : 'Show'}
+                  {addOnsOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </span>
+              </button>
+              {addOnsOpen && (
+                <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {MODULE_META.filter((m) => m.id === 'academics').map((mod) => {
+                    const enabled = profile.enabledModules.includes(mod.id);
+                    return (
+                      <button
+                        key={mod.id}
+                        type="button"
+                        onClick={() => onToggleModule(mod.id)}
+                        className={cn(
+                          'rounded-2xl border p-4 text-left transition-colors cursor-pointer',
+                          enabled
+                            ? 'bg-accent text-accent-ink border-accent'
+                            : 'bg-canvas text-ink border-rule hover:border-rule-strong'
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold">{mod.label}</span>
+                          <span className="text-[11px] font-medium opacity-85">{enabled ? 'Included' : 'Off'}</span>
+                        </div>
+                        <p className={cn('text-xs mt-1', enabled ? 'opacity-80' : 'text-ink-muted')}>{mod.desc}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </SpotlightCard>
@@ -1077,6 +1369,14 @@ export function OsSettingsView({
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={handleExportMarkdown}>
+              <Download className="w-3.5 h-3.5" />
+              Export Markdown (.md)
+            </Button>
+            <Button variant="outline" onClick={handleExportCsv}>
+              <Download className="w-3.5 h-3.5" />
+              Export CSV (.csv)
+            </Button>
             <Button variant="outline" onClick={handleExport}>
               <Download className="w-3.5 h-3.5" />
               Export JSON
@@ -1092,6 +1392,18 @@ export function OsSettingsView({
               onChange={(e) => void handleFileSelected(e)}
               className="hidden"
             />
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-rule bg-canvas p-4 flex items-start gap-3">
+          <ShieldCheck className="w-4 h-4 text-ink shrink-0 mt-0.5" />
+          <div className="space-y-1 text-xs">
+            <p className="font-semibold text-ink">Zero Lock-In &amp; Privacy Commitment</p>
+            <p className="text-ink-secondary leading-relaxed">
+              You own 100% of your workspace. FORMA never sells your personal data and never uses
+              your notes, tasks, or private ambitions to train public AI models. Markdown (.md),
+              CSV (.csv), JSON, and calendar (.ics) exports remain free forever on every tier.
+            </p>
           </div>
         </div>
 

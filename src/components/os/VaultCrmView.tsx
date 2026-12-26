@@ -674,7 +674,7 @@ export function VaultCrmView({
                   crmDueOnly ? 'bg-accent text-accent-ink border-accent' : 'bg-surface text-ink-secondary border-rule hover:text-ink'
                 )}
               >
-                Due / Overdue ({dueFollowUpsCount})
+                Follow-ups due ({dueFollowUpsCount})
               </button>
             </div>
 

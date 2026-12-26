@@ -726,3 +726,355 @@ export function computeRemainingSeconds(targetEndMs: number, nowMs: number = Dat
   if (!Number.isFinite(targetEndMs) || !Number.isFinite(nowMs)) return 0;
   return Math.max(0, Math.ceil((targetEndMs - nowMs) / 1000));
 }
+
+// ---------------------------------------------------------------------------
+// Engine A: Anti-Guilt Recovery & Tomorrow Recalibration
+// ---------------------------------------------------------------------------
+
+export type RecoveryEnergyLevel = 'low' | 'medium' | 'high';
+
+export interface RecalibratedPlanResult {
+  energyLevel: RecoveryEnergyLevel;
+  protectedTasks: TaskItem[];
+  deferredTasks: TaskItem[];
+  summary: string;
+  taskUpdates: Array<{ task: TaskItem; nextDueDate: string }>;
+}
+
+const ENERGY_KEEP_COUNT: Record<RecoveryEnergyLevel, number> = {
+  low: 1,
+  medium: 2,
+  high: 3,
+};
+
+/**
+ * Gently rebuilds tomorrow's plan from overdue carryover + open today tasks
+ * based on user energy level without shame or lost work.
+ */
+export function buildRecalibratedPlan(params: {
+  tasks: TaskItem[];
+  energyLevel: RecoveryEnergyLevel;
+  todayIso: string;
+  tomorrowIso?: string;
+}): RecalibratedPlanResult {
+  const { tasks, energyLevel, todayIso } = params;
+  const tomorrowIso = params.tomorrowIso || addDaysIso(todayIso, 1);
+
+  const candidates = tasks
+    .filter(
+      (t) =>
+        t.status !== 'done' &&
+        Boolean(t.dueDate) &&
+        /^\d{4}-\d{2}-\d{2}$/.test(t.dueDate) &&
+        t.dueDate <= todayIso
+    )
+    .slice()
+    .sort((a, b) => {
+      const pDiff =
+        (ROLLOVER_PRIORITY_RANK[a.priority] ?? 2) - (ROLLOVER_PRIORITY_RANK[b.priority] ?? 2);
+      if (pDiff !== 0) return pDiff;
+      return a.dueDate.localeCompare(b.dueDate);
+    });
+
+  const keepLimit = ENERGY_KEEP_COUNT[energyLevel];
+  const protectedTasks = candidates.slice(0, keepLimit);
+  const deferredTasks = candidates.slice(keepLimit);
+
+  const taskUpdates: Array<{ task: TaskItem; nextDueDate: string }> = [];
+  for (const task of protectedTasks) {
+    taskUpdates.push({ task, nextDueDate: tomorrowIso });
+  }
+  deferredTasks.forEach((task, idx) => {
+    // Spread deferred tasks calmly 3–6 days past tomorrow so the next week never spikes
+    const offsetDays = 3 + (idx % 4);
+    taskUpdates.push({ task, nextDueDate: addDaysIso(tomorrowIso, offsetDays) });
+  });
+
+  let summary = 'No carryover or due tasks needed rescheduling.';
+  if (candidates.length > 0) {
+    const keepNoun = protectedTasks.length === 1 ? 'non-negotiable' : 'priorities';
+    if (deferredTasks.length > 0) {
+      summary = `Protected ${protectedTasks.length} ${keepNoun} for tomorrow and spaced ${deferredTasks.length} ${deferredTasks.length === 1 ? 'task' : 'tasks'} across next week.`;
+    } else {
+      summary = `Protected ${protectedTasks.length} ${keepNoun} for tomorrow — clean slate.`;
+    }
+  }
+
+  return {
+    energyLevel,
+    protectedTasks,
+    deferredTasks,
+    summary,
+    taskUpdates,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Engine C: Vision-to-Action Bridge
+// ---------------------------------------------------------------------------
+
+export interface VisionActionDraft {
+  project: Omit<ProjectOrGoal, 'id' | 'ownerId'>;
+  tasks: Array<{
+    title: string;
+    priority: TaskItem['priority'];
+    dueDate: string;
+    domain: TaskItem['domain'];
+    notes: string;
+  }>;
+  focusBlock: {
+    title: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+    notes: string;
+    domain: TaskItem['domain'];
+  };
+}
+
+function inferQuarterFromIso(isoDate: string): ProjectOrGoal['quarter'] {
+  const parts = isoDate.split('-').map(Number);
+  const month = parts[1] || 1;
+  if (month <= 3) return 'Q1';
+  if (month <= 6) return 'Q2';
+  if (month <= 9) return 'Q3';
+  return 'Q4';
+}
+
+/**
+ * Deterministically turns a raw ambition or goal sentence into a structured
+ * Project with 4 milestones, up to 5 today/near-term tasks, and a 45m calendar block.
+ */
+export function buildVisionActionDraft(params: {
+  vision: string;
+  todayIso: string;
+  domain?: ProjectOrGoal['domain'];
+  focusStartTime?: string;
+}): VisionActionDraft {
+  const cleanVision = params.vision.trim().replace(/\s+/g, ' ').slice(0, 120) || 'Focused Milestone';
+  const domain = params.domain ?? 'life';
+  const todayIso = /^\d{4}-\d{2}-\d{2}$/.test(params.todayIso) ? params.todayIso : '2026-01-01';
+  const startTime = params.focusStartTime || '09:00';
+  const [sh, sm] = startTime.split(':').map(Number);
+  const totalStartMins = (Number.isFinite(sh) ? sh : 9) * 60 + (Number.isFinite(sm) ? sm : 0);
+  const totalEndMins = Math.min(23 * 60 + 45, totalStartMins + 45);
+  const endTime = `${String(Math.floor(totalEndMins / 60)).padStart(2, '0')}:${String(totalEndMins % 60).padStart(2, '0')}`;
+
+  const shortSubject = cleanVision.replace(/^(launch|build|finish|create|ship|write|start|grow|master)\s+/i, '').trim() || cleanVision;
+  const actionSteps = [
+    `Define done criteria and core scope for ${shortSubject}`,
+    `Draft or assemble the first working version of ${shortSubject}`,
+    `Review gaps, tighten quality, and test key edge cases`,
+    `Ship or publish ${cleanVision} and capture key takeaways`,
+  ];
+
+  const tasks: VisionActionDraft['tasks'] = [
+    {
+      title: `Write the 3-bullet scope & outcome for ${shortSubject}`,
+      priority: 'now',
+      dueDate: todayIso,
+      domain,
+      notes: 'Morning · Vision-to-Action non-negotiable',
+    },
+    {
+      title: `Complete the first 45-minute build sprint on ${shortSubject}`,
+      priority: 'high',
+      dueDate: todayIso,
+      domain,
+      notes: 'Morning · Deep focus sprint',
+    },
+    {
+      title: `Gather assets, links, or references needed for ${shortSubject}`,
+      priority: 'quick',
+      dueDate: todayIso,
+      domain,
+      notes: 'Afternoon · Setup win',
+    },
+    {
+      title: `Review draft progress and outline the next shipping step`,
+      priority: 'high',
+      dueDate: addDaysIso(todayIso, 1),
+      domain,
+      notes: 'Morning · Next-day momentum',
+    },
+    {
+      title: `Run final polish checklist and ship ${shortSubject}`,
+      priority: 'normal',
+      dueDate: addDaysIso(todayIso, 2),
+      domain,
+      notes: 'Afternoon · Completion step',
+    },
+  ];
+
+  return {
+    project: {
+      kind: 'project',
+      title: cleanVision,
+      purpose: `Turn "${cleanVision}" into steady daily execution.`,
+      successCriteria: `All 4 milestones complete and first milestone shipped.`,
+      domain,
+      areaId: domain === 'agency' ? 'business_agency' : domain === 'student' ? 'studies' : 'personal_dev',
+      quarter: inferQuarterFromIso(todayIso),
+      status: 'in_progress',
+      actionSteps,
+      dueDate: addDaysIso(todayIso, 14),
+    },
+    tasks,
+    focusBlock: {
+      title: `Focus Sprint: ${cleanVision}`,
+      date: todayIso,
+      startTime,
+      endTime,
+      notes: 'Protected 45-minute launch block generated from Vision-to-Action.',
+      domain,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Engine D: Whole-Life Collision Detection
+// ---------------------------------------------------------------------------
+
+export interface WholeLifeCollision {
+  id: string;
+  date: string;
+  kind: 'training_deep_work' | 'crm_schedule';
+  headline: string;
+  detail: string;
+  eventId?: string;
+  eventTitle?: string;
+  suggestedDate: string;
+  suggestedStartTime?: string;
+  suggestedEndTime?: string;
+}
+
+function parseHHMMToMinutes(hhmm?: string): number | null {
+  if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return null;
+  const [h, m] = hhmm.split(':').map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return h * 60 + m;
+}
+
+function getEventDurationMinutes(evt: { allDay?: boolean; startTime?: string; endTime?: string }): number {
+  if (evt.allDay) return 0;
+  const s = parseHHMMToMinutes(evt.startTime);
+  const e = parseHHMMToMinutes(evt.endTime);
+  if (s === null || e === null || e <= s) return 0;
+  return e - s;
+}
+
+/**
+ * Detects whole-life collisions across schedule blocks, heavy gym training days,
+ * and due CRM client/contact follow-ups within the coming 7 days.
+ */
+export function detectWholeLifeCollisions(params: {
+  events: Array<{
+    id: string;
+    title: string;
+    date: string;
+    allDay: boolean;
+    startTime: string;
+    endTime: string;
+    kind: string;
+  }>;
+  gymState: GymTrainingState | null;
+  gymEnabled?: boolean;
+  clients?: Array<{
+    id: string;
+    name: string;
+    company?: string;
+    stage: string;
+    nextActionDate: string;
+  }>;
+  contacts?: Array<{
+    id: string;
+    title: string;
+    contactFollowUpDate?: string;
+  }>;
+  todayIso: string;
+  daysWindow?: number;
+}): WholeLifeCollision[] {
+  const {
+    events,
+    gymState,
+    gymEnabled = true,
+    clients = [],
+    contacts = [],
+    todayIso,
+    daysWindow = 7,
+  } = params;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(todayIso)) return [];
+
+  const endIso = addDaysIso(todayIso, Math.max(1, daysWindow - 1));
+  const collisions: WholeLifeCollision[] = [];
+  const seenIds = new Set<string>();
+
+  for (const evt of events) {
+    if (!evt.date || evt.date < todayIso || evt.date > endIso) continue;
+    if (evt.kind === 'deadline') continue;
+    const dur = getEventDurationMinutes(evt);
+
+    // 1. Heavy gym session colliding with >= 90m timed deep-work block on the same date
+    if (gymEnabled && gymState && dur >= 90) {
+      const scheduled = getScheduledSessionForDate(gymState, evt.date);
+      const isHeavyDay =
+        !scheduled.isRest &&
+        (/leg|lower|full|heavy|squat|deadlift/i.test(scheduled.label) ||
+          (scheduled.exercises?.length ?? 0) >= 5);
+      if (isHeavyDay) {
+        const id = `collision-gym-${evt.id}`;
+        if (!seenIds.has(id)) {
+          seenIds.add(id);
+          collisions.push({
+            id,
+            date: evt.date,
+            kind: 'training_deep_work',
+            headline: `${scheduled.label} overlaps a ${Math.round(dur / 60 * 10) / 10}h deep-work block`,
+            detail: `"${evt.title}" (${evt.startTime}–${evt.endTime}) lands on your heavy ${scheduled.label} day. Consider shifting it one day forward to protect recovery.`,
+            eventId: evt.id,
+            eventTitle: evt.title,
+            suggestedDate: addDaysIso(evt.date, 1),
+            suggestedStartTime: evt.startTime,
+            suggestedEndTime: evt.endTime,
+          });
+        }
+      }
+    }
+
+    // 2. CRM follow-up due on a heavy timed-block day (>= 90m block)
+    if (dur >= 90) {
+      const dueClient = clients.find(
+        (c) => c.stage !== 'completed' && c.nextActionDate === evt.date
+      );
+      const dueContact = !dueClient
+        ? contacts.find((ct) => ct.contactFollowUpDate === evt.date)
+        : undefined;
+      if (dueClient || dueContact) {
+        const id = `collision-crm-${evt.id}`;
+        if (!seenIds.has(id)) {
+          seenIds.add(id);
+          const who = dueClient
+            ? dueClient.company
+              ? `${dueClient.name} (${dueClient.company})`
+              : dueClient.name
+            : dueContact!.title;
+          collisions.push({
+            id,
+            date: evt.date,
+            kind: 'crm_schedule',
+            headline: `Client follow-up collides with "${evt.title}"`,
+            detail: `Follow-up with ${who} is due on ${evt.date}, the same day as your ${evt.startTime}–${evt.endTime} block.`,
+            eventId: evt.id,
+            eventTitle: evt.title,
+            suggestedDate: addDaysIso(evt.date, 1),
+            suggestedStartTime: evt.startTime,
+            suggestedEndTime: evt.endTime,
+          });
+        }
+      }
+    }
+  }
+
+  return collisions.sort((a, b) => a.date.localeCompare(b.date));
+}
+

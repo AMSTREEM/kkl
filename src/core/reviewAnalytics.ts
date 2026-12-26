@@ -213,3 +213,126 @@ export function isWeekendDate(date: Date = new Date()): boolean {
   const day = date.getDay();
   return day === 0 || day === 6;
 }
+
+export interface IdentityLedgerSummary {
+  consistencyPct: number;
+  executedCount: number;
+  scheduledCount: number;
+  activeDays30d: number;
+  headline: string;
+  toneLabel: string;
+}
+
+/**
+ * Computes the 30-day Consistency Ratio across non-negotiable habits,
+ * scheduled/completed training, and due/completed tasks.
+ * Never resets to zero on a single missed day.
+ */
+export function calculateIdentityLedger(params: {
+  tasks: Array<{ status: string; dueDate: string; updatedAt?: string }>;
+  habits: HabitItem[];
+  gymLogs?: Record<string, { status?: string }>;
+  todayIso: string;
+}): IdentityLedgerSummary {
+  const { tasks, habits, gymLogs = {}, todayIso } = params;
+  const windowStartIso = addDaysIso(todayIso, -29);
+  const activeDates = new Set<string>();
+
+  let executedCount = 0;
+  let scheduledCount = 0;
+
+  // 1. Habits in trailing 30d (respect trackingStartDate so new habits don't inflate denominator)
+  const goodHabits = habits.filter((h) => h.polarity !== 'bad');
+  for (const h of goodHabits) {
+    const doneSet = new Set(
+      (h.completedDates ?? []).filter((d) => d >= windowStartIso && d <= todayIso)
+    );
+    const missedSet = new Set(
+      (h.missedDates ?? []).filter((d) => d >= windowStartIso && d <= todayIso)
+    );
+    for (const d of doneSet) {
+      activeDates.add(d);
+    }
+    const startBound =
+      h.trackingStartDate && h.trackingStartDate > windowStartIso
+        ? h.trackingStartDate
+        : windowStartIso;
+    let earliestDone = todayIso;
+    for (const d of doneSet) {
+      if (d < earliestDone) earliestDone = d;
+    }
+    const effectiveStart =
+      h.trackingStartDate && /^\d{4}-\d{2}-\d{2}$/.test(h.trackingStartDate)
+        ? startBound
+        : doneSet.size > 0
+        ? earliestDone
+        : todayIso;
+
+    let habitWindowDays = 0;
+    for (let offset = 29; offset >= 0; offset -= 1) {
+      const iso = addDaysIso(todayIso, -offset);
+      if (iso >= effectiveStart) habitWindowDays += 1;
+    }
+    const denom = Math.max(doneSet.size + missedSet.size, Math.min(30, habitWindowDays));
+    executedCount += doneSet.size;
+    scheduledCount += denom;
+  }
+
+  // 2. Tasks due or completed in trailing 30d
+  for (const t of tasks) {
+    const doneIso =
+      t.status === 'done'
+        ? t.updatedAt && t.updatedAt.length >= 10
+          ? t.updatedAt.slice(0, 10)
+          : t.dueDate
+        : '';
+    const inDueWindow = Boolean(t.dueDate) && t.dueDate >= windowStartIso && t.dueDate <= todayIso;
+    const doneInWindow = Boolean(doneIso) && doneIso >= windowStartIso && doneIso <= todayIso;
+    if (doneInWindow) {
+      executedCount += 1;
+      scheduledCount += 1;
+      activeDates.add(doneIso);
+    } else if (inDueWindow) {
+      scheduledCount += 1;
+    }
+  }
+
+  // 3. Gym logs in trailing 30d (done + intentional rest protect consistency)
+  for (const [iso, log] of Object.entries(gymLogs)) {
+    if (iso < windowStartIso || iso > todayIso || !log?.status) continue;
+    if (log.status === 'done' || log.status === 'rest') {
+      executedCount += 1;
+      scheduledCount += 1;
+      activeDates.add(iso);
+    } else if (log.status === 'missed') {
+      scheduledCount += 1;
+    }
+  }
+
+  const consistencyPct =
+    scheduledCount > 0 ? Math.min(100, Math.round((executedCount / scheduledCount) * 100)) : 0;
+
+  const headline =
+    scheduledCount > 0
+      ? `${consistencyPct}% of non-negotiables executed this month`
+      : 'Ready to record your first 30-day consistency baseline';
+
+  const toneLabel =
+    scheduledCount === 0
+      ? 'Baseline ready'
+      : consistencyPct >= 80
+      ? 'Compounding'
+      : consistencyPct >= 55
+      ? 'Steady'
+      : 'Rebuilding';
+
+  return {
+    consistencyPct,
+    executedCount,
+    scheduledCount,
+    activeDays30d: activeDates.size,
+    headline,
+    toneLabel,
+  };
+}
+

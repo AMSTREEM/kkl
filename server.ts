@@ -10,6 +10,10 @@ import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import Stripe from 'stripe';
 import * as webpush from 'web-push';
+import {
+  computeFoundingCohortSnapshot,
+  type FoundingCohortSnapshot,
+} from './src/core/billingPlans';
 
 const PORT = Number(process.env.PORT) || 3000;
 const MODEL = 'gemini-helium';
@@ -532,21 +536,29 @@ try {
 // Stripe Billing & HMAC Pro Entitlement Verification
 // ---------------------------------------------------------
 type BillingStatusCode = 'free' | 'active' | 'trialing' | 'past_due' | 'canceled';
+type BillingPlanTier = 'free' | 'pro' | 'operator';
+type BillingPaymentRail = 'stripe' | 'paystack' | 'flutterwave';
 
 interface StoredEntitlement {
   isPro: boolean;
+  planTier: BillingPlanTier;
   planInterval: 'monthly' | 'yearly' | null;
   status: BillingStatusCode;
   currentPeriodEnd: string | null;
   cancelAtPeriodEnd?: boolean;
   canceledAt?: string | null;
   stripeCustomerId?: string;
+  paymentRail?: BillingPaymentRail;
 }
 
 const stripeSecretKey = process.env.STRIPE_SECRET_KEY?.trim() || '';
 const stripeWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim() || '';
 const stripeMonthlyPriceId = process.env.STRIPE_PRICE_MONTHLY_ID?.trim() || '';
 const stripeYearlyPriceId = process.env.STRIPE_PRICE_YEARLY_ID?.trim() || '';
+const stripeOperatorMonthlyPriceId = process.env.STRIPE_OPERATOR_PRICE_MONTHLY_ID?.trim() || '';
+const stripeOperatorYearlyPriceId = process.env.STRIPE_OPERATOR_PRICE_YEARLY_ID?.trim() || '';
+const paystackSecretKey = process.env.PAYSTACK_SECRET_KEY?.trim() || '';
+const flutterwaveSecretKey = process.env.FLUTTERWAVE_SECRET_KEY?.trim() || '';
 
 const stripeClient = stripeSecretKey
   ? new Stripe(stripeSecretKey, { apiVersion: '2025-02-24.acacia' as Stripe.LatestApiVersion })
@@ -561,11 +573,125 @@ const uidByStripeCustomer = new Map<string, string>();
 const PRO_TRIAL_DAYS = 7;
 const FREE_MONTHLY_AI_LIMIT = 12;
 const PRO_MONTHLY_AI_LIMIT = 250;
+const OPERATOR_MONTHLY_AI_LIMIT = 1000;
 const AI_CACHE_TTL_MS = 3 * 60 * 1000;
 const accountCreationIsoByUid = new Map<string, string>();
 const firstSeenIsoByUid = new Map<string, string>();
 const aiUsageByUidMonth = new Map<string, number>();
 let firestoreAdminAvailable = Boolean(adminDb);
+
+const ENV_COHORT_BATCH_LABEL =
+  process.env.FORMA_COHORT_BATCH_LABEL?.trim() || 'Founding Cohort #1';
+const ENV_COHORT_MAX_SEATS = (() => {
+  const parsed = Number(process.env.FORMA_COHORT_MAX_SEATS);
+  return Number.isFinite(parsed) && parsed >= 1 ? Math.floor(parsed) : 250;
+})();
+const ENV_COHORT_CLAIMED_SEATS = (() => {
+  const parsed = Number(process.env.FORMA_COHORT_CLAIMED_SEATS);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
+})();
+const ENV_COHORT_DEADLINE_ISO =
+  process.env.FORMA_COHORT_DEADLINE_ISO === ''
+    ? null
+    : process.env.FORMA_COHORT_DEADLINE_ISO?.trim() || undefined;
+
+let memCohortClaimedSeats = ENV_COHORT_CLAIMED_SEATS;
+const memCohortCountedKeys = new Set<string>();
+
+async function loadCohortSnapshot(): Promise<FoundingCohortSnapshot> {
+  if (adminDb && firestoreAdminAvailable) {
+    try {
+      const snap = await adminDb.collection('_formaServerConfig').doc('foundingCohort').get();
+      if (snap.exists) {
+        const data = snap.data() as Record<string, unknown> | undefined;
+        const storedClaimed =
+          typeof data?.claimedSeats === 'number' && Number.isFinite(data.claimedSeats)
+            ? Math.max(ENV_COHORT_CLAIMED_SEATS, Math.floor(data.claimedSeats))
+            : ENV_COHORT_CLAIMED_SEATS;
+        memCohortClaimedSeats = Math.max(memCohortClaimedSeats, storedClaimed);
+        return computeFoundingCohortSnapshot({
+          batchLabel:
+            typeof data?.batchLabel === 'string' && data.batchLabel.trim()
+              ? data.batchLabel
+              : ENV_COHORT_BATCH_LABEL,
+          maxSeats:
+            typeof data?.maxSeats === 'number' && Number.isFinite(data.maxSeats)
+              ? data.maxSeats
+              : ENV_COHORT_MAX_SEATS,
+          claimedSeats: memCohortClaimedSeats,
+          deadlineIso:
+            typeof data?.deadlineIso === 'string'
+              ? data.deadlineIso
+              : ENV_COHORT_DEADLINE_ISO,
+        });
+      }
+    } catch {
+      firestoreAdminAvailable = false;
+    }
+  }
+  return computeFoundingCohortSnapshot({
+    batchLabel: ENV_COHORT_BATCH_LABEL,
+    maxSeats: ENV_COHORT_MAX_SEATS,
+    claimedSeats: memCohortClaimedSeats,
+    deadlineIso: ENV_COHORT_DEADLINE_ISO,
+  });
+}
+
+async function recordCohortSeatActivation(activationKey: string): Promise<FoundingCohortSnapshot> {
+  const cleanKey = activationKey.trim();
+  if (!cleanKey) {
+    return loadCohortSnapshot();
+  }
+  if (adminDb && firestoreAdminAvailable) {
+    try {
+      const docRef = adminDb.collection('_formaServerConfig').doc('foundingCohort');
+      const seatRef = docRef.collection('activations').doc(cleanKey);
+      const nextClaimed = await adminDb.runTransaction(async (tx) => {
+        const [cohortSnap, seatSnap] = await Promise.all([tx.get(docRef), tx.get(seatRef)]);
+        const cohortData = cohortSnap.exists
+          ? (cohortSnap.data() as Record<string, unknown> | undefined)
+          : undefined;
+        const currentClaimed =
+          typeof cohortData?.claimedSeats === 'number' && Number.isFinite(cohortData.claimedSeats)
+            ? Math.max(ENV_COHORT_CLAIMED_SEATS, Math.floor(cohortData.claimedSeats))
+            : ENV_COHORT_CLAIMED_SEATS;
+        if (seatSnap.exists) {
+          return currentClaimed;
+        }
+        const maxSeats =
+          typeof cohortData?.maxSeats === 'number' && Number.isFinite(cohortData.maxSeats)
+            ? Math.floor(cohortData.maxSeats)
+            : ENV_COHORT_MAX_SEATS;
+        const updatedClaimed = Math.min(maxSeats, currentClaimed + 1);
+        tx.set(seatRef, { claimedAt: new Date().toISOString() });
+        tx.set(
+          docRef,
+          {
+            batchLabel: ENV_COHORT_BATCH_LABEL,
+            maxSeats,
+            claimedSeats: updatedClaimed,
+            ...(ENV_COHORT_DEADLINE_ISO !== undefined
+              ? { deadlineIso: ENV_COHORT_DEADLINE_ISO }
+              : {}),
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        );
+        return updatedClaimed;
+      });
+      memCohortClaimedSeats = Math.max(memCohortClaimedSeats, nextClaimed);
+      memCohortCountedKeys.add(cleanKey);
+      return loadCohortSnapshot();
+    } catch {
+      firestoreAdminAvailable = false;
+    }
+  }
+  if (!memCohortCountedKeys.has(cleanKey)) {
+    memCohortCountedKeys.add(cleanKey);
+    memCohortClaimedSeats = Math.min(ENV_COHORT_MAX_SEATS, memCohortClaimedSeats + 1);
+  }
+  return loadCohortSnapshot();
+}
 
 async function persistServerBillingDoc(uid: string, ent: StoredEntitlement): Promise<void> {
   if (!adminDb || !firestoreAdminAvailable) return;
@@ -576,12 +702,14 @@ async function persistServerBillingDoc(uid: string, ent: StoredEntitlement): Pro
       .set(
         {
           isPro: ent.isPro,
+          planTier: ent.planTier,
           planInterval: ent.planInterval,
           status: ent.status,
           currentPeriodEnd: ent.currentPeriodEnd,
           cancelAtPeriodEnd: Boolean(ent.cancelAtPeriodEnd),
           canceledAt: ent.canceledAt || null,
           stripeCustomerId: ent.stripeCustomerId || null,
+          paymentRail: ent.paymentRail || 'stripe',
           updatedAt: new Date().toISOString(),
         },
         { merge: true }
@@ -603,14 +731,20 @@ async function loadServerBillingDoc(uid: string): Promise<StoredEntitlement | nu
       statusRaw === 'active' || statusRaw === 'trialing' || statusRaw === 'past_due' || statusRaw === 'canceled'
         ? statusRaw
         : 'free';
+    const isPro = Boolean(data.isPro);
+    const planTier: BillingPlanTier =
+      data.planTier === 'operator' ? 'operator' : data.planTier === 'pro' || isPro ? 'pro' : 'free';
     const ent: StoredEntitlement = {
-      isPro: Boolean(data.isPro),
+      isPro,
+      planTier,
       planInterval: data.planInterval === 'yearly' ? 'yearly' : data.planInterval === 'monthly' ? 'monthly' : null,
       status,
       currentPeriodEnd: typeof data.currentPeriodEnd === 'string' ? data.currentPeriodEnd : null,
       cancelAtPeriodEnd: Boolean(data.cancelAtPeriodEnd),
       canceledAt: typeof data.canceledAt === 'string' ? data.canceledAt : null,
       stripeCustomerId: typeof data.stripeCustomerId === 'string' ? data.stripeCustomerId : undefined,
+      paymentRail:
+        data.paymentRail === 'paystack' || data.paymentRail === 'flutterwave' ? data.paymentRail : 'stripe',
     };
     if (ent.stripeCustomerId) {
       stripeCustomerByUid.set(uid, ent.stripeCustomerId);
@@ -668,13 +802,13 @@ const aiResponseCache = new Map<
 >();
 
 const PRO_TRIAL_ENDED_ERROR =
-  'Your 7-day FORMA Pro trial has ended. Upgrade to FORMA Pro ($2/mo or $19.99/yr) for all 8 Intelligence Engines, Google Calendar sync, and background push.';
+  'Your 7-day FORMA Pro trial has ended. Your core workspace stays free forever — upgrade to Pro ($6.49/mo or $59/yr) to restore Auto-Recalibrate, Focus Shield, Calendar sync, and background push.';
 
 interface AiQuotaUsage {
   used: number;
   limit: number;
   remaining: number;
-  tier: 'free' | 'pro' | 'trial';
+  tier: 'free' | 'pro' | 'operator' | 'trial';
   resetsAt: string;
 }
 
@@ -690,12 +824,23 @@ function getNextMonthResetIso(now = new Date()): string {
 
 function getMonthlyUsageSnapshot(
   uid: string,
-  state: { isPro: boolean; trialActive: boolean; hasProAccess: boolean }
+  state: { isPro: boolean; planTier?: BillingPlanTier; trialActive: boolean; hasProAccess: boolean; hasOperatorAccess?: boolean }
 ): AiQuotaUsage {
   const monthKey = getUtcMonthKey();
   const used = aiUsageByUidMonth.get(`${uid}:${monthKey}`) ?? 0;
-  const limit = state.hasProAccess ? PRO_MONTHLY_AI_LIMIT : FREE_MONTHLY_AI_LIMIT;
-  const tier: AiQuotaUsage['tier'] = state.isPro ? 'pro' : state.trialActive ? 'trial' : 'free';
+  const isOperator = Boolean(state.hasOperatorAccess || (state.isPro && state.planTier === 'operator'));
+  const limit = isOperator
+    ? OPERATOR_MONTHLY_AI_LIMIT
+    : state.hasProAccess
+    ? PRO_MONTHLY_AI_LIMIT
+    : FREE_MONTHLY_AI_LIMIT;
+  const tier: AiQuotaUsage['tier'] = isOperator
+    ? 'operator'
+    : state.isPro
+    ? 'pro'
+    : state.trialActive
+    ? 'trial'
+    : 'free';
   return {
     used,
     limit,
@@ -784,11 +929,13 @@ function signEntitlementToken(uid: string, ent: StoredEntitlement): string {
   const payload = {
     uid,
     isPro: ent.isPro,
+    planTier: ent.planTier,
     planInterval: ent.planInterval,
     status: ent.status,
     currentPeriodEnd: ent.currentPeriodEnd,
     cancelAtPeriodEnd: Boolean(ent.cancelAtPeriodEnd),
     canceledAt: ent.canceledAt || null,
+    paymentRail: ent.paymentRail || 'stripe',
     exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
   };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
@@ -808,39 +955,61 @@ function verifyEntitlementToken(token: unknown, expectedUid: string): StoredEnti
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
       uid?: string;
       isPro?: boolean;
+      planTier?: BillingPlanTier;
       planInterval?: 'monthly' | 'yearly' | null;
       status?: BillingStatusCode;
       currentPeriodEnd?: string | null;
       cancelAtPeriodEnd?: boolean;
       canceledAt?: string | null;
+      paymentRail?: BillingPaymentRail;
       exp?: number;
     };
     if (parsed.uid !== expectedUid) return null;
     if (typeof parsed.exp !== 'number' || parsed.exp < Date.now()) return null;
+    const isPro = Boolean(parsed.isPro);
+    const planTier: BillingPlanTier =
+      parsed.planTier === 'operator' ? 'operator' : parsed.planTier === 'pro' || isPro ? 'pro' : 'free';
     return {
-      isPro: Boolean(parsed.isPro),
+      isPro,
+      planTier,
       planInterval: parsed.planInterval === 'yearly' ? 'yearly' : parsed.planInterval === 'monthly' ? 'monthly' : null,
       status: parsed.status || 'free',
       currentPeriodEnd: typeof parsed.currentPeriodEnd === 'string' ? parsed.currentPeriodEnd : null,
       cancelAtPeriodEnd: Boolean(parsed.cancelAtPeriodEnd),
       canceledAt: typeof parsed.canceledAt === 'string' ? parsed.canceledAt : null,
+      paymentRail:
+        parsed.paymentRail === 'paystack' || parsed.paymentRail === 'flutterwave' ? parsed.paymentRail : 'stripe',
     };
   } catch {
     return null;
   }
 }
 
-function resolvePriceInterval(priceId: string | undefined): 'monthly' | 'yearly' | null {
-  if (!priceId) return null;
-  if (priceId === stripeYearlyPriceId) return 'yearly';
-  if (priceId === stripeMonthlyPriceId) return 'monthly';
-  return 'monthly';
+function resolvePriceMeta(
+  priceId: string | undefined,
+  fallbackTier: 'pro' | 'operator' = 'pro',
+  fallbackInterval: 'monthly' | 'yearly' | null = null
+): { planTier: 'pro' | 'operator'; planInterval: 'monthly' | 'yearly' | null } {
+  if (priceId && priceId === stripeOperatorYearlyPriceId) {
+    return { planTier: 'operator', planInterval: 'yearly' };
+  }
+  if (priceId && priceId === stripeOperatorMonthlyPriceId) {
+    return { planTier: 'operator', planInterval: 'monthly' };
+  }
+  if (priceId && priceId === stripeYearlyPriceId) {
+    return { planTier: 'pro', planInterval: 'yearly' };
+  }
+  if (priceId && priceId === stripeMonthlyPriceId) {
+    return { planTier: 'pro', planInterval: 'monthly' };
+  }
+  return { planTier: fallbackTier, planInterval: fallbackInterval || 'monthly' };
 }
 
 function recordStripeEntitlement(
   uid: string,
   sub: Stripe.Subscription,
-  fallbackInterval: 'monthly' | 'yearly' | null = null
+  fallbackInterval: 'monthly' | 'yearly' | null = null,
+  fallbackTier: 'pro' | 'operator' = 'pro'
 ): StoredEntitlement {
   const status: BillingStatusCode =
     sub.status === 'active'
@@ -852,7 +1021,8 @@ function recordStripeEntitlement(
       : 'canceled';
   const isPro = status === 'active' || status === 'trialing';
   const firstPriceId = sub.items?.data?.[0]?.price?.id;
-  const planInterval = resolvePriceInterval(firstPriceId) || fallbackInterval;
+  const metaTier = sub.metadata?.planTier === 'operator' ? 'operator' : fallbackTier;
+  const resolved = resolvePriceMeta(firstPriceId, metaTier, fallbackInterval);
   const periodEndUnix = (sub as unknown as { current_period_end?: number }).current_period_end;
   const currentPeriodEnd =
     typeof periodEndUnix === 'number' ? new Date(periodEndUnix * 1000).toISOString() : null;
@@ -866,12 +1036,14 @@ function recordStripeEntitlement(
   }
   const ent: StoredEntitlement = {
     isPro,
-    planInterval,
+    planTier: isPro ? resolved.planTier : 'free',
+    planInterval: resolved.planInterval,
     status,
     currentPeriodEnd,
     cancelAtPeriodEnd,
     canceledAt,
     stripeCustomerId: customerId,
+    paymentRail: 'stripe',
   };
   entitlementsByUid.set(uid, ent);
   void persistServerBillingDoc(uid, ent);
@@ -920,7 +1092,9 @@ async function resolveBillingState(
   authTimeSec?: number
 ): Promise<{
   isPro: boolean;
+  planTier: BillingPlanTier;
   hasProAccess: boolean;
+  hasOperatorAccess: boolean;
   trialActive: boolean;
   trialDaysRemaining: number;
   trialEndsAt: string | null;
@@ -929,6 +1103,7 @@ async function resolveBillingState(
   currentPeriodEnd: string | null;
   cancelAtPeriodEnd: boolean;
   canceledAt: string | null;
+  paymentRail: BillingPaymentRail;
   entitlementToken?: string;
 }> {
   let ent = entitlementsByUid.get(uid) || null;
@@ -970,11 +1145,16 @@ async function resolveBillingState(
   const creationIso = await resolveAccountCreationIso(uid, authTimeSec);
   const trial = computeTrialStatus(creationIso);
   const isPro = Boolean(ent?.isPro);
+  const planTier: BillingPlanTier =
+    ent?.planTier === 'operator' && isPro ? 'operator' : isPro ? 'pro' : 'free';
   const hasProAccess = ent?.status === 'past_due' ? false : isPro || trial.trialActive;
+  const hasOperatorAccess = ent?.status === 'past_due' ? false : isPro && planTier === 'operator';
 
   return {
     isPro,
+    planTier,
     hasProAccess,
+    hasOperatorAccess,
     trialActive: trial.trialActive,
     trialDaysRemaining: trial.trialDaysRemaining,
     trialEndsAt: trial.trialEndsAt,
@@ -983,6 +1163,7 @@ async function resolveBillingState(
     currentPeriodEnd: ent?.currentPeriodEnd ?? null,
     cancelAtPeriodEnd: Boolean(ent?.cancelAtPeriodEnd),
     canceledAt: ent?.canceledAt ?? null,
+    paymentRail: ent?.paymentRail || 'stripe',
     entitlementToken: ent?.isPro ? signEntitlementToken(uid, ent) : undefined,
   };
 }
@@ -1058,7 +1239,10 @@ async function createServer() {
         const customerId = typeof sub.customer === 'string' ? sub.customer : sub.customer?.id;
         const uid = await resolveUidForStripeCustomer(customerId, sub.metadata?.uid);
         if (uid) {
-          recordStripeEntitlement(uid, sub);
+          const ent = recordStripeEntitlement(uid, sub);
+          if (ent.isPro) {
+            void recordCohortSeatActivation(`uid:${uid}`);
+          }
         }
       } else if (event.type === 'invoice.payment_failed' || event.type === 'invoice.paid') {
         const invoice = event.data.object as Stripe.Invoice & { subscription?: string | Stripe.Subscription };
@@ -1075,12 +1259,14 @@ async function createServer() {
               const prev = entitlementsByUid.get(uid);
               const nextEnt: StoredEntitlement = {
                 isPro: false,
+                planTier: prev?.planTier ?? 'free',
                 planInterval: prev?.planInterval ?? 'monthly',
                 status: 'past_due',
                 currentPeriodEnd: prev?.currentPeriodEnd ?? null,
                 cancelAtPeriodEnd: Boolean(prev?.cancelAtPeriodEnd),
                 canceledAt: prev?.canceledAt ?? null,
                 stripeCustomerId: customerId || prev?.stripeCustomerId,
+                paymentRail: 'stripe',
               };
               entitlementsByUid.set(uid, nextEnt);
               void persistServerBillingDoc(uid, nextEnt);
@@ -1104,11 +1290,15 @@ async function createServer() {
         if (uid && subId) {
           try {
             const sub = await stripeClient.subscriptions.retrieve(subId);
-            recordStripeEntitlement(
+            const ent = recordStripeEntitlement(
               uid,
               sub,
-              session.metadata?.interval === 'yearly' ? 'yearly' : 'monthly'
+              session.metadata?.interval === 'yearly' ? 'yearly' : 'monthly',
+              session.metadata?.planTier === 'operator' ? 'operator' : 'pro'
             );
+            if (ent.isPro) {
+              void recordCohortSeatActivation(`uid:${uid}`);
+            }
           } catch {
             // Will reconcile via verify-session or subscription webhook
           }
@@ -1287,14 +1477,25 @@ async function createServer() {
   });
 
   // ---------------------------------------------------------
-  // Stripe Billing & Entitlement Routes
+  // Billing & Entitlement Routes (Stripe + Paystack + Flutterwave)
   // ---------------------------------------------------------
-  app.get('/api/billing/config', (_req, res) => {
+  app.get('/api/billing/cohort', async (_req, res) => {
+    const cohort = await loadCohortSnapshot();
+    res.json(cohort);
+  });
+
+  app.get('/api/billing/config', async (_req, res) => {
+    const cohort = await loadCohortSnapshot();
     res.json({
       stripeConfigured: Boolean(stripeClient),
       monthlyConfigured: Boolean(stripeClient && stripeMonthlyPriceId),
       yearlyConfigured: Boolean(stripeClient && stripeYearlyPriceId),
+      operatorMonthlyConfigured: Boolean(stripeClient && stripeOperatorMonthlyPriceId),
+      operatorYearlyConfigured: Boolean(stripeClient && stripeOperatorYearlyPriceId),
       webhookConfigured: Boolean(stripeClient && stripeWebhookSecret),
+      paystackConfigured: Boolean(paystackSecretKey),
+      flutterwaveConfigured: Boolean(flutterwaveSecretKey),
+      cohort,
     });
   });
 
@@ -1320,10 +1521,18 @@ async function createServer() {
     const uid = req.verifiedUid!;
     const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
     const interval: 'monthly' | 'yearly' = body.interval === 'yearly' ? 'yearly' : 'monthly';
-    const priceId = interval === 'yearly' ? stripeYearlyPriceId : stripeMonthlyPriceId;
+    const planTier: 'pro' | 'operator' = body.planId === 'operator' ? 'operator' : 'pro';
+    const priceId =
+      planTier === 'operator'
+        ? interval === 'yearly'
+          ? stripeOperatorYearlyPriceId
+          : stripeOperatorMonthlyPriceId
+        : interval === 'yearly'
+        ? stripeYearlyPriceId
+        : stripeMonthlyPriceId;
     if (!priceId) {
       res.status(503).json({
-        error: `Stripe ${interval} price ID is not configured yet.`,
+        error: `Stripe ${planTier} ${interval} price ID is not configured yet.`,
         code: 'price_unconfigured',
       });
       return;
@@ -1359,9 +1568,9 @@ async function createServer() {
         line_items: [{ price: priceId, quantity: 1 }],
         client_reference_id: uid,
         ...(existingCustomerId ? { customer: existingCustomerId } : {}),
-        metadata: { uid, interval },
+        metadata: { uid, interval, planTier },
         subscription_data: {
-          metadata: { uid, interval },
+          metadata: { uid, interval, planTier },
         },
         allow_promotion_codes: true,
         success_url: `${baseUrl}/?autostart=1&checkout=success&session_id={CHECKOUT_SESSION_ID}`,
@@ -1408,12 +1617,18 @@ async function createServer() {
         return;
       }
       const fallbackInterval = session.metadata?.interval === 'yearly' ? 'yearly' : 'monthly';
-      const ent = recordStripeEntitlement(uid, subObj, fallbackInterval);
+      const fallbackTier = session.metadata?.planTier === 'operator' ? 'operator' : 'pro';
+      const ent = recordStripeEntitlement(uid, subObj, fallbackInterval, fallbackTier);
+      if (ent.isPro) {
+        void recordCohortSeatActivation(`uid:${uid}`);
+      }
       const creationIso = await resolveAccountCreationIso(uid, req.authTimeSec);
       const trial = computeTrialStatus(creationIso);
       const billingSummary = {
         isPro: ent.isPro,
+        planTier: ent.planTier,
         hasProAccess: ent.status === 'past_due' ? false : ent.isPro || trial.trialActive,
+        hasOperatorAccess: ent.status === 'past_due' ? false : ent.isPro && ent.planTier === 'operator',
         trialActive: trial.trialActive,
       };
       res.json({
@@ -1425,11 +1640,254 @@ async function createServer() {
         currentPeriodEnd: ent.currentPeriodEnd,
         cancelAtPeriodEnd: Boolean(ent.cancelAtPeriodEnd),
         canceledAt: ent.canceledAt ?? null,
+        paymentRail: 'stripe',
         entitlementToken: ent.isPro ? signEntitlementToken(uid, ent) : undefined,
         aiUsage: getMonthlyUsageSnapshot(uid, billingSummary),
       });
     } catch {
       res.status(502).json({ error: 'Could not verify Stripe session status.' });
+    }
+  });
+
+  app.post('/api/billing/paystack/initialize', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    if (!paystackSecretKey) {
+      res.status(503).json({ error: 'Paystack is not configured on this server yet.' });
+      return;
+    }
+    const uid = req.verifiedUid!;
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const interval: 'monthly' | 'yearly' = body.interval === 'yearly' ? 'yearly' : 'monthly';
+    const planTier: 'pro' | 'operator' = body.planId === 'operator' ? 'operator' : 'pro';
+    const cohort = await loadCohortSnapshot();
+    const usdAmount =
+      planTier === 'operator'
+        ? interval === 'yearly'
+          ? 129
+          : 14.09
+        : interval === 'yearly'
+        ? cohort.activeProYearlyUsd
+        : cohort.activeProMonthlyUsd;
+    try {
+      const userRecord = adminApp ? await getAuth(adminApp).getUser(uid).catch(() => null) : null;
+      const email =
+        (typeof userRecord?.email === 'string' && userRecord.email) ||
+        (typeof body.email === 'string' && body.email.includes('@') ? body.email.trim() : '');
+      if (!email) {
+        res.status(400).json({ error: 'A verified account email is required for Paystack checkout.' });
+        return;
+      }
+      const baseUrl = resolveAppBaseUrl(req);
+      const reference = `forma_${planTier}_${interval}_${uid.slice(0, 8)}_${Date.now()}`;
+      const psRes = await fetch('https://api.paystack.co/transaction/initialize', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${paystackSecretKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email,
+          amount: Math.round(usdAmount * 100),
+          currency: 'USD',
+          reference,
+          callback_url: `${baseUrl}/?autostart=1&checkout=paystack&reference=${encodeURIComponent(reference)}`,
+          metadata: { uid, planTier, interval },
+        }),
+      });
+      const psJson = (await psRes.json().catch(() => null)) as {
+        status?: boolean;
+        message?: string;
+        data?: { authorization_url?: string };
+      } | null;
+      if (!psRes.ok || !psJson?.status || !psJson.data?.authorization_url) {
+        res.status(502).json({ error: psJson?.message || 'Could not start Paystack checkout.' });
+        return;
+      }
+      res.json({ url: psJson.data.authorization_url, reference });
+    } catch {
+      res.status(502).json({ error: 'Could not initialize Paystack checkout session.' });
+    }
+  });
+
+  app.post('/api/billing/paystack/verify', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    if (!paystackSecretKey) {
+      res.status(503).json({ error: 'Paystack is not configured on this server yet.' });
+      return;
+    }
+    const uid = req.verifiedUid!;
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const reference = typeof body.reference === 'string' ? body.reference.trim() : '';
+    if (!reference || reference.length > 160 || !/^[A-Za-z0-9_.-]+$/.test(reference)) {
+      res.status(400).json({ error: 'Invalid Paystack transaction reference.' });
+      return;
+    }
+    try {
+      const verifyRes = await fetch(
+        `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
+        {
+          headers: { Authorization: `Bearer ${paystackSecretKey}` },
+        }
+      );
+      const verifyJson = (await verifyRes.json().catch(() => null)) as {
+        status?: boolean;
+        data?: {
+          status?: string;
+          metadata?: { uid?: string; planTier?: string; interval?: string };
+        };
+      } | null;
+      if (!verifyRes.ok || !verifyJson?.status || verifyJson.data?.status !== 'success') {
+        res.status(400).json({ error: 'Paystack transaction has not completed.' });
+        return;
+      }
+      if (verifyJson.data.metadata?.uid && verifyJson.data.metadata.uid !== uid) {
+        res.status(403).json({ error: 'This payment reference belongs to another account.' });
+        return;
+      }
+      const planTier: 'pro' | 'operator' =
+        verifyJson.data.metadata?.planTier === 'operator' ? 'operator' : 'pro';
+      const planInterval: 'monthly' | 'yearly' =
+        verifyJson.data.metadata?.interval === 'yearly' ? 'yearly' : 'monthly';
+      const periodDays = planInterval === 'yearly' ? 365 : 30;
+      const currentPeriodEnd = new Date(Date.now() + periodDays * 86_400_000).toISOString();
+      const ent: StoredEntitlement = {
+        isPro: true,
+        planTier,
+        planInterval,
+        status: 'active',
+        currentPeriodEnd,
+        cancelAtPeriodEnd: true,
+        canceledAt: null,
+        paymentRail: 'paystack',
+      };
+      entitlementsByUid.set(uid, ent);
+      void persistServerBillingDoc(uid, ent);
+      void recordCohortSeatActivation(`uid:${uid}`);
+      const state = await resolveBillingState(uid, undefined, req.authTimeSec);
+      res.json({ ...state, aiUsage: getMonthlyUsageSnapshot(uid, state) });
+    } catch {
+      res.status(502).json({ error: 'Could not verify Paystack payment.' });
+    }
+  });
+
+  app.post('/api/billing/flutterwave/initialize', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    if (!flutterwaveSecretKey) {
+      res.status(503).json({ error: 'Flutterwave is not configured on this server yet.' });
+      return;
+    }
+    const uid = req.verifiedUid!;
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const interval: 'monthly' | 'yearly' = body.interval === 'yearly' ? 'yearly' : 'monthly';
+    const planTier: 'pro' | 'operator' = body.planId === 'operator' ? 'operator' : 'pro';
+    const cohort = await loadCohortSnapshot();
+    const usdAmount =
+      planTier === 'operator'
+        ? interval === 'yearly'
+          ? 129
+          : 14.09
+        : interval === 'yearly'
+        ? cohort.activeProYearlyUsd
+        : cohort.activeProMonthlyUsd;
+    try {
+      const userRecord = adminApp ? await getAuth(adminApp).getUser(uid).catch(() => null) : null;
+      const email =
+        (typeof userRecord?.email === 'string' && userRecord.email) ||
+        (typeof body.email === 'string' && body.email.includes('@') ? body.email.trim() : '');
+      if (!email) {
+        res.status(400).json({ error: 'A verified account email is required for Flutterwave checkout.' });
+        return;
+      }
+      const baseUrl = resolveAppBaseUrl(req);
+      const txRef = `forma_flw_${planTier}_${interval}_${uid.slice(0, 8)}_${Date.now()}`;
+      const flwRes = await fetch('https://api.flutterwave.com/v3/payments', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${flutterwaveSecretKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          tx_ref: txRef,
+          amount: usdAmount,
+          currency: 'USD',
+          redirect_url: `${baseUrl}/?autostart=1&checkout=flutterwave`,
+          customer: { email, name: userRecord?.displayName || 'FORMA Member' },
+          meta: { uid, planTier, interval },
+          customizations: {
+            title: `FORMA ${planTier === 'operator' ? 'Operator' : 'Pro'}`,
+            description: `${interval === 'yearly' ? 'Annual' : 'Monthly'} membership`,
+          },
+        }),
+      });
+      const flwJson = (await flwRes.json().catch(() => null)) as {
+        status?: string;
+        message?: string;
+        data?: { link?: string };
+      } | null;
+      if (!flwRes.ok || flwJson?.status !== 'success' || !flwJson.data?.link) {
+        res.status(502).json({ error: flwJson?.message || 'Could not start Flutterwave checkout.' });
+        return;
+      }
+      res.json({ url: flwJson.data.link, txRef });
+    } catch {
+      res.status(502).json({ error: 'Could not initialize Flutterwave checkout session.' });
+    }
+  });
+
+  app.post('/api/billing/flutterwave/verify', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    if (!flutterwaveSecretKey) {
+      res.status(503).json({ error: 'Flutterwave is not configured on this server yet.' });
+      return;
+    }
+    const uid = req.verifiedUid!;
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const transactionId = typeof body.transactionId === 'string' ? body.transactionId.trim() : '';
+    if (!transactionId || !/^\d{1,32}$/.test(transactionId)) {
+      res.status(400).json({ error: 'Invalid Flutterwave transaction identifier.' });
+      return;
+    }
+    try {
+      const verifyRes = await fetch(
+        `https://api.flutterwave.com/v3/transactions/${encodeURIComponent(transactionId)}/verify`,
+        {
+          headers: { Authorization: `Bearer ${flutterwaveSecretKey}` },
+        }
+      );
+      const verifyJson = (await verifyRes.json().catch(() => null)) as {
+        status?: string;
+        data?: {
+          status?: string;
+          meta?: { uid?: string; planTier?: string; interval?: string };
+        };
+      } | null;
+      if (!verifyRes.ok || verifyJson?.status !== 'success' || verifyJson.data?.status !== 'successful') {
+        res.status(400).json({ error: 'Flutterwave transaction has not completed.' });
+        return;
+      }
+      if (verifyJson.data.meta?.uid && verifyJson.data.meta.uid !== uid) {
+        res.status(403).json({ error: 'This transaction belongs to another account.' });
+        return;
+      }
+      const planTier: 'pro' | 'operator' =
+        verifyJson.data.meta?.planTier === 'operator' ? 'operator' : 'pro';
+      const planInterval: 'monthly' | 'yearly' =
+        verifyJson.data.meta?.interval === 'yearly' ? 'yearly' : 'monthly';
+      const periodDays = planInterval === 'yearly' ? 365 : 30;
+      const currentPeriodEnd = new Date(Date.now() + periodDays * 86_400_000).toISOString();
+      const ent: StoredEntitlement = {
+        isPro: true,
+        planTier,
+        planInterval,
+        status: 'active',
+        currentPeriodEnd,
+        cancelAtPeriodEnd: true,
+        canceledAt: null,
+        paymentRail: 'flutterwave',
+      };
+      entitlementsByUid.set(uid, ent);
+      void persistServerBillingDoc(uid, ent);
+      void recordCohortSeatActivation(`uid:${uid}`);
+      const state = await resolveBillingState(uid, undefined, req.authTimeSec);
+      res.json({ ...state, aiUsage: getMonthlyUsageSnapshot(uid, state) });
+    } catch {
+      res.status(502).json({ error: 'Could not verify Flutterwave payment.' });
     }
   });
 
@@ -1482,8 +1940,8 @@ async function createServer() {
         logAiAudit('/api/ai/architect/discover', uid, billing.hasProAccess ? 429 : 402, startedAt);
         res.status(billing.hasProAccess ? 429 : 402).json({
           error: billing.hasProAccess
-            ? 'You have reached this month’s 250-run fair-use allowance. Your quota resets on the 1st of next month.'
-            : 'You have used all 12 monthly Personal AI runs on FORMA Free. Upgrade to FORMA Pro ($2/mo or $19.99/yr) for 250 monthly runs across all 8 Intelligence Engines.',
+            ? `You have reached this month’s ${usageBefore.limit}-run fair-use allowance. Your quota resets on the 1st of next month.`
+            : 'You have used all 12 monthly Personal AI runs on FORMA Free. Upgrade to FORMA Pro ($6.49/mo or $59/yr) for 250 monthly runs across all 8 Intelligence Engines.',
           code: billing.hasProAccess ? 'pro_quota_exceeded' : 'free_quota_exceeded',
           aiUsage: usageBefore,
         });
@@ -1631,8 +2089,8 @@ async function createServer() {
         logAiAudit('/api/ai/architect', uid, billing.hasProAccess ? 429 : 402, startedAt);
         res.status(billing.hasProAccess ? 429 : 402).json({
           error: billing.hasProAccess
-            ? 'You have reached this month’s 250-run fair-use allowance. Your quota resets on the 1st of next month.'
-            : 'You have used all 12 monthly Personal AI runs on FORMA Free. Upgrade to FORMA Pro ($2/mo or $19.99/yr) for 250 monthly runs across all 8 Intelligence Engines.',
+            ? `You have reached this month’s ${usageBefore.limit}-run fair-use allowance. Your quota resets on the 1st of next month.`
+            : 'You have used all 12 monthly Personal AI runs on FORMA Free. Upgrade to FORMA Pro ($6.49/mo or $59/yr) for 250 monthly runs across all 8 Intelligence Engines.',
           code: billing.hasProAccess ? 'pro_quota_exceeded' : 'free_quota_exceeded',
           aiUsage: usageBefore,
         });
@@ -1880,7 +2338,7 @@ async function createServer() {
         logAiAudit('/api/ai/assist', uid, 402, startedAt);
         res.status(402).json({
           error:
-            'This specialized Intelligence Engine requires FORMA Pro ($2/mo or $19.99/yr). Switch to Personal Intelligence (12 free runs/mo) or upgrade to unlock all 8 engines.',
+            'This specialized Intelligence Engine requires FORMA Pro ($6.49/mo or $59/yr). Switch to Personal Intelligence (12 free runs/mo) or upgrade to unlock all 8 engines.',
           code: 'pro_engine_required',
           aiUsage: usageBefore,
         });
@@ -1918,8 +2376,8 @@ async function createServer() {
         logAiAudit('/api/ai/assist', uid, billing.hasProAccess ? 429 : 402, startedAt);
         res.status(billing.hasProAccess ? 429 : 402).json({
           error: billing.hasProAccess
-            ? 'You have reached this month’s 250-run fair-use allowance. Your quota resets on the 1st of next month.'
-            : 'You have used all 12 monthly Personal AI runs on FORMA Free. Upgrade to FORMA Pro ($2/mo or $19.99/yr) for 250 monthly runs across all 8 Intelligence Engines.',
+            ? `You have reached this month’s ${usageBefore.limit}-run fair-use allowance. Your quota resets on the 1st of next month.`
+            : 'You have used all 12 monthly Personal AI runs on FORMA Free. Upgrade to FORMA Pro ($6.49/mo or $59/yr) for 250 monthly runs across all 8 Intelligence Engines.',
           code: billing.hasProAccess ? 'pro_quota_exceeded' : 'free_quota_exceeded',
           aiUsage: usageBefore,
         });
@@ -2377,8 +2835,8 @@ async function createServer() {
             if (clock.hhmm >= entry.timeHHMM && entry.lastSentLocalDate !== clock.dateIso) {
               entry.lastSentLocalDate = clock.dateIso;
               const payload = JSON.stringify({
-                title: 'FORMA Morning Briefing',
-                body: 'Open your workspace to review today’s focus priorities and habits.',
+                title: 'FORMA · 3-Minute Morning Briefing',
+                body: '1 Big Move, 2 Quick Wins, and any schedule warning are ready in your workspace.',
                 url: '/?autostart=1',
                 tag: `forma-morning-${clock.dateIso}`,
               });

@@ -108,6 +108,6 @@ test('morning nudge trigger respects enabled state, schedule time, once-per-day 
     topTaskTitle: 'Ship launch polish',
     habitsOpenCount: 2,
   });
-  assert.equal(summary.title, 'Morning focus: Ship launch polish');
-  assert.match(summary.body, /4 open tasks · 1 carried over · 2 habits left/);
+  assert.equal(summary.title, 'Morning Briefing · Big Move: Ship launch polish');
+  assert.match(summary.body, /4 open tasks · 1 earlier to recalibrate · 2 habits open/);
 });

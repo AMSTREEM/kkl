@@ -59,9 +59,9 @@
   --forma-ink: #0B0B0C;
   --forma-ink-secondary: #343439;
   --forma-ink-muted: #595960;
-  --forma-accent: #0B0B0C;
-  --forma-accent-hover: #262629;
-  --forma-accent-soft: #E5E5E0;
+  --forma-accent: #2563EB;
+  --forma-accent-hover: #1D4ED8;
+  --forma-accent-soft: rgba(37, 99, 235, 0.12);
   --forma-accent-ink: #FFFFFF;
 
   --forma-invert-bg: #0B0B0C;
@@ -70,31 +70,38 @@
   --forma-invert-rule: rgba(255, 255, 255, 0.14);
   --forma-invert-chip: rgba(255, 255, 255, 0.11);
 
-  --forma-positive: #0B0B0C;
+  --forma-positive: #059669;
   --color-warning-fallback: #595960;
   --forma-warning: #343439;
-  --forma-danger: #9F1239;
+  --forma-danger: #E11D48;
   --forma-danger-ink: #FFFFFF;
 
-  --forma-chart-1: #0B0B0C;
-  --forma-chart-2: #4A4A50;
-  --forma-chart-3: #85858C;
-  --forma-chart-4: #C4C4C8;
-  --forma-chart-5: #DFDFDC;
-  --forma-dot: rgba(11, 11, 12, 0.085);
-  --forma-spotlight: rgba(11, 11, 12, 0.055);
-  --forma-spotlight-invert: rgba(255, 255, 255, 0.14);
+  --forma-chart-1: #2563EB;
+  --forma-chart-2: #059669;
+  --forma-chart-3: #64748B;
+  --forma-chart-4: #CBD5E1;
+  --forma-chart-5: #E2E8F0;
+  --forma-dot: rgba(37, 99, 235, 0.09);
+  --forma-spotlight: rgba(37, 99, 235, 0.08);
+  --forma-spotlight-invert: rgba(59, 130, 246, 0.22);
   --forma-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 14px 34px -24px rgba(11, 11, 12, 0.28);
-  --forma-shadow-float: 0 18px 44px -18px rgba(11, 11, 12, 0.22), 0 0 0 1px rgba(11, 11, 12, 0.08);
-  --forma-cobalt: #0B0B0C;
-  --forma-cobalt-soft: rgba(11, 11, 12, 0.06);
-  --forma-cobalt-border: rgba(11, 11, 12, 0.24);
-  --forma-cobalt-halo: rgba(11, 11, 12, 0.12);
-  --forma-emerald: #0B0B0C;
-  --forma-emerald-soft: rgba(11, 11, 12, 0.055);
-  --forma-emerald-border: rgba(11, 11, 12, 0.28);
-  --forma-emerald-glow: 0 0 0 1px rgba(11, 11, 12, 0.16), 0 14px 34px -22px rgba(11, 11, 12, 0.24);
-  --forma-hero-ambient: radial-gradient(72% 110% at 92% 0%, rgba(11, 11, 12, 0.045), transparent 62%), radial-gradient(56% 90% at 8% 100%, rgba(11, 11, 12, 0.025), transparent 60%);
+  --forma-shadow-float: 0 18px 44px -18px rgba(11, 11, 12, 0.22), 0 0 0 1px rgba(37, 99, 235, 0.12);
+  --forma-cobalt: #2563EB;
+  --forma-cobalt-soft: rgba(37, 99, 235, 0.12);
+  --forma-cobalt-border: rgba(37, 99, 235, 0.36);
+  --forma-cobalt-halo: rgba(37, 99, 235, 0.24);
+  --forma-emerald: #059669;
+  --forma-emerald-soft: rgba(5, 150, 105, 0.12);
+  --forma-emerald-border: rgba(5, 150, 105, 0.38);
+  --forma-emerald-glow: 0 0 0 1px rgba(5, 150, 105, 0.26), 0 16px 38px -20px rgba(5, 150, 105, 0.32);
+  --forma-chart-cobalt: #2563EB;
+  --forma-chart-cobalt-soft: rgba(37, 99, 235, 0.14);
+  --forma-chart-cobalt-halo: rgba(37, 99, 235, 0.28);
+  --forma-chart-emerald: #059669;
+  --forma-chart-emerald-soft: rgba(5, 150, 105, 0.14);
+  --forma-chart-emerald-halo: rgba(5, 150, 105, 0.30);
+  --forma-chart-rose: #E11D48;
+  --forma-hero-ambient: radial-gradient(72% 110% at 92% 0%, rgba(37, 99, 235, 0.095), transparent 62%), radial-gradient(56% 90% at 8% 100%, rgba(5, 150, 105, 0.075), transparent 60%);
   color-scheme: light;
 }
 
@@ -109,10 +116,10 @@
   --forma-ink: #F5F5F3;
   --forma-ink-secondary: #C4C4CC;
   --forma-ink-muted: #92929D;
-  --forma-accent: #F5F5F3;
-  --forma-accent-hover: #DCDCD8;
-  --forma-accent-soft: #212126;
-  --forma-accent-ink: #08080A;
+  --forma-accent: #3B82F6;
+  --forma-accent-hover: #2563EB;
+  --forma-accent-soft: rgba(59, 130, 246, 0.18);
+  --forma-accent-ink: #FFFFFF;
 
   --forma-invert-bg: #F4F4F0;
   --forma-invert-ink: #0A0A0B;
@@ -120,30 +127,37 @@
   --forma-invert-rule: rgba(10, 10, 11, 0.14);
   --forma-invert-chip: rgba(10, 10, 11, 0.08);
 
-  --forma-positive: #F5F5F3;
+  --forma-positive: #10B981;
   --forma-warning: #C4C4CC;
-  --forma-danger: #FDA4AF;
+  --forma-danger: #FB7185;
   --forma-danger-ink: #0A0A0B;
 
-  --forma-chart-1: #F5F5F3;
-  --forma-chart-2: #A6A6AE;
+  --forma-chart-1: #3B82F6;
+  --forma-chart-2: #10B981;
   --forma-chart-3: #686872;
   --forma-chart-4: #3D3D44;
   --forma-chart-5: #232328;
-  --forma-dot: rgba(255, 255, 255, 0.07);
-  --forma-spotlight: rgba(255, 255, 255, 0.065);
-  --forma-spotlight-invert: rgba(10, 10, 11, 0.09);
+  --forma-dot: rgba(59, 130, 246, 0.09);
+  --forma-spotlight: rgba(59, 130, 246, 0.11);
+  --forma-spotlight-invert: rgba(37, 99, 235, 0.14);
   --forma-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 20px 44px -26px rgba(0, 0, 0, 0.75);
-  --forma-shadow-float: 0 20px 52px -18px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.1);
-  --forma-cobalt: #F5F5F3;
-  --forma-cobalt-soft: rgba(245, 245, 243, 0.09);
-  --forma-cobalt-border: rgba(245, 245, 243, 0.26);
-  --forma-cobalt-halo: rgba(245, 245, 243, 0.16);
-  --forma-emerald: #F5F5F3;
-  --forma-emerald-soft: rgba(245, 245, 243, 0.085);
-  --forma-emerald-border: rgba(245, 245, 243, 0.30);
-  --forma-emerald-glow: 0 0 0 1px rgba(245, 245, 243, 0.20), 0 18px 44px -22px rgba(0, 0, 0, 0.75);
-  --forma-hero-ambient: radial-gradient(72% 110% at 92% 0%, rgba(255, 255, 255, 0.055), transparent 62%), radial-gradient(56% 90% at 8% 100%, rgba(255, 255, 255, 0.025), transparent 60%);
+  --forma-shadow-float: 0 20px 52px -18px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(59, 130, 246, 0.18);
+  --forma-cobalt: #3B82F6;
+  --forma-cobalt-soft: rgba(59, 130, 246, 0.16);
+  --forma-cobalt-border: rgba(59, 130, 246, 0.42);
+  --forma-cobalt-halo: rgba(59, 130, 246, 0.34);
+  --forma-emerald: #10B981;
+  --forma-emerald-soft: rgba(16, 185, 129, 0.16);
+  --forma-emerald-border: rgba(16, 185, 129, 0.44);
+  --forma-emerald-glow: 0 0 0 1px rgba(16, 185, 129, 0.32), 0 20px 48px -20px rgba(16, 185, 129, 0.36);
+  --forma-chart-cobalt: #3B82F6;
+  --forma-chart-cobalt-soft: rgba(59, 130, 246, 0.22);
+  --forma-chart-cobalt-halo: rgba(59, 130, 246, 0.48);
+  --forma-chart-emerald: #10B981;
+  --forma-chart-emerald-soft: rgba(16, 185, 129, 0.22);
+  --forma-chart-emerald-halo: rgba(16, 185, 129, 0.48);
+  --forma-chart-rose: #FB7185;
+  --forma-hero-ambient: radial-gradient(72% 110% at 92% 0%, rgba(59, 130, 246, 0.13), transparent 62%), radial-gradient(56% 90% at 8% 100%, rgba(16, 185, 129, 0.10), transparent 60%);
   color-scheme: dark;
 }
 
@@ -569,6 +583,166 @@ body {
   text-wrap: balance;
 }
 
+/* Living luminous chart flow, halos, shimmers & drifting ambient backdrop */
+@keyframes forma-chart-flow {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes forma-dash-drift {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes forma-ring-breathe {
+  0%, 100% {
+    transform: scale(0.96);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 0.85;
+  }
+}
+
+@keyframes forma-bar-shimmer {
+  0% {
+    transform: translate3d(-120%, 0, 0);
+  }
+  100% {
+    transform: translate3d(220%, 0, 0);
+  }
+}
+
+@keyframes forma-beacon-pulse {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.8;
+  }
+  70% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+@keyframes forma-stage-drift-a {
+  0%, 100% {
+    transform: translate3d(-6%, -4%, 0) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(8%, 6%, 0) scale(1.14);
+    opacity: 0.96;
+  }
+}
+
+@keyframes forma-stage-drift-b {
+  0%, 100% {
+    transform: translate3d(6%, 5%, 0) scale(1.06);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translate3d(-8%, -6%, 0) scale(0.96);
+    opacity: 0.92;
+  }
+}
+
+@keyframes forma-glow-border-pan {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.forma-chart-flow {
+  animation: forma-chart-flow 3.4s linear infinite;
+}
+
+.forma-chart-flow-slow {
+  animation: forma-chart-flow 4.8s linear infinite;
+}
+
+.forma-dash-drift {
+  animation: forma-dash-drift 2.6s linear infinite;
+}
+
+.forma-ring-halo {
+  animation: forma-ring-breathe 3.8s ease-in-out infinite;
+  transform-origin: center;
+  will-change: transform, opacity;
+}
+
+.forma-beacon-pulse {
+  animation: forma-beacon-pulse 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.forma-bar-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.forma-bar-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.52), transparent);
+  animation: forma-bar-shimmer 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform;
+}
+
+.forma-stage-drift-a {
+  animation: forma-stage-drift-a 14s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.forma-stage-drift-b {
+  animation: forma-stage-drift-b 18s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.forma-glow-border {
+  background: linear-gradient(
+    120deg,
+    var(--forma-chart-cobalt),
+    var(--forma-chart-emerald),
+    var(--forma-chart-cobalt)
+  );
+  background-size: 220% 220%;
+  animation: forma-glow-border-pan 6.5s ease-in-out infinite;
+}
+
+.forma-nav-glow {
+  box-shadow: 0 0 12px var(--forma-chart-cobalt-halo);
+}
+
+.forma-cta-glow {
+  box-shadow: 0 10px 28px -10px var(--forma-chart-cobalt-halo);
+}
+
+.forma-cta-glow:hover {
+  box-shadow: 0 14px 36px -10px var(--forma-chart-cobalt-halo);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -591,7 +765,16 @@ body {
   .forma-liquid-chrome-sweep,
   .forma-photo-drift,
   .forma-cover-sheen,
-  .forma-folio-float {
+  .forma-folio-float,
+  .forma-chart-flow,
+  .forma-chart-flow-slow,
+  .forma-dash-drift,
+  .forma-ring-halo,
+  .forma-beacon-pulse,
+  .forma-bar-shimmer::after,
+  .forma-stage-drift-a,
+  .forma-stage-drift-b,
+  .forma-glow-border {
     animation: none !important;
   }
 }

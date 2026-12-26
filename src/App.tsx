@@ -15,6 +15,7 @@ import {
   ThemeMode,
   UserLifeProfile,
   VaultEntry,
+  WorkspaceTrackId,
   WorkspaceView,
 } from './types/os';
 import {
@@ -33,15 +34,23 @@ import {
 } from './core/environment';
 import {
   getGymStorageKey,
+  getScheduledSessionForDate,
   readGymState,
   writeGymState,
 } from './core/gymTraining';
 import {
+  defaultUserLifeProfile,
   isLightDayActive,
   recordWorkspaceVisit,
   resolveRhythmTimeWindow,
   shouldShowFreshStart,
 } from './core/lifeProfile';
+import {
+  applyTrackCapabilities,
+  getTrackPreset,
+  getTrackSubnavItems,
+  resolveWorkspaceTrack,
+} from './core/workspaceTrack';
 import { buildAiContextSummary, executeAiAction } from './lib/aiActionRunner';
 import { seedStarterTemplatesForProfile } from './lib/starterTemplates';
 import {
@@ -61,10 +70,10 @@ import { toLocalIsoDate } from './core/osEngine';
 import type { ValidatedOsImportBundle } from './core/safeImport';
 import {
   buildLifeProfileFromQuickSetup,
+  buildPersonalizedLaunchSeed,
   buildTourSteps,
   ConfirmedWorkspaceAction,
   doesActionCompleteStep,
-  findFeatureStepIndex,
   findStepIndexById,
   OnboardingArtifacts,
   OnboardingReflection,
@@ -84,6 +93,7 @@ import {
 import { isHabitMilestoneCount, pickFeedbackMessage } from './core/feedback';
 import { computeHabitStreak } from './core/osEngine';
 import {
+  buildMorningBriefing,
   dispatchMorningNudge,
   readMorningNudgePrefs,
   shouldTriggerMorningNudge,
@@ -92,13 +102,23 @@ import {
 import {
   BillingConfigResponse,
   BillingStatusResponse,
+  clearPendingCheckoutIntent,
   fetchBillingConfig,
   fetchBillingStatus,
+  readPendingCheckoutIntent,
+  startDirectCheckout,
+  verifyRegionalPaymentSession,
   verifyStripeCheckoutSession,
+  writePendingCheckoutIntent,
 } from './lib/billingClient';
 import { useOrynWorkspace } from './hooks/useOrynWorkspace';
 import { useGoogleCalendarSync } from './hooks/useGoogleCalendarSync';
-import type { IntelligenceEngineId } from './core/billingPlans';
+import type {
+  BillingInterval,
+  BillingPaymentRail,
+  IntelligenceEngineId,
+  PaidBillingPlanId,
+} from './core/billingPlans';
 import { DestinationErrorBoundary, ErrorBoundary } from './components/ErrorBoundary';
 import { AuthModal } from './components/AuthModal';
 import { ToastHost, ToastItem } from './components/ToastHost';
@@ -183,10 +203,12 @@ const ProBillingDialog = lazy(() =>
 
 const FREE_BILLING_STATUS: BillingStatusResponse = {
   isPro: false,
+  planTier: 'free',
   planInterval: null,
   status: 'free',
   currentPeriodEnd: null,
   hasProAccess: false,
+  hasOperatorAccess: false,
   trialActive: false,
   trialDaysRemaining: 0,
   trialEndsAt: null,
@@ -233,6 +255,7 @@ function FormaOrynApp() {
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [billingOpen, setBillingOpen] = useState(false);
   const [billingConfig, setBillingConfig] = useState<BillingConfigResponse | null>(null);
+  const [upgradingPlanId, setUpgradingPlanId] = useState<PaidBillingPlanId | null>(null);
   const [billingStatusState, setBillingStatusState] = useState<{
     uid: string;
     data: BillingStatusResponse;
@@ -269,7 +292,6 @@ function FormaOrynApp() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [showLandingOverride, setShowLandingOverride] = useState(false);
   const [aiAuditLog, setAiAuditLog] = useState<AiAuditEntry[]>([]);
-  const [showTourInvite, setShowTourInvite] = useState(false);
   const [retryingEnvSync, setRetryingEnvSync] = useState(false);
   const [enteredFromPortal, setEnteredFromPortal] = useState(false);
   const [sessionLastActiveIso, setSessionLastActiveIso] = useState<string | undefined>(undefined);
@@ -363,10 +385,17 @@ function FormaOrynApp() {
     const params = new URLSearchParams(window.location.search);
     const checkoutResult = params.get('checkout');
     const sessionId = params.get('session_id');
+    const paystackRef = params.get('reference') || params.get('trxref');
+    const flutterwaveTxId = params.get('transaction_id');
 
     const cleanCheckoutUrl = () => {
       params.delete('checkout');
       params.delete('session_id');
+      params.delete('reference');
+      params.delete('trxref');
+      params.delete('transaction_id');
+      params.delete('tx_ref');
+      params.delete('status');
       const nextSearch = params.toString();
       const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
       window.history.replaceState({}, '', nextUrl);
@@ -378,9 +407,12 @@ function FormaOrynApp() {
         .then((statusData) => {
           if (!active) return;
           setBillingStatusState({ uid, data: statusData });
+          void fetchBillingConfig().then((cfg) => {
+            if (active) setBillingConfig(cfg);
+          });
           pushToast(
             statusData.isPro
-              ? 'Welcome to FORMA Pro — your membership is active.'
+              ? `Welcome to FORMA ${statusData.planTier === 'operator' ? 'Operator' : 'Pro'} — your membership is active.`
               : 'Checkout completed — verifying subscription status.',
             statusData.isPro ? 'positive' : 'neutral'
           );
@@ -392,11 +424,57 @@ function FormaOrynApp() {
             'danger'
           );
         });
+    } else if (checkoutResult === 'paystack' && paystackRef) {
+      cleanCheckoutUrl();
+      void verifyRegionalPaymentSession({ rail: 'paystack', reference: paystackRef })
+        .then((statusData) => {
+          if (!active) return;
+          setBillingStatusState({ uid, data: statusData });
+          void fetchBillingConfig().then((cfg) => {
+            if (active) setBillingConfig(cfg);
+          });
+          pushToast(
+            statusData.isPro
+              ? `Welcome to FORMA ${statusData.planTier === 'operator' ? 'Operator' : 'Pro'} — Paystack payment verified.`
+              : 'Payment verified.',
+            statusData.isPro ? 'positive' : 'neutral'
+          );
+        })
+        .catch((err) => {
+          if (!active) return;
+          pushToast(
+            err instanceof Error ? err.message : 'Could not verify Paystack payment.',
+            'danger'
+          );
+        });
+    } else if (checkoutResult === 'flutterwave' && flutterwaveTxId) {
+      cleanCheckoutUrl();
+      void verifyRegionalPaymentSession({ rail: 'flutterwave', transactionId: flutterwaveTxId })
+        .then((statusData) => {
+          if (!active) return;
+          setBillingStatusState({ uid, data: statusData });
+          void fetchBillingConfig().then((cfg) => {
+            if (active) setBillingConfig(cfg);
+          });
+          pushToast(
+            statusData.isPro
+              ? `Welcome to FORMA ${statusData.planTier === 'operator' ? 'Operator' : 'Pro'} — Flutterwave payment verified.`
+              : 'Payment verified.',
+            statusData.isPro ? 'positive' : 'neutral'
+          );
+        })
+        .catch((err) => {
+          if (!active) return;
+          pushToast(
+            err instanceof Error ? err.message : 'Could not verify Flutterwave payment.',
+            'danger'
+          );
+        });
     } else {
       if (checkoutResult === 'canceled') {
         cleanCheckoutUrl();
         void Promise.resolve().then(() => {
-          if (active) pushToast('Checkout canceled — your Personal plan stays free.', 'neutral');
+          if (active) pushToast('Checkout canceled — your Free OS keeps everything safe.', 'neutral');
         });
       }
       void fetchBillingStatus().then((statusData) => {
@@ -408,6 +486,80 @@ function FormaOrynApp() {
       active = false;
     };
   }, [os.authReady, os.loadingCloud, os.mode, os.user?.uid, pushToast]);
+
+  const handleInstantCheckout = useCallback(
+    async (opts: {
+      planId: PaidBillingPlanId;
+      interval: BillingInterval;
+      rail?: BillingPaymentRail;
+    }) => {
+      if (upgradingPlanId) return;
+      const resolvedRail: BillingPaymentRail =
+        opts.rail ??
+        (billingConfig?.stripeConfigured
+          ? 'stripe'
+          : billingConfig?.paystackConfigured
+          ? 'paystack'
+          : billingConfig?.flutterwaveConfigured
+          ? 'flutterwave'
+          : 'stripe');
+
+      if (os.mode !== 'cloud' || !os.user?.uid) {
+        writePendingCheckoutIntent({
+          planId: opts.planId,
+          interval: opts.interval,
+          rail: resolvedRail,
+        });
+        os.setAuthError(null);
+        setAuthModalOpen(true);
+        pushToast('Sign in with Google and FORMA will take you straight to checkout.', 'neutral');
+        return;
+      }
+
+      setUpgradingPlanId(opts.planId);
+      try {
+        const res = await startDirectCheckout({
+          planId: opts.planId,
+          interval: opts.interval,
+          rail: resolvedRail,
+        });
+        if (res.redirectedToPortal) {
+          pushToast('Opening your Billing Portal to manage your plan.', 'neutral');
+        }
+        try {
+          if (window.top && window.top !== window) {
+            window.top.location.href = res.url;
+            return;
+          }
+        } catch {
+          // Fall back to current frame navigation
+        }
+        window.location.assign(res.url);
+      } catch (err) {
+        pushToast(
+          err instanceof Error ? err.message : 'Unable to start checkout.',
+          'danger'
+        );
+      } finally {
+        setUpgradingPlanId(null);
+      }
+    },
+    [upgradingPlanId, billingConfig, os, pushToast]
+  );
+
+  useEffect(() => {
+    if (!os.authReady || os.loadingCloud || os.mode !== 'cloud' || !os.user?.uid) return;
+    const pending = readPendingCheckoutIntent();
+    if (!pending) return;
+    clearPendingCheckoutIntent();
+    queueMicrotask(() => {
+      void handleInstantCheckout({
+        planId: pending.planId,
+        interval: pending.interval,
+        rail: pending.rail,
+      });
+    });
+  }, [os.authReady, os.loadingCloud, os.mode, os.user?.uid, handleInstantCheckout]);
   const [onboarding, setOnboarding] = useState<PerUserOnboardingState>(() =>
     resolveEffectiveOnboardingState('preview', os.profile)
   );
@@ -816,6 +968,23 @@ function FormaOrynApp() {
     [effectiveUid, os]
   );
 
+  const handleToggleOptionalLifeTag = useCallback(
+    (tagId: 'faith' | 'family') => {
+      const existing = environmentConfigRef.current.userLifeProfile ?? defaultUserLifeProfile();
+      const currentTags = Array.isArray(existing.focusTags) ? existing.focusTags : [];
+      const nextTags = currentTags.includes(tagId)
+        ? currentTags.filter((t) => t !== tagId)
+        : [...currentTags, tagId];
+      void persistEnvironmentPatch({
+        userLifeProfile: {
+          ...existing,
+          focusTags: nextTags,
+        },
+      });
+    },
+    [persistEnvironmentPatch]
+  );
+
   const handleRetryEnvironmentSync = useCallback(async () => {
     if (retryingEnvSync) return;
     setRetryingEnvSync(true);
@@ -914,12 +1083,30 @@ function FormaOrynApp() {
       const habitsOpenCount = goodHabits.filter(
         (h) => !(h.completedDates ?? []).includes(currentDayIso)
       ).length;
+      const gym = readGymState(effectiveUid);
+      const gymToday = getScheduledSessionForDate(gym, currentDayIso);
+      const heavyGymLabelToday =
+        !gymToday.isRest &&
+        (/leg|lower|full|heavy|squat|deadlift/i.test(gymToday.label) ||
+          (gymToday.exercises?.length ?? 0) >= 5)
+          ? gymToday.label
+          : null;
+      const briefing = buildMorningBriefing({
+        tasks: os.tasks,
+        events: os.events,
+        clients: os.clients,
+        contacts: os.vault.filter((v) => v.kind === 'contact'),
+        heavyGymLabelToday,
+        todayIso: currentDayIso,
+      });
       writeMorningNudgePrefs(effectiveUid, { ...prefs, lastSentIso: currentDayIso });
       dispatchMorningNudge({
         openTaskCount: openTasks.length,
         overdueCount,
-        topTaskTitle: openTasks[0]?.title,
+        topTaskTitle: briefing.bigMove.taskId ? briefing.bigMove.title : openTasks[0]?.title,
         habitsOpenCount,
+        quickWinCount: briefing.quickWins.length,
+        warningHeadline: briefing.warning.kind === 'clear' ? undefined : briefing.warning.title,
         pushToast,
       });
     };
@@ -935,6 +1122,9 @@ function FormaOrynApp() {
     os.mode,
     os.tasks,
     os.habits,
+    os.events,
+    os.clients,
+    os.vault,
     showLandingOverride,
     effectiveUid,
     currentDayIso,
@@ -1112,6 +1302,26 @@ function FormaOrynApp() {
     [os, pushToast]
   );
 
+  const handleBatchUpdateTaskDates = useCallback(
+    async (
+      updates: Array<{ task: TaskItem; nextDueDate: string }>,
+      toastMessage?: string
+    ): Promise<boolean> => {
+      if (updates.length === 0) return true;
+      const results = await Promise.all(
+        updates.map(({ task, nextDueDate }) => os.updateTask({ ...task, dueDate: nextDueDate }))
+      );
+      const allOk = results.every(Boolean);
+      if (allOk) {
+        pushToast(toastMessage || 'Tomorrow recalibrated calmly.', 'positive');
+      } else {
+        pushToast('Some tasks could not be updated — please retry.', 'danger');
+      }
+      return allOk;
+    },
+    [os, pushToast]
+  );
+
   const handleToggleCapability = useCallback(
     (cap: CapabilityId) => {
       const enabled = isCapabilityEnabled(environmentConfigRef.current, cap);
@@ -1207,7 +1417,7 @@ function FormaOrynApp() {
     setGuideOpen(true);
   }, []);
   const handleOpenDefaultGuide = useCallback(() => handleOpenGuide('flow'), [handleOpenGuide]);
-  const handleDismissTourInvite = useCallback(() => setShowTourInvite(false), []);
+  const handleDismissTourInvite = useCallback(() => {}, []);
 
   const handleSetSimpleMode = useCallback(
     (nextSimple: boolean) => {
@@ -1304,31 +1514,6 @@ function FormaOrynApp() {
     [tourSteps, persistOnboarding]
   );
 
-  const handleStartTour = useCallback(
-    (track: OnboardingTrack = 'essentials', startIndex = 0) => {
-      const stepsForTrack = buildTourSteps({
-        simpleMode: onboardingRef.current.focusMode === 'simple',
-        enabledModules: os.profile.enabledModules,
-        track,
-        environmentConfig: environmentConfigRef.current,
-      });
-      const clamped = Math.max(0, Math.min(stepsForTrack.length - 1, startIndex));
-      const stepId = stepsForTrack[clamped]?.id || 'welcome';
-      setTourStep(clamped);
-      setTourOpen(true);
-      if (startIndex === 0) setTourArtifacts({});
-      persistOnboarding((prev) => ({
-        ...prev,
-        track,
-        completed: startIndex === 0 ? false : prev.completed,
-        paused: false,
-        currentStepId: stepId,
-        completedStepIds: startIndex === 0 ? [] : prev.completedStepIds,
-      }));
-    },
-    [os.profile.enabledModules, persistOnboarding, setTourOpen]
-  );
-
   const handleSwitchTrack = useCallback(
     (nextTrack: OnboardingTrack, startIndex = 0) => {
       const stepsForTrack = buildTourSteps({
@@ -1348,38 +1533,6 @@ function FormaOrynApp() {
       }));
     },
     [os.profile.enabledModules, persistOnboarding]
-  );
-
-  const handleResumeTour = useCallback(() => {
-    const idx = findStepIndexById(tourSteps, onboardingRef.current.currentStepId);
-    setTourStep(idx);
-    setTourOpen(true);
-    persistOnboarding((prev) => ({
-      ...prev,
-      paused: false,
-    }));
-  }, [tourSteps, persistOnboarding, setTourOpen]);
-
-  const handleStartFeatureTour = useCallback(
-    (featureKey: string) => {
-      const fullSteps = buildTourSteps({
-        simpleMode: onboardingRef.current.focusMode === 'simple',
-        enabledModules: os.profile.enabledModules,
-        track: 'full',
-        environmentConfig: environmentConfigRef.current,
-      });
-      const idx = findFeatureStepIndex(fullSteps, featureKey);
-      const stepId = fullSteps[idx]?.id || 'welcome';
-      setTourStep(idx);
-      setTourOpen(true);
-      persistOnboarding((prev) => ({
-        ...prev,
-        track: 'full',
-        paused: false,
-        currentStepId: stepId,
-      }));
-    },
-    [os.profile.enabledModules, persistOnboarding, setTourOpen]
   );
 
   const handleCloseTour = useCallback(
@@ -1498,30 +1651,90 @@ function FormaOrynApp() {
       if (cleanName) {
         os.updateProfilePatch({ displayName: cleanName });
       }
-      const { userLifeProfile, enabledCapabilities } = buildLifeProfileFromQuickSetup(
+      const { userLifeProfile, enabledCapabilities, pace } = buildLifeProfileFromQuickSetup(
         payload.selectedCardIds,
         environmentConfigRef.current.userLifeProfile,
         payload.occupation,
         {
           energyWindow: payload.energyWindow,
           bottleneck: payload.bottleneck,
+          identityTier: payload.identityTier,
+          identityTiers: payload.identityTiers,
+          dailyBudget: payload.dailyBudget,
         }
       );
+      const resolvedTrack: WorkspaceTrackId = payload.identityTiers?.includes('active_builder') ||
+        payload.identityTier === 'active_builder'
+        ? 'solopreneur'
+        : 'aspiring_builder';
+      const nextCapabilities = applyTrackCapabilities(enabledCapabilities, resolvedTrack);
+      const nextLifeProfile: UserLifeProfile = {
+        ...userLifeProfile,
+        workspaceTrack: resolvedTrack,
+      };
       await persistEnvironmentPatch({
-        userLifeProfile,
-        enableCapabilities: enabledCapabilities,
+        userLifeProfile: nextLifeProfile,
+        enableCapabilities: nextCapabilities,
+        pace: resolvedTrack === 'solopreneur' ? 'full' : pace,
+        overviewSections: getTrackPreset(resolvedTrack).overviewSections,
         markArchitectCompleted: true,
         summary: '',
       });
       if (payload.focusGoal.trim()) {
         const cleanGoal = payload.focusGoal.trim();
-        const normalizedGoal = cleanGoal.toLowerCase();
         writeSavedThirtyDayGoal(effectiveUid, cleanGoal);
-        const alreadyExists = os.tasks.some(
-          (t) => t.status !== 'done' && t.title.trim().toLowerCase() === normalizedGoal
-        );
-        if (!alreadyExists) {
-          await handleQuickCreateTask(cleanGoal, 'now');
+        const launchSeed = buildPersonalizedLaunchSeed({
+          focusGoal: cleanGoal,
+          identityTier: payload.identityTier,
+          identityTiers: payload.identityTiers,
+          dailyBudget: payload.dailyBudget,
+          energyWindow: payload.energyWindow,
+          todayIso: currentDayIso,
+        });
+        if (launchSeed) {
+          const projExists = os.projects.some(
+            (p) => p.title.trim().toLowerCase() === launchSeed.project.title.toLowerCase()
+          );
+          if (!projExists) {
+            await os.createProject({
+              kind: 'project',
+              title: launchSeed.project.title,
+              purpose: launchSeed.project.purpose,
+              successCriteria: launchSeed.project.successCriteria,
+              domain: launchSeed.project.domain,
+              areaId: launchSeed.project.domain === 'agency' ? 'business_agency' : 'personal_dev',
+              quarter: launchSeed.project.quarter,
+              status: 'in_progress',
+              actionSteps: launchSeed.project.actionSteps,
+              dueDate: launchSeed.project.dueDate,
+            });
+          }
+          const existingTaskTitles = new Set(
+            os.tasks.filter((t) => t.status !== 'done').map((t) => t.title.trim().toLowerCase())
+          );
+          for (const taskSeed of launchSeed.tasks) {
+            if (!existingTaskTitles.has(taskSeed.title.toLowerCase())) {
+              existingTaskTitles.add(taskSeed.title.toLowerCase());
+              await handleQuickCreateTask(taskSeed.title, taskSeed.priority);
+            }
+          }
+          const blockExists = os.events.some(
+            (e) =>
+              e.date === launchSeed.focusBlock.date &&
+              e.title.trim().toLowerCase() === launchSeed.focusBlock.title.toLowerCase()
+          );
+          if (!blockExists) {
+            await os.createEvent({
+              title: launchSeed.focusBlock.title,
+              notes: 'Protected Day 1 focus block created from onboarding.',
+              kind: 'event',
+              domain: launchSeed.focusBlock.domain,
+              date: launchSeed.focusBlock.date,
+              allDay: false,
+              startTime: launchSeed.focusBlock.startTime,
+              endTime: launchSeed.focusBlock.endTime,
+            });
+          }
         }
       }
       clearLandingSeed();
@@ -1535,12 +1748,11 @@ function FormaOrynApp() {
           await handleQuickCreateHabit(cleanHabit, h.cue, false);
         }
       }
-      setShowTourInvite(false);
       setGuideOpen(false);
       setActiveView('command');
       pushToast(cleanName ? `Welcome, ${cleanName}. Your workspace is ready.` : 'Your workspace is ready.', 'positive');
     },
-    [os, effectiveUid, persistEnvironmentPatch, handleQuickCreateTask, handleQuickCreateHabit, pushToast]
+    [os, effectiveUid, currentDayIso, persistEnvironmentPatch, handleQuickCreateTask, handleQuickCreateHabit, pushToast]
   );
 
   const handleLockInFreshWeek = useCallback(
@@ -1852,34 +2064,56 @@ function FormaOrynApp() {
     [aiOpen, os, inboxCount, environmentConfig]
   );
 
-  const organiseSubnav = useMemo<SubnavItem[]>(() => {
-    const items: SubnavItem[] = [
-      { id: 'tasks', label: 'Tasks' },
-      { id: 'projects', label: 'Projects' },
-      { id: 'calendar', label: 'Calendar' },
-    ];
-    if (isCapabilityEnabled(environmentConfig, 'agency')) items.push({ id: 'agency', label: 'Clients' });
-    if (isCapabilityEnabled(environmentConfig, 'finance')) items.push({ id: 'finance', label: 'Finance' });
-    return items;
-  }, [environmentConfig]);
+  const workspaceTrack = useMemo(
+    () => resolveWorkspaceTrack(environmentConfig.userLifeProfile),
+    [environmentConfig.userLifeProfile]
+  );
 
-  const knowledgeSubnav = useMemo<SubnavItem[]>(() => {
-    const items: SubnavItem[] = [
-      { id: 'vault', label: 'Vault' },
-      { id: 'inbox', label: 'Inbox', badge: inboxCount > 3 ? inboxCount : undefined },
-    ];
-    if (isCapabilityEnabled(environmentConfig, 'contacts')) items.push({ id: 'contacts', label: 'People' });
-    if (isCapabilityEnabled(environmentConfig, 'academics')) items.push({ id: 'student', label: 'Academics' });
-    return items;
-  }, [environmentConfig, inboxCount]);
+  const handleSwitchWorkspaceTrack = useCallback(
+    async (nextTrack: WorkspaceTrackId) => {
+      const currentProfile = environmentConfigRef.current.userLifeProfile ?? defaultUserLifeProfile();
+      const preset = getTrackPreset(nextTrack);
+      const currentCaps = environmentConfigRef.current.enabledCapabilities;
+      const nextCaps = applyTrackCapabilities(currentCaps, nextTrack);
+      const nextProfile: UserLifeProfile = {
+        ...currentProfile,
+        workspaceTrack: nextTrack,
+        occupation:
+          nextTrack === 'solopreneur'
+            ? currentProfile.occupation === 'entrepreneur' || currentProfile.occupation === 'freelancer'
+              ? currentProfile.occupation
+              : preset.defaultOccupation
+            : currentProfile.occupation === 'entrepreneur' || currentProfile.occupation === 'freelancer'
+            ? 'side_builder'
+            : currentProfile.occupation || preset.defaultOccupation,
+        updatedAt: new Date().toISOString(),
+      };
+      await persistEnvironmentPatch({
+        userLifeProfile: nextProfile,
+        enableCapabilities: nextCaps,
+        pace: preset.pace,
+        overviewSections: preset.overviewSections,
+      });
+      setActiveView('command');
+      pushToast(
+        nextTrack === 'solopreneur'
+          ? 'Switched to Solopreneur & Freelancer mode — all records kept.'
+          : 'Switched to Aspiring Builder mode — focus narrowed to your build.',
+        'positive'
+      );
+    },
+    [persistEnvironmentPatch, pushToast]
+  );
 
-  const growthSubnav = useMemo<SubnavItem[]>(() => {
-    const items: SubnavItem[] = [];
-    if (isCapabilityEnabled(environmentConfig, 'habits')) items.push({ id: 'habits', label: 'Habits' });
-    if (isCapabilityEnabled(environmentConfig, 'health')) items.push({ id: 'health', label: 'Gym' });
-    items.push({ id: 'reset', label: 'Weekly Review' });
-    return items;
-  }, [environmentConfig]);
+  const activeSubnavItems = useMemo<SubnavItem[]>(
+    () =>
+      getTrackSubnavItems(workspaceTrack, activeView, environmentConfig, inboxCount).map((item) => ({
+        id: item.view,
+        label: item.label,
+        badge: item.badge,
+      })),
+    [workspaceTrack, activeView, environmentConfig, inboxCount]
+  );
 
   const hasPausedProgress = !onboarding.completed && onboarding.paused;
   const pausedStepLabel =
@@ -1910,6 +2144,9 @@ function FormaOrynApp() {
               setShowLandingOverride(false);
               if (os.mode === 'landing') os.enterPreview();
             }}
+            billingConfig={billingConfig}
+            onInstantUpgrade={(opts) => void handleInstantCheckout(opts)}
+            upgradingPlanId={upgradingPlanId}
           />
         </Suspense>
       ) : (
@@ -1929,8 +2166,8 @@ function FormaOrynApp() {
           onOpenAi={() => setAiOpen(true)}
           onOpenArchitect={() => handleOpenArchitect('customise')}
           onOpenGuide={() => handleOpenGuide('flow')}
-          showResumeTour={hasPausedProgress && !tourOpen}
-          onResumeTour={handleResumeTour}
+          showResumeTour={false}
+          onResumeTour={() => setTourOpen(true)}
           onOpenSync={() => setSyncModalOpen(true)}
           onGoLanding={() => setShowLandingOverride(true)}
           saveState={os.saveState}
@@ -1942,30 +2179,17 @@ function FormaOrynApp() {
           trialDaysRemaining={effectiveBillingStatus.trialDaysRemaining}
           billingStatus={effectiveBillingStatus.status}
           cancelAtPeriodEnd={Boolean(effectiveBillingStatus.cancelAtPeriodEnd)}
+          billingConfig={billingConfig}
           onOpenBilling={() => setBillingOpen(true)}
+          onInstantUpgrade={(opts) => void handleInstantCheckout(opts)}
+          upgradingPlanId={upgradingPlanId}
         >
-          {activeDestination === 'organise' && (
+          {activeSubnavItems.length > 0 && (
             <DestinationSubnav
-              items={organiseSubnav}
+              items={activeSubnavItems}
               activeView={activeView}
               onSelect={handleSelectView}
-              layoutId="forma-subnav-organise"
-            />
-          )}
-          {activeDestination === 'knowledge' && (
-            <DestinationSubnav
-              items={knowledgeSubnav}
-              activeView={activeView}
-              onSelect={handleSelectView}
-              layoutId="forma-subnav-knowledge"
-            />
-          )}
-          {activeDestination === 'growth' && (
-            <DestinationSubnav
-              items={growthSubnav}
-              activeView={activeView}
-              onSelect={handleSelectView}
-              layoutId="forma-subnav-growth"
+              layoutId={`forma-subnav-${workspaceTrack}-${activeDestination}`}
             />
           )}
 
@@ -2012,7 +2236,7 @@ function FormaOrynApp() {
                   onNavigate={handleSelectView}
                   simpleMode={simpleMode}
                   onToggleSimpleMode={() => handleSetSimpleMode(!simpleMode)}
-                  onOpenTour={hasPausedProgress ? handleResumeTour : () => handleStartTour('full', 0)}
+                  onOpenTour={() => setTourOpen(true)}
                   onOpenGuide={handleOpenDefaultGuide}
                   onOpenArchitect={handleOpenDiscoverArchitect}
                   onDismissSetupInvite={handleDismissSetupInvite}
@@ -2036,11 +2260,7 @@ function FormaOrynApp() {
                   }}
                   focusStartSignal={focusStartSignal}
                   preferredFocusTaskId={focusTaskId}
-                  showTourInvite={showTourInvite && !tourOpen}
-                  onStartTailoredTour={() => {
-                    setShowTourInvite(false);
-                    handleStartTour('full', 0);
-                  }}
+                  showTourInvite={false}
                   onDismissTourInvite={handleDismissTourInvite}
                   syncPending={Boolean(environmentConfig.syncPending)}
                   retryingSync={retryingEnvSync}
@@ -2058,6 +2278,8 @@ function FormaOrynApp() {
                   onSkipMissedHabit={handleSkipMissedHabit}
                   onDropTask={handleDropTask}
                   onMoveAllMissedToToday={handleMoveAllMissedToToday}
+                  onBatchUpdateTaskDates={handleBatchUpdateTaskDates}
+                  onUpdateEvent={os.updateEvent}
                   freshStartDays={freshStartState.show ? freshStartState.daysAway : 0}
                   onPickFreshStartTask={handlePickFreshStartTask}
                   onDismissFreshStart={handleDismissFreshStart}
@@ -2097,6 +2319,7 @@ function FormaOrynApp() {
                   habits={os.habits}
                   courses={os.courses}
                   clients={os.clients}
+                  vault={os.vault}
                   projectsPage={os.pagination.projects}
                   tasksPage={os.pagination.tasks}
                   eventsPage={os.pagination.events}
@@ -2108,6 +2331,7 @@ function FormaOrynApp() {
                   onDeleteProject={os.deleteProject}
                   onCreateTask={os.createTask}
                   onUpdateTask={os.updateTask}
+                  onBatchUpdateTaskDates={handleBatchUpdateTaskDates}
                   onSetTaskStatus={os.setTaskStatus}
                   onDeleteTask={os.deleteTask}
                   onCreateEvent={os.createEvent}
@@ -2283,10 +2507,11 @@ function FormaOrynApp() {
                   onResetPreview={os.resetPreview}
                   simpleMode={simpleMode}
                   onSetSimpleMode={handleSetSimpleMode}
-                  onOpenTour={() => handleStartTour('essentials', 0)}
-                  onOpenFullTour={() => handleStartTour('full', 0)}
+                  onOpenTour={() => setTourOpen(true)}
                   onOpenGuide={() => handleOpenGuide('flow')}
                   environmentConfig={environmentConfig}
+                  workspaceTrack={workspaceTrack}
+                  onSwitchWorkspaceTrack={handleSwitchWorkspaceTrack}
                   onToggleCapability={handleToggleCapability}
                   onToggleOverviewSection={handleToggleOverviewSection}
                   onMoveOverviewSection={handleMoveOverviewSection}
@@ -2298,6 +2523,9 @@ function FormaOrynApp() {
                   billingConfig={billingConfig}
                   billingStatus={effectiveBillingStatus}
                   onOpenBilling={() => setBillingOpen(true)}
+                  onInstantUpgrade={(opts) => void handleInstantCheckout(opts)}
+                  upgradingPlanId={upgradingPlanId}
+                  onToggleOptionalLifeTag={handleToggleOptionalLifeTag}
                   googleConnected={googleSync.googleConnected}
                   googleNeedsReconnect={googleSync.googleNeedsReconnect}
                   syncingGoogle={googleSync.syncingGoogle}
@@ -2383,7 +2611,6 @@ function FormaOrynApp() {
                   setAiOpen(false);
                   handleOpenArchitect('customise');
                 }}
-                onStartTour={() => handleStartTour('full', 0)}
                 isAuthenticated={os.mode === 'cloud'}
                 hasProAccess={os.mode !== 'cloud' ? true : effectiveBillingStatus.hasProAccess}
                 trialActive={effectiveBillingStatus.trialActive}
@@ -2429,10 +2656,6 @@ function FormaOrynApp() {
                 onEnterDestination={(dest) => {
                   handleSelectView(resolveDefaultViewForDestination(environmentConfigRef.current, dest));
                 }}
-                onStartTour={() => {
-                  setShowTourInvite(false);
-                  handleStartTour('full', 0);
-                }}
                 onOpenAiRefine={() => setAiOpen(true)}
                 config={environmentConfig}
                 initialMode={architectMode}
@@ -2456,7 +2679,6 @@ function FormaOrynApp() {
                     };
                   }
                   const ok = await persistEnvironmentPatch(finalPatch);
-                  setShowTourInvite(false);
                   if (ok) {
                     pushToast('Your personal environment is ready.', 'positive');
                   } else if (os.mode === 'cloud') {
@@ -2509,10 +2731,9 @@ function FormaOrynApp() {
                 tourCompleted={onboarding.completed}
                 hasPausedProgress={hasPausedProgress}
                 pausedStepLabel={pausedStepLabel}
-                onResumeTour={handleResumeTour}
-                onRestartTour={() => handleStartTour('essentials', 0)}
-                onStartFullTour={() => handleStartTour('full', 0)}
-                onStartFeatureTour={handleStartFeatureTour}
+                onResumeTour={() => setTourOpen(true)}
+                onRestartTour={() => setTourOpen(true)}
+                onStartFeatureTour={() => setTourOpen(true)}
                 onNavigate={handleSelectView}
                 onSwitchToFullMode={() => handleSetSimpleMode(false)}
               />

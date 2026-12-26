@@ -49,9 +49,9 @@ export function HomeScreenInstallAnimation({
     ? 'bg-[#111114]/95 border-white/10'
     : 'bg-white/95 border-black/10';
   const tileIdle = isDark ? 'bg-white/[0.08]' : 'bg-black/[0.07]';
-  const formaIconBg = isDark ? 'bg-[#F5F5F3] text-[#08080A]' : 'bg-[#0B0B0C] text-[#FFFFFF]';
-  const ringBorder = isDark ? 'border-[#F5F5F3]/80' : 'border-[#0B0B0C]/80';
-  const pulseBg = isDark ? 'bg-white/18' : 'bg-black/14';
+  const formaIconBg = 'bg-accent text-accent-ink';
+  const ringBorder = 'border-[var(--forma-cobalt-border)]';
+  const pulseBg = 'bg-[var(--forma-chart-cobalt-soft)]';
 
   const pulseTransition = reduced
     ? { duration: 0.01 }
@@ -403,9 +403,7 @@ export function AddToHomeScreenModal({
     ? 'bg-[#0E0E11] border-white/14 text-[#F5F5F3]'
     : 'bg-[#F8F8F5] border-black/12 text-[#0B0B0C]';
   const mutedClass = isDark ? 'text-[#9A9AA4]' : 'text-[#5A5A62]';
-  const primaryBtn = isDark
-    ? 'bg-[#F5F5F3] text-[#08080A] hover:bg-[#DCDCD8]'
-    : 'bg-[#0B0B0C] text-[#FFFFFF] hover:bg-[#262629]';
+  const primaryBtn = 'bg-accent text-accent-ink hover:bg-accent-hover forma-cta-glow';
   const secondaryBtn = isDark
     ? 'border-white/16 text-[#F5F5F3] hover:bg-white/8'
     : 'border-black/14 text-[#0B0B0C] hover:bg-black/6';
@@ -472,9 +470,7 @@ export function AddToHomeScreenModal({
                           className={cn(
                             'block h-1.5 rounded-full transition-all duration-300',
                             active
-                              ? isDark
-                                ? 'w-6 bg-[#F5F5F3]'
-                                : 'w-6 bg-[#0B0B0C]'
+                              ? 'w-6 bg-accent forma-nav-glow'
                               : isDark
                               ? 'w-1.5 bg-white/25 hover:bg-white/50'
                               : 'w-1.5 bg-black/22 hover:bg-black/48'
@@ -518,9 +514,7 @@ export function AddToHomeScreenModal({
                         className={cn(
                           'w-full rounded-xl border px-3.5 py-2.5 text-left transition-colors flex items-start gap-3 cursor-pointer',
                           active
-                            ? isDark
-                              ? 'border-white/35 bg-white/[0.07]'
-                              : 'border-black/32 bg-white shadow-xs'
+                            ? 'border-[var(--forma-cobalt-border)] bg-[var(--forma-chart-cobalt-soft)]'
                             : isDark
                             ? 'border-white/10 bg-transparent hover:border-white/20'
                             : 'border-black/9 bg-transparent hover:border-black/18'
@@ -530,13 +524,9 @@ export function AddToHomeScreenModal({
                           className={cn(
                             'mt-0.5 w-5 h-5 rounded-full font-mono text-[9.5px] inline-flex items-center justify-center shrink-0 tabular-nums border',
                             active
-                              ? isDark
-                                ? 'bg-[#F5F5F3] text-[#08080A] border-[#F5F5F3]'
-                                : 'bg-[#0B0B0C] text-[#FFFFFF] border-[#0B0B0C]'
+                              ? 'bg-accent text-accent-ink border-accent'
                               : done
-                              ? isDark
-                                ? 'border-white/30 text-white/80'
-                                : 'border-black/28 text-black/80'
+                              ? 'border-[var(--forma-emerald-border)] text-positive'
                               : isDark
                               ? 'border-white/14 text-white/50'
                               : 'border-black/14 text-black/50'

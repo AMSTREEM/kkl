@@ -113,7 +113,10 @@ export type OccupationSituationId =
   | 'side_builder'
   | 'student';
 
+export type WorkspaceTrackId = 'aspiring_builder' | 'solopreneur';
+
 export interface UserLifeProfile {
+  workspaceTrack?: WorkspaceTrackId;
   occupation?: OccupationSituationId;
   selectedAreas: LifeAreaId[];
   primaryAreas: LifeAreaId[];

@@ -365,3 +365,70 @@ test('buildLifeProfileFromQuickSetup persists energyWindow, bottleneck, and occu
   assert.ok(res.enabledCapabilities.includes('agency'));
 });
 
+test('buildLifeProfileFromQuickSetup routes Active Builder, Aspiring Builder, and Self-Improver cleanly', async () => {
+  const { buildLifeProfileFromQuickSetup, buildPersonalizedLaunchSeed } = await import('./onboarding');
+
+  const active = buildLifeProfileFromQuickSetup(['work_goals'], undefined, undefined, {
+    identityTier: 'active_builder',
+    dailyBudget: '3h_plus',
+  });
+  assert.ok(active.enabledCapabilities.includes('agency'));
+  assert.ok(active.enabledCapabilities.includes('contacts'));
+  assert.equal(active.pace, 'full');
+
+  const self = buildLifeProfileFromQuickSetup(['daily_habits'], undefined, undefined, {
+    identityTier: 'self_improver',
+    dailyBudget: '30m',
+  });
+  assert.ok(self.enabledCapabilities.includes('habits'));
+  assert.ok(self.enabledCapabilities.includes('health'));
+  assert.equal(self.pace, 'simple');
+
+  const seed30 = buildPersonalizedLaunchSeed({
+    focusGoal: 'Launch v1 waitlist',
+    identityTier: 'active_builder',
+    dailyBudget: '30m',
+    energyWindow: 'late_night',
+    todayIso: '2026-04-10',
+  });
+  assert.ok(seed30);
+  assert.equal(seed30.tasks.length, 1);
+  assert.equal(seed30.project.domain, 'agency');
+  assert.equal(seed30.focusBlock.startTime, '20:30');
+  assert.equal(seed30.focusBlock.endTime, '21:00');
+});
+
+test('buildLifeProfileFromQuickSetup merges multi-select identityTiers across Builder and Self-Improver tracks', async () => {
+  const { buildLifeProfileFromQuickSetup, buildPersonalizedLaunchSeed } = await import('./onboarding');
+
+  const aspiringSelf = buildLifeProfileFromQuickSetup(['work_goals', 'daily_habits'], undefined, undefined, {
+    identityTiers: ['aspiring_builder', 'self_improver'],
+    dailyBudget: '90m',
+  });
+  assert.equal(aspiringSelf.userLifeProfile.occupation, 'side_builder');
+  assert.ok(aspiringSelf.enabledCapabilities.includes('habits'));
+  assert.ok(aspiringSelf.enabledCapabilities.includes('health'));
+
+  const activeSelf = buildLifeProfileFromQuickSetup(['work_goals', 'daily_habits'], undefined, undefined, {
+    identityTiers: ['active_builder', 'self_improver'],
+    dailyBudget: '3h_plus',
+  });
+  assert.equal(activeSelf.userLifeProfile.occupation, 'entrepreneur');
+  assert.equal(activeSelf.pace, 'full');
+  assert.ok(activeSelf.enabledCapabilities.includes('agency'));
+  assert.ok(activeSelf.enabledCapabilities.includes('contacts'));
+  assert.ok(activeSelf.enabledCapabilities.includes('habits'));
+  assert.ok(activeSelf.enabledCapabilities.includes('health'));
+
+  const seedDeep = buildPersonalizedLaunchSeed({
+    focusGoal: 'Launch freelance retainer studio',
+    identityTiers: ['active_builder'],
+    dailyBudget: '3h_plus',
+    energyWindow: 'early_morning',
+    todayIso: '2026-04-10',
+  });
+  assert.ok(seedDeep);
+  assert.equal(seedDeep.tasks.length, 5);
+  assert.equal(seedDeep.project.actionSteps?.length, 4);
+  assert.equal(seedDeep.focusBlock.startTime, '08:30');
+});

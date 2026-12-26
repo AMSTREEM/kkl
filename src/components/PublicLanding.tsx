@@ -37,10 +37,22 @@ import {
 import { AddToHomeScreenModal } from './AddToHomeScreenModal';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
+  buildLandingBriefingPreview,
+  runActStageEntrance,
+} from '../lib/landingChoreography';
+import {
+  BillingInterval,
+  BillingPaymentRail,
   calculateYearlySavingsPercent,
+  computeFoundingCohortSnapshot,
+  formatCohortDeadlineShort,
   FORMA_PLANS,
+  OLD_STACK_COST_ITEMS,
+  OLD_STACK_TOTAL_MONTHLY_USD,
+  PaidBillingPlanId,
   PLAN_COMPARISON_ROWS,
 } from '../core/billingPlans';
+import type { BillingConfigResponse } from '../lib/billingClient';
 import { cn } from '../lib/utils';
 
 export interface PublicLandingProps {
@@ -51,6 +63,13 @@ export interface PublicLandingProps {
   onEnterPreview: () => void;
   onEnterWorkspace: () => void;
   onEnterOnboardingInterview?: () => void;
+  billingConfig?: BillingConfigResponse | null;
+  onInstantUpgrade?: (opts: {
+    planId: PaidBillingPlanId;
+    interval: BillingInterval;
+    rail?: BillingPaymentRail;
+  }) => void;
+  upgradingPlanId?: PaidBillingPlanId | null;
 }
 
 type ScreenId = 'cover' | 'focus' | 'layers' | 'rhythm' | 'enter';
@@ -72,38 +91,38 @@ const PULL_CHOICES: readonly PullChoice[] = [
   {
     id: 'overwhelm',
     bottleneck: 'overwhelm',
-    label: 'Too much in my head',
+    label: 'Ideas stuck in drafts',
     shortLabel: 'Three-action cap',
-    payoffTitle: 'Seven open loops narrow to three.',
+    payoffTitle: 'Ambition narrows into three real moves.',
     subtitle:
-      'Keep only what deserves attention today. Everything else rests quietly in Later.',
+      'Keep only what moves the needle today. Everything else waits cleanly in Later.',
   },
   {
     id: 'consistency',
     bottleneck: 'forgetting',
-    label: 'Keeping habits going',
-    shortLabel: 'Daily anchor cues',
-    payoffTitle: 'Routines hold without streak pressure.',
+    label: 'Restarting habits from zero',
+    shortLabel: 'Identity Ledger',
+    payoffTitle: 'Consistency holds without streak shame.',
     subtitle:
-      'No red counters or restarting from zero. Pair small habits with moments you already keep.',
+      'No red counters or starting over from Day 1. Anchor training and daily habits to moments you keep.',
   },
   {
     id: 'work_life_blur',
     bottleneck: 'shifting_schedule',
-    label: 'Work spilling into life',
-    shortLabel: 'Protected close',
-    payoffTitle: 'Clear boundaries that bend with the day.',
+    label: 'Clients eating gym & sleep',
+    shortLabel: 'Collision guard',
+    payoffTitle: 'Projects, training, and recovery fit one day.',
     subtitle:
-      'Switch on Light Day when schedules shift so the evening still stays yours.',
+      'Switch on Light Day when client deadlines spike so training and sleep stay protected.',
   },
   {
     id: 'restart',
     bottleneck: 'low_energy',
-    label: 'Coming back after off days',
-    shortLabel: 'Quiet fresh start',
-    payoffTitle: 'Return without facing a backlog.',
+    label: 'Too overwhelmed to start',
+    shortLabel: 'Clean 10m start',
+    payoffTitle: 'Drop the backlog and move forward today.',
     subtitle:
-      'Older tasks step aside quietly. Pick one realistic starting point and move forward.',
+      'Older tasks step aside quietly. Pick one realistic starting step and rebuild momentum.',
   },
 ];
 
@@ -121,8 +140,8 @@ const ENERGY_CHOICES: readonly EnergyChoice[] = [
     angleDeg: 32,
     lampX: '28%',
     lampY: '16%',
-    accentHexDark: '#F5F5F3',
-    accentHexLight: '#0B0B0C',
+    accentHexDark: '#3B82F6',
+    accentHexLight: '#2563EB',
     icon: Sunrise,
   },
   {
@@ -134,8 +153,8 @@ const ENERGY_CHOICES: readonly EnergyChoice[] = [
     angleDeg: 90,
     lampX: '64%',
     lampY: '14%',
-    accentHexDark: '#DCDCD8',
-    accentHexLight: '#262629',
+    accentHexDark: '#10B981',
+    accentHexLight: '#059669',
     icon: Sun,
   },
   {
@@ -147,8 +166,8 @@ const ENERGY_CHOICES: readonly EnergyChoice[] = [
     angleDeg: 148,
     lampX: '76%',
     lampY: '32%',
-    accentHexDark: '#C4C4CC',
-    accentHexLight: '#343439',
+    accentHexDark: '#60A5FA',
+    accentHexLight: '#1D4ED8',
     icon: Moon,
   },
 ];
@@ -176,6 +195,11 @@ const LAYER_META: ReadonlyArray<{ id: FolioLayerId; label: string; caption: stri
   { id: 'today', label: 'Today', caption: 'Check off items or add your own task directly on the page.' },
   { id: 'rhythm', label: 'Rhythm', caption: 'Start a live 25-minute focus block without switching apps.' },
   { id: 'later', label: 'Later', caption: 'Click any parked item to promote it straight into Today.' },
+  {
+    id: 'compare',
+    label: 'Compare',
+    caption: 'FORMA Pro ($6.49/mo) replaces $64/mo of Notion, Motion, and TickTick.',
+  },
 ];
 
 const COPY_VARIANTS = {
@@ -201,9 +225,18 @@ export function PublicLanding({
   onEnterPreview,
   onEnterWorkspace,
   onEnterOnboardingInterview,
+  billingConfig,
+  onInstantUpgrade,
+  upgradingPlanId,
 }: PublicLandingProps) {
   useDocumentScrollLock(true);
   const reduced = Boolean(useReducedMotion());
+
+  const cohort = billingConfig?.cohort ?? computeFoundingCohortSnapshot();
+  const cohortDeadlineLabel = formatCohortDeadlineShort(cohort.deadlineIso);
+  const cohortStatusLine = cohort.isOpen
+    ? `${cohort.batchLabel} · ${cohort.remainingSeats}/${cohort.maxSeats} seats left${cohortDeadlineLabel ? ` · ends ${cohortDeadlineLabel}` : ''} · $${cohort.activeProMonthlyUsd}/mo locked`
+    : `${cohort.batchLabel} closed · Standard Pro $${cohort.activeProMonthlyUsd}/mo`;
 
   const initialSeed = useMemo(() => readLandingSeed(), []);
   const [selectedPullId, setSelectedPullId] = useState<LandingPullId>(
@@ -240,6 +273,7 @@ export function PublicLanding({
   const oscBRef = useRef<OscillatorNode | null>(null);
   const wheelLockRef = useRef(0);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const editorialStageRef = useRef<HTMLDivElement | null>(null);
 
   const act = screenIndex as FolioAct;
   const currentScreen = SCREENS[screenIndex];
@@ -247,6 +281,15 @@ export function PublicLanding({
     PULL_CHOICES.find((p) => p.id === selectedPullId) ?? PULL_CHOICES[0];
   const activeEnergy =
     ENERGY_CHOICES.find((e) => e.id === selectedEnergyId) ?? ENERGY_CHOICES[2];
+  const liveBriefing = useMemo(
+    () => buildLandingBriefingPreview(activePull.id, activeEnergy.id, tasks[0]?.text),
+    [activePull.id, activeEnergy.id, tasks]
+  );
+
+  useEffect(() => {
+    if (reduced || screenIndex < 0) return;
+    return runActStageEntrance(editorialStageRef.current);
+  }, [screenIndex, reduced]);
 
   // Tactile subtle pointer tilt on the 3D folio
   useEffect(() => {
@@ -616,18 +659,16 @@ export function PublicLanding({
   const headingClass = isDark ? 'text-[#F5F5F3]' : 'text-[#0B0B0C]';
   const bodyClass = isDark ? 'text-[#C4C4CC]' : 'text-[#343439]';
   const metaClass = isDark ? 'text-[#92929D]' : 'text-[#595960]';
-  const primaryBtnClass = isDark
-    ? 'bg-[#F5F5F3] text-[#08080A] hover:bg-[#DCDCD8]'
-    : 'bg-[#0B0B0C] text-[#FFFFFF] hover:bg-[#262629]';
+  const primaryBtnClass =
+    'bg-accent text-accent-ink hover:bg-accent-hover forma-cta-glow';
   const secondaryBtnClass = isDark
     ? 'border-white/18 text-[#F5F5F3] hover:bg-white/8 hover:border-white/32'
     : 'border-black/18 text-[#0B0B0C] hover:bg-black/6 hover:border-black/32';
   const choiceIdleClass = isDark
     ? 'border-white/10 bg-[#111113]/85 text-[#F5F5F3] hover:border-white/24 hover:bg-[#17171A]'
     : 'border-black/10 bg-white/85 text-[#0B0B0C] hover:border-black/24 hover:bg-white';
-  const choiceActiveClass = isDark
-    ? 'border-[#F5F5F3]/60 bg-[#212126] text-[#F5F5F3]'
-    : 'border-[#0B0B0C]/65 bg-[#FFFFFF] text-[#0B0B0C] shadow-sm';
+  const choiceActiveClass =
+    'border-[var(--forma-cobalt-border)] bg-[var(--forma-chart-cobalt-soft)] text-ink';
 
   return (
     <MotionConfig reducedMotion="user">
@@ -639,16 +680,31 @@ export function PublicLanding({
           stageBg
         )}
       >
-        {/* Single clean studio light pool shifting gently with chosen time of day */}
-        <div
-          aria-hidden="true"
-          className="fixed inset-0 z-0 pointer-events-none transition-all duration-1000 ease-out"
-          style={{
-            background: isDark
-              ? `radial-gradient(58% 54% at ${activeEnergy.lampX} ${activeEnergy.lampY}, color-mix(in srgb, ${accentHex} 12%, transparent) 0%, transparent 68%)`
-              : `radial-gradient(60% 56% at ${activeEnergy.lampX} ${activeEnergy.lampY}, color-mix(in srgb, ${accentHex} 9%, transparent) 0%, transparent 72%)`,
-          }}
-        />
+        {/* Ambient drifting cobalt & emerald fields matching Membership & Today */}
+        <div aria-hidden="true" className="fixed inset-0 z-0 pointer-events-none overflow-hidden">
+          <div
+            className="absolute -top-[18%] -left-[10%] w-[52vw] h-[52vw] max-w-[740px] max-h-[740px] rounded-full blur-[110px] forma-stage-drift-a"
+            style={{
+              background:
+                'radial-gradient(circle, var(--forma-chart-cobalt-halo) 0%, transparent 68%)',
+            }}
+          />
+          <div
+            className="absolute -bottom-[20%] -right-[10%] w-[50vw] h-[50vw] max-w-[720px] max-h-[720px] rounded-full blur-[115px] forma-stage-drift-b"
+            style={{
+              background:
+                'radial-gradient(circle, var(--forma-chart-emerald-halo) 0%, transparent 68%)',
+            }}
+          />
+          <div
+            className="absolute inset-0 transition-all duration-1000 ease-out"
+            style={{
+              background: isDark
+                ? `radial-gradient(58% 54% at ${activeEnergy.lampX} ${activeEnergy.lampY}, color-mix(in srgb, ${accentHex} 14%, transparent) 0%, transparent 68%)`
+                : `radial-gradient(60% 56% at ${activeEnergy.lampX} ${activeEnergy.lampY}, color-mix(in srgb, ${accentHex} 10%, transparent) 0%, transparent 72%)`,
+            }}
+          />
+        </div>
 
         {/* Hairline slide progress indicator */}
         <div
@@ -749,7 +805,7 @@ export function PublicLanding({
         <main className="relative z-10 flex-1 min-h-0 flex items-center px-5 sm:px-8 lg:px-14 py-3 sm:py-4 overflow-y-auto lg:overflow-hidden forma-scroll">
           <div className="w-full max-w-6xl mx-auto grid lg:grid-cols-12 gap-4 sm:gap-6 lg:gap-10 items-center my-auto">
             {/* Editorial Copy & Controls */}
-            <div className="lg:col-span-5 order-2 lg:order-1 min-h-[190px] sm:min-h-[260px] flex flex-col justify-center">
+            <div ref={editorialStageRef} className="lg:col-span-5 order-2 lg:order-1 min-h-[190px] sm:min-h-[260px] flex flex-col justify-center">
               <AnimatePresence mode="wait" custom={direction}>
                 <motion.div
                   key={currentScreen.id}
@@ -763,21 +819,27 @@ export function PublicLanding({
                 >
                   {currentScreen.id === 'cover' && (
                     <>
+                      <p
+                        data-folio-stagger=""
+                        className={cn('font-mono text-[11px] uppercase tracking-[0.16em] tabular-nums', metaClass)}
+                      >
+                        {cohortStatusLine}
+                      </p>
                       <h1
+                        data-folio-stagger=""
                         className={cn(
-                          'font-display font-semibold tracking-[-0.04em] leading-[1.03] text-balance',
+                          'font-display font-semibold tracking-[-0.04em] leading-[1.04] text-balance',
                           headingClass
                         )}
-                        style={{ fontSize: 'clamp(2.35rem, 4.5vw, 3.85rem)' }}
+                        style={{ fontSize: 'clamp(1.95rem, 3.7vw, 3.2rem)' }}
                       >
-                        Build your life. Don’t just manage it.
+                        Stop restarting and ship daily.
                       </h1>
-                      <p className={cn('text-sm sm:text-base leading-relaxed max-w-md', bodyClass)}>
-                        Turn scattered ambitions across work, business, training, and personal
-                        growth into structured, consistent progress—built for young builders and
-                        independent professionals.
+                      <p data-folio-stagger="" className={cn('text-sm sm:text-base leading-relaxed max-w-md', bodyClass)}>
+                        1 Big Move in 3 minutes. Zero-guilt recovery. Live 30-day Consistency Ratio.
+                        Built for aspiring builders and solo freelancers tired of managing Notion templates instead of finishing work.
                       </p>
-                      <div className="pt-1 flex flex-wrap items-center gap-3">
+                      <div data-folio-stagger="" className="pt-1 flex flex-wrap items-center gap-3">
                         <button
                           type="button"
                           onClick={handleNext}
@@ -798,23 +860,49 @@ export function PublicLanding({
                             secondaryBtnClass
                           )}
                         >
-                          Build your rhythm
+                          Start 7-day free trial
                         </button>
+                        {onInstantUpgrade && (
+                          <button
+                            type="button"
+                            disabled={upgradingPlanId !== null && upgradingPlanId !== undefined}
+                            onClick={() => {
+                              triggerClick();
+                              onInstantUpgrade({ planId: 'pro', interval: 'monthly' });
+                            }}
+                            className={cn(
+                              'text-xs font-mono underline underline-offset-4 cursor-pointer transition-colors disabled:opacity-60 whitespace-nowrap',
+                              metaClass,
+                              isDark ? 'hover:text-white' : 'hover:text-black'
+                            )}
+                          >
+                            {upgradingPlanId === 'pro'
+                              ? 'Opening checkout...'
+                              : `Instant Pro · $${cohort.activeProMonthlyUsd}/mo`}
+                          </button>
+                        )}
                       </div>
+                      <p data-folio-stagger="" className={cn('font-mono text-[10px] tracking-[0.04em]', metaClass)}>
+                        7-Day Cardless Pro Trial · Zero Auto-Charges · Replaces ${OLD_STACK_TOTAL_MONTHLY_USD}/mo across Notion, Motion, TickTick &amp; CRM
+                      </p>
                     </>
                   )}
 
                   {currentScreen.id === 'focus' && (
                     <>
+                      <p data-folio-stagger="" className={cn('font-mono text-[11px] uppercase tracking-[0.18em]', metaClass)}>
+                        Aspiring builders &amp; freelancers
+                      </p>
                       <h2
+                        data-folio-stagger=""
                         className={cn(
                           'font-display text-2xl sm:text-4xl font-semibold tracking-[-0.035em] leading-[1.08] text-balance',
                           headingClass
                         )}
                       >
-                        What weighs on your day right now?
+                        What keeps pulling you off track right now?
                       </h2>
-                      <div className="grid grid-cols-2 gap-2 sm:gap-2.5">
+                      <div data-folio-stagger="" className="grid grid-cols-2 gap-2 sm:gap-2.5">
                         {PULL_CHOICES.map((choice, idx) => {
                           const active = choice.id === selectedPullId;
                           return (
@@ -841,7 +929,13 @@ export function PublicLanding({
                           );
                         })}
                       </div>
-                      <div className="pt-1">
+                      <p data-folio-stagger="" className={cn('text-xs leading-relaxed max-w-md', bodyClass)}>
+                        Built for two modes: starting your first build with steady daily execution, or running clients, cashflow &amp; life solo—without restarting every Monday.
+                      </p>
+                      <p data-folio-stagger="" className={cn('font-mono text-[11px] truncate', metaClass)}>
+                        Morning Briefing: <span className={headingClass}>{liveBriefing.bigMove}</span>
+                      </p>
+                      <div data-folio-stagger="" className="pt-1">
                         <button
                           type="button"
                           onClick={handleNext}
@@ -860,7 +954,7 @@ export function PublicLanding({
                   {currentScreen.id === 'layers' && (
                     <>
                       <p className={cn('font-mono text-[11px] uppercase tracking-[0.18em]', metaClass)}>
-                        {activePull.shortLabel}
+                        Connect. Execute. Evolve. · {activePull.shortLabel}
                       </p>
                       <h2
                         className={cn(
@@ -893,9 +987,7 @@ export function PublicLanding({
                               className={cn(
                                 'px-4 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                                 active
-                                  ? isDark
-                                    ? 'bg-[#F5F5F3] text-[#08080A]'
-                                    : 'bg-[#0B0B0C] text-[#FFFFFF]'
+                                  ? 'bg-accent text-accent-ink forma-cta-glow'
                                   : isDark
                                   ? 'text-white/65 hover:text-white'
                                   : 'text-black/65 hover:text-black'
@@ -924,15 +1016,19 @@ export function PublicLanding({
 
                   {currentScreen.id === 'rhythm' && (
                     <>
+                      <p data-folio-stagger="" className={cn('font-mono text-[11px] uppercase tracking-[0.18em]', metaClass)}>
+                        One system. Zero guilt. Total control.
+                      </p>
                       <h2
+                        data-folio-stagger=""
                         className={cn(
                           'font-display text-2xl sm:text-4xl font-semibold tracking-[-0.035em] leading-[1.08] text-balance',
                           headingClass
                         )}
                       >
-                        When do you think best?
+                        When do you execute at your best?
                       </h2>
-                      <div className="space-y-2">
+                      <div data-folio-stagger="" className="space-y-2">
                         {ENERGY_CHOICES.map((choice) => {
                           const Icon = choice.icon;
                           const active = choice.id === selectedEnergyId;
@@ -965,7 +1061,10 @@ export function PublicLanding({
                           );
                         })}
                       </div>
-                      <div className="pt-1">
+                      <p data-folio-stagger="" className={cn('font-mono text-[11px] leading-relaxed', metaClass)}>
+                        Amateurs rely on motivation. Builders run on FORMA. Consistency Ratio protects long-term discipline even after an off day.
+                      </p>
+                      <div data-folio-stagger="" className="pt-1">
                         <button
                           type="button"
                           onClick={handleNext}
@@ -983,27 +1082,28 @@ export function PublicLanding({
 
                   {currentScreen.id === 'enter' && (
                     <>
-                      <p className={cn('font-mono text-[11px] uppercase tracking-[0.18em] tabular-nums', metaClass)}>
-                        {activePull.shortLabel} · {activeEnergy.label} · {activeEnergy.clock}
+                      <p data-folio-stagger="" className={cn('font-mono text-[11px] uppercase tracking-[0.18em] tabular-nums', metaClass)}>
+                        {activePull.shortLabel} · {activeEnergy.label} · {cohort.isOpen ? `${cohort.remainingSeats} cohort seats left` : `Pro $${cohort.activeProMonthlyUsd}/mo`}
                       </p>
                       <h2
+                        data-folio-stagger=""
                         className={cn(
                           'font-display font-semibold tracking-[-0.04em] leading-[1.04] text-balance',
                           headingClass
                         )}
-                        style={{ fontSize: 'clamp(2.15rem, 4.2vw, 3.6rem)' }}
+                        style={{ fontSize: 'clamp(1.95rem, 3.8vw, 3.25rem)' }}
                       >
-                        Your folio is set and ready to open.
+                        Amateurs rely on motivation. Builders run on FORMA.
                       </h2>
-                      <p className={cn('text-sm sm:text-base leading-relaxed max-w-md', bodyClass)}>
-                        Your choices carry straight into setup — nothing to repeat.
+                      <p data-folio-stagger="" className={cn('text-sm sm:text-base leading-relaxed max-w-md', bodyClass)}>
+                        Replace $64/mo of fragmented apps. Free forever, $6.49/mo Pro, or $14.09/mo Operator—with Auto-Recalibrate, Focus Shield, AI Chief of Staff, and 90-day forecasts.
                       </p>
                       {customTaskText && (
-                        <p className={cn('font-mono text-[11px] truncate max-w-md', metaClass)}>
-                          First task ready: <span className={headingClass}>{customTaskText}</span>
+                        <p data-folio-stagger="" className={cn('font-mono text-[11px] truncate max-w-md', metaClass)}>
+                          First move ready: <span className={headingClass}>{customTaskText}</span>
                         </p>
                       )}
-                      <div className="pt-2 flex flex-wrap items-center gap-3">
+                      <div data-folio-stagger="" className="pt-2 flex flex-wrap items-center gap-3">
                         <button
                           type="button"
                           onClick={handleBuildRhythm}
@@ -1013,20 +1113,56 @@ export function PublicLanding({
                             primaryBtnClass
                           )}
                         >
-                          <span>Build your rhythm</span>
+                          <span>Start 7-day free trial</span>
                           <ArrowRight className="w-4 h-4" />
                         </button>
+                        {onInstantUpgrade && (
+                          <button
+                            type="button"
+                            disabled={upgradingPlanId !== null && upgradingPlanId !== undefined}
+                            onClick={() => {
+                              triggerClick();
+                              onInstantUpgrade({ planId: 'pro', interval: 'monthly' });
+                            }}
+                            className={cn(
+                              'min-h-[48px] px-5 rounded-full text-sm font-medium border transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap',
+                              secondaryBtnClass
+                            )}
+                          >
+                            {upgradingPlanId === 'pro'
+                              ? 'Opening checkout...'
+                              : `Instant Pro · $${cohort.activeProMonthlyUsd}/mo`}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={handleTryPreview}
                           className={cn(
-                            'min-h-[48px] px-5 rounded-full text-sm font-medium border transition-colors cursor-pointer whitespace-nowrap',
-                            secondaryBtnClass
+                            'text-xs font-mono underline underline-offset-4 cursor-pointer transition-colors whitespace-nowrap',
+                            metaClass,
+                            isDark ? 'hover:text-white' : 'hover:text-black'
                           )}
                         >
                           Try live preview
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            triggerClick();
+                            setPlansOpen(true);
+                          }}
+                          className={cn(
+                            'text-xs font-mono underline underline-offset-4 cursor-pointer transition-colors whitespace-nowrap',
+                            metaClass,
+                            isDark ? 'hover:text-white' : 'hover:text-black'
+                          )}
+                        >
+                          Compare Free · Pro · Operator
+                        </button>
                       </div>
+                      <p data-folio-stagger="" className={cn('font-mono text-[10px] tracking-[0.03em]', metaClass)}>
+                        7-Day Cardless Pro Trial · Zero Auto-Charges · 30-Day Money-Back Guarantee on Annual Plans.
+                      </p>
                     </>
                   )}
                 </motion.div>
@@ -1051,6 +1187,7 @@ export function PublicLanding({
                 pointerOffset={pointerOffset}
                 onClickSound={triggerClick}
                 onAdvance={act === 0 ? handleNext : undefined}
+                proMonthlyUsd={cohort.activeProMonthlyUsd}
               />
             </div>
           </div>
@@ -1169,26 +1306,22 @@ export function PublicLanding({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className={cn(
-                'w-full max-w-3xl max-h-[90svh] overflow-y-auto forma-scroll rounded-[28px] border p-5 sm:p-7 shadow-2xl',
-                isDark
-                  ? 'bg-[#0E0E10] border-white/15 text-[#F5F5F3]'
-                  : 'bg-[#F8F8F6] border-black/15 text-[#0B0B0C]'
-              )}
+              className="w-full max-w-3xl max-h-[90svh] overflow-y-auto forma-scroll rounded-[28px] border border-rule-strong bg-surface text-ink p-5 sm:p-7 shadow-2xl"
+              style={{ backgroundImage: 'var(--forma-hero-ambient)' }}
             >
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <p className={cn('font-mono text-[11px] uppercase tracking-[0.16em]', metaClass)}>
-                    FORMA Membership
+                  <p className={cn('font-mono text-[11px] uppercase tracking-[0.16em] tabular-nums', metaClass)}>
+                    {cohortStatusLine}
                   </p>
                   <h2 className="mt-1 font-display text-2xl sm:text-3xl font-semibold tracking-tight">
-                    Build your life. Don’t just manage it.
+                    One calm OS. $64/mo replaced.
                   </h2>
                   <p className={cn('mt-1.5 text-xs sm:text-sm leading-relaxed', bodyClass)}>
-                    Every new account starts with a 7-day Pro trial (no payment card required), then
-                    keeps full workspace tools plus limited Personal AI on Free ($0) or stays Pro
-                    ($2/mo or $19.99/yr) for all 8 Intelligence Engines, Google Calendar sync, and
-                    background push briefings.
+                    Free forever · Pro ${cohort.activeProMonthlyUsd}/mo (${cohort.activeProYearlyUsd}/yr) · Operator $14.09/mo ($129/yr).
+                    {cohort.isOpen
+                      ? ` Pro locks forever in ${cohort.batchLabel} before shifting to $${cohort.postCohortProMonthlyUsd}/mo${cohortDeadlineLabel ? ` on ${cohortDeadlineLabel}` : ''}.`
+                      : ''}
                   </p>
                 </div>
                 <button
@@ -1204,116 +1337,243 @@ export function PublicLanding({
                 </button>
               </div>
 
-              <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {FORMA_PLANS.map((plan) => (
-                  <div
-                    key={plan.id}
-                    className={cn(
-                      'rounded-[22px] border p-4 sm:p-5 flex flex-col justify-between',
-                      plan.id === 'pro'
-                        ? isDark
-                          ? 'border-white/30 bg-[#151518]'
-                          : 'border-black/25 bg-white'
-                        : isDark
-                        ? 'border-white/10 bg-[#101012]'
-                        : 'border-black/10 bg-white/70'
-                    )}
-                  >
-                    <div>
-                      <div className="flex items-baseline justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <h3 className="font-display text-lg font-semibold">{plan.name}</h3>
-                          {plan.badge && (
-                            <span
+              <div className="mt-4 rounded-2xl border border-rule bg-canvas/85 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+                    Old stack:
+                  </span>
+                  {OLD_STACK_COST_ITEMS.map((item) => (
+                    <span key={item.tool} className="font-mono text-[11px] line-through opacity-70 text-ink-secondary">
+                      {item.tool} ${item.monthlyUsd}
+                    </span>
+                  ))}
+                </div>
+                <span
+                  className="font-mono text-[11px] font-semibold tabular-nums"
+                  style={{ color: 'var(--forma-chart-emerald)' }}
+                >
+                  ${OLD_STACK_TOTAL_MONTHLY_USD}/mo → ${cohort.activeProMonthlyUsd}/mo on FORMA Pro
+                </span>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                {FORMA_PLANS.map((plan) => {
+                  const monthlyUsd =
+                    plan.id === 'pro' ? cohort.activeProMonthlyUsd : plan.monthlyPriceUsd;
+                  const yearlyUsd =
+                    plan.id === 'pro' ? cohort.activeProYearlyUsd : plan.yearlyPriceUsd;
+                  return (
+                    <div
+                      key={plan.id}
+                      className={cn(
+                        'rounded-[22px] border p-4 sm:p-5 flex flex-col justify-between gap-4 bg-canvas/70',
+                        plan.id === 'pro'
+                          ? 'border-[var(--forma-cobalt-border)]'
+                          : plan.id === 'operator'
+                          ? 'border-[var(--forma-emerald-border)]'
+                          : 'border-rule'
+                      )}
+                      style={
+                        plan.id === 'pro'
+                          ? { boxShadow: '0 0 24px -14px var(--forma-chart-cobalt-halo)' }
+                          : plan.id === 'operator'
+                          ? { boxShadow: '0 0 24px -14px var(--forma-chart-emerald-halo)' }
+                          : undefined
+                      }
+                    >
+                      <div>
+                        <div className="flex items-baseline justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <h3 className="font-display text-base font-semibold truncate">{plan.name}</h3>
+                            {plan.badge && (
+                              <span
+                                className="font-mono text-[9px] uppercase tracking-wider px-2 py-0.5 rounded-md border shrink-0"
+                                style={{
+                                  borderColor:
+                                    plan.id === 'operator'
+                                      ? 'var(--forma-emerald-border)'
+                                      : 'var(--forma-cobalt-border)',
+                                  color:
+                                    plan.id === 'operator'
+                                      ? 'var(--forma-chart-emerald)'
+                                      : 'var(--forma-chart-cobalt)',
+                                }}
+                              >
+                                {plan.badge}
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            className="font-display text-lg font-semibold tabular-nums shrink-0"
+                            style={
+                              plan.id === 'pro'
+                                ? { color: 'var(--forma-chart-cobalt)' }
+                                : plan.id === 'operator'
+                                ? { color: 'var(--forma-chart-emerald)' }
+                                : undefined
+                            }
+                          >
+                            {monthlyUsd === 0 ? '$0' : `$${monthlyUsd}/mo`}
+                          </span>
+                        </div>
+                        {yearlyUsd > 0 && (
+                          <p className="font-mono text-[11px] mt-0.5 tabular-nums text-ink-muted">
+                            or ${yearlyUsd}/year (save{' '}
+                            {calculateYearlySavingsPercent(monthlyUsd, yearlyUsd)}%)
+                          </p>
+                        )}
+                        <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">{plan.tagline}</p>
+                        <ul className="mt-3 space-y-1.5">
+                          {plan.features.map((feat) => (
+                            <li key={feat.label} className="flex items-start gap-2 text-xs text-ink-secondary">
+                              <Check
+                                className="w-3.5 h-3.5 mt-0.5 shrink-0"
+                                style={{
+                                  color:
+                                    plan.id === 'operator'
+                                      ? 'var(--forma-chart-emerald)'
+                                      : 'var(--forma-chart-cobalt)',
+                                }}
+                              />
+                              <span>{feat.label}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className="pt-2 space-y-1.5">
+                        {plan.id === 'free' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPlansOpen(false);
+                              handleBuildRhythm();
+                            }}
+                            className={cn(
+                              'w-full min-h-[38px] px-4 rounded-full border text-xs font-medium cursor-pointer transition-colors',
+                              secondaryBtnClass
+                            )}
+                          >
+                            Start on Free ($0)
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              disabled={upgradingPlanId !== null && upgradingPlanId !== undefined}
+                              onClick={() => {
+                                triggerClick();
+                                if (onInstantUpgrade) {
+                                  onInstantUpgrade({
+                                    planId: plan.id === 'operator' ? 'operator' : 'pro',
+                                    interval: 'monthly',
+                                  });
+                                } else {
+                                  setPlansOpen(false);
+                                  onOpenAuth();
+                                }
+                              }}
                               className={cn(
-                                'font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border',
-                                isDark ? 'border-white/20 text-white/80' : 'border-black/20 text-black/80'
+                                'w-full min-h-[38px] px-4 rounded-full text-xs font-medium cursor-pointer transition-colors disabled:opacity-60',
+                                plan.id === 'pro' ? primaryBtnClass : secondaryBtnClass + ' border'
                               )}
                             >
-                              {plan.badge}
-                            </span>
-                          )}
-                        </div>
-                        <span className="font-display text-xl font-semibold tabular-nums">
-                          {plan.monthlyPriceUsd === 0
-                            ? '$0'
-                            : `$${plan.monthlyPriceUsd}/mo`}
-                        </span>
+                              {upgradingPlanId === plan.id
+                                ? 'Opening checkout...'
+                                : `Instant ${plan.id === 'pro' ? 'Pro' : 'Operator'} · $${monthlyUsd}/mo`}
+                            </button>
+                            {onInstantUpgrade && (
+                              <button
+                                type="button"
+                                disabled={upgradingPlanId !== null && upgradingPlanId !== undefined}
+                                onClick={() => {
+                                  triggerClick();
+                                  onInstantUpgrade({
+                                    planId: plan.id === 'operator' ? 'operator' : 'pro',
+                                    interval: 'yearly',
+                                  });
+                                }}
+                                className={cn(
+                                  'w-full text-center font-mono text-[10px] underline underline-offset-4 cursor-pointer transition-colors disabled:opacity-60',
+                                  metaClass,
+                                  isDark ? 'hover:text-white' : 'hover:text-black'
+                                )}
+                              >
+                                or ${yearlyUsd}/year (annual)
+                              </button>
+                            )}
+                          </>
+                        )}
                       </div>
-                      {plan.yearlyPriceUsd > 0 && (
-                        <p className={cn('font-mono text-[11px] mt-0.5 tabular-nums', metaClass)}>
-                          or ${plan.yearlyPriceUsd}/year (save{' '}
-                          {calculateYearlySavingsPercent(plan.monthlyPriceUsd, plan.yearlyPriceUsd)}%)
-                        </p>
-                      )}
-                      <p className={cn('mt-1.5 text-xs leading-relaxed', bodyClass)}>{plan.tagline}</p>
-                      <ul className="mt-3 space-y-1.5">
-                        {plan.features.map((feat) => (
-                          <li key={feat.label} className={cn('flex items-start gap-2 text-xs', bodyClass)}>
-                            <Check className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                            <span>{feat.label}</span>
-                          </li>
-                        ))}
-                      </ul>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               <div
                 className={cn(
-                  'mt-4 rounded-2xl border overflow-hidden grid grid-cols-1 md:grid-cols-2',
+                  'mt-4 rounded-2xl border overflow-hidden',
                   isDark ? 'border-white/10' : 'border-black/10'
                 )}
               >
-                {PLAN_COMPARISON_ROWS.map((row, idx) => (
-                  <div
-                    key={row.label}
-                    className={cn(
-                      'flex items-center justify-between gap-3 px-4 py-2 text-xs border-b',
-                      isDark ? 'border-white/10' : 'border-black/10',
-                      idx % 2 === 0 && (isDark ? 'md:border-r md:border-white/10' : 'md:border-r md:border-black/10'),
-                      idx >= PLAN_COMPARISON_ROWS.length - 2 && 'md:border-b-0',
-                      idx === PLAN_COMPARISON_ROWS.length - 1 && 'border-b-0'
-                    )}
-                  >
-                    <span className={cn('truncate', bodyClass)}>{row.label}</span>
-                    <span className="shrink-0 font-mono text-[11px] font-medium">
-                      {row.includedInPersonal ? 'Personal' : 'Pro'}
-                    </span>
-                  </div>
-                ))}
+                {PLAN_COMPARISON_ROWS.map((row, idx) => {
+                  const tierLabel = row.includedInFree
+                    ? 'Free · Pro · Operator'
+                    : row.includedInPro
+                    ? 'Pro · Operator'
+                    : 'Operator';
+                  return (
+                    <div
+                      key={row.label}
+                      className={cn(
+                        'flex items-center justify-between gap-3 px-4 py-2 text-xs',
+                        idx !== PLAN_COMPARISON_ROWS.length - 1 &&
+                          (isDark ? 'border-b border-white/10' : 'border-b border-black/10')
+                      )}
+                    >
+                      <span className={cn('truncate', bodyClass)}>{row.label}</span>
+                      <span className={cn('shrink-0 font-mono text-[10px] font-medium', metaClass)}>
+                        {tierLabel}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
 
-              <div className="mt-5 pb-1 flex flex-wrap items-center justify-end gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setPlansOpen(false)}
-                  className={cn(
-                    'min-h-[40px] px-4 rounded-full border text-xs font-medium cursor-pointer transition-colors',
-                    secondaryBtnClass
-                  )}
-                >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPlansOpen(false);
-                    if (isAuthenticated) {
-                      onEnterWorkspace();
-                    } else {
-                      onOpenAuth();
-                    }
-                  }}
-                  className={cn(
-                    'min-h-[40px] px-5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors',
-                    primaryBtnClass
-                  )}
-                >
-                  <span>{isAuthenticated ? 'Open Workspace' : 'Start 14-Day Trial'}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
+              <div className="mt-5 pb-1 flex flex-wrap items-center justify-between gap-2.5">
+                <p className={cn('font-mono text-[11px]', metaClass)}>
+                  7-Day Cardless Pro Trial · Zero Auto-Charges · 30-Day Money-Back Guarantee on Annual Plans · 1-click Markdown &amp; CSV exports forever
+                </p>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setPlansOpen(false)}
+                    className={cn(
+                      'min-h-[40px] px-4 rounded-full border text-xs font-medium cursor-pointer transition-colors',
+                      secondaryBtnClass
+                    )}
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlansOpen(false);
+                      if (isAuthenticated) {
+                        onEnterWorkspace();
+                      } else {
+                        onOpenAuth();
+                      }
+                    }}
+                    className={cn(
+                      'min-h-[40px] px-5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors',
+                      primaryBtnClass
+                    )}
+                  >
+                    <span>{isAuthenticated ? 'Open Workspace' : 'Start 7-Day Free Trial'}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             </div>
           </div>

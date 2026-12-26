@@ -21,6 +21,7 @@ import {
   Sparkles,
   Sun,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -30,9 +31,14 @@ import {
   UserLifeProfile,
   WorkspaceView,
 } from '../../types/os';
-import { isCapabilityEnabled } from '../../core/environment';
-import { getAreaMeta } from '../../core/lifeProfile';
+import {
+  getTrackExtraLinks,
+  getTrackPrimaryNav,
+  resolveWorkspaceTrack,
+} from '../../core/workspaceTrack';
 import { isWeekendDate } from '../../core/reviewAnalytics';
+import type { BillingInterval, BillingPaymentRail, PaidBillingPlanId } from '../../core/billingPlans';
+import type { BillingConfigResponse } from '../../lib/billingClient';
 import { FormaMark } from '../FormaMark';
 import { MOTION_SPRING, ScrollProgressRail } from '../MotionPrimitives';
 import { SaveStateBadge } from './SaveStateBadge';
@@ -65,7 +71,14 @@ interface OsShellProps {
   trialDaysRemaining?: number;
   billingStatus?: 'free' | 'active' | 'trialing' | 'past_due' | 'canceled';
   cancelAtPeriodEnd?: boolean;
+  billingConfig?: BillingConfigResponse | null;
   onOpenBilling?: () => void;
+  onInstantUpgrade?: (opts: {
+    planId: PaidBillingPlanId;
+    interval: BillingInterval;
+    rail?: BillingPaymentRail;
+  }) => void;
+  upgradingPlanId?: PaidBillingPlanId | null;
   children: React.ReactNode;
 }
 
@@ -104,27 +117,13 @@ function iconForView(view: WorkspaceView): React.ComponentType<{ className?: str
     case 'contacts':
     case 'agency':
       return Users;
+    case 'finance':
+      return Wallet;
     case 'create':
       return Feather;
     default:
       return LayoutGrid;
   }
-}
-
-function matchViewsForTab(view: WorkspaceView): WorkspaceView[] {
-  if (view === 'tasks' || view === 'projects' || view === 'calendar') {
-    return ['tasks', 'projects', 'calendar'];
-  }
-  if (view === 'habits') {
-    return ['habits'];
-  }
-  if (view === 'health') {
-    return ['health'];
-  }
-  if (view === 'vault' || view === 'contacts') {
-    return ['vault', 'contacts'];
-  }
-  return [view];
 }
 
 export function OsShell({
@@ -151,9 +150,16 @@ export function OsShell({
   trialDaysRemaining = 0,
   billingStatus,
   cancelAtPeriodEnd = false,
+  billingConfig,
   onOpenBilling,
+  onInstantUpgrade,
+  upgradingPlanId,
   children,
 }: OsShellProps) {
+  const proMonthlyUsd = billingConfig?.cohort?.activeProMonthlyUsd ?? 6.49;
+  const cohortRemaining = billingConfig?.cohort?.remainingSeats ?? 250;
+  const cohortMax = billingConfig?.cohort?.maxSeats ?? 250;
+  const cohortOpen = billingConfig?.cohort?.isOpen ?? true;
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [showTopBtn, setShowTopBtn] = useState(false);
@@ -161,115 +167,29 @@ export function OsShell({
   const effectiveLifeProfile = userLifeProfile ?? environmentConfig.userLifeProfile;
   const isWeekend = useMemo(() => isWeekendDate(), []);
 
-  // Build calm primary nav: Today + up to 3 tabs matching selected Focus Areas
-  const primaryNavItems = useMemo<NavTabItem[]>(() => {
-    const todayTab: NavTabItem = {
-      id: 'today',
-      label: 'Today',
-      view: 'command',
-      icon: LayoutGrid,
-      matchViews: ['command'],
-    };
+  const workspaceTrack = useMemo(
+    () => resolveWorkspaceTrack(effectiveLifeProfile),
+    [effectiveLifeProfile]
+  );
 
-    const primaryAreas =
-      effectiveLifeProfile && Array.isArray(effectiveLifeProfile.primaryAreas)
-        ? effectiveLifeProfile.primaryAreas
-        : [];
+  // Build exact 4-item primary nav tailored to Aspiring Builder vs Solopreneur & Freelancer
+  const primaryNavItems = useMemo<NavTabItem[]>(
+    () =>
+      getTrackPrimaryNav(workspaceTrack, environmentConfig).map((item) => ({
+        id: item.id,
+        label: item.label,
+        view: item.view,
+        icon: iconForView(item.view),
+        matchViews: item.matchViews,
+      })),
+    [workspaceTrack, environmentConfig]
+  );
 
-    const dynamicTabs: NavTabItem[] = [];
-    const seenViews = new Set<WorkspaceView>(['command']);
-
-    for (const areaId of primaryAreas) {
-      if (dynamicTabs.length >= 3) break;
-      const meta = getAreaMeta(areaId);
-      let resolvedView: WorkspaceView = meta.defaultView;
-
-      if (resolvedView === 'habits' && !isCapabilityEnabled(environmentConfig, 'habits')) {
-        resolvedView = isCapabilityEnabled(environmentConfig, 'health') ? 'health' : 'reset';
-      } else if (resolvedView === 'health' && !isCapabilityEnabled(environmentConfig, 'health')) {
-        resolvedView = isCapabilityEnabled(environmentConfig, 'habits') ? 'habits' : 'reset';
-      } else if (resolvedView === 'contacts' && !isCapabilityEnabled(environmentConfig, 'contacts')) {
-        resolvedView = 'vault';
-      }
-
-      if (seenViews.has(resolvedView)) continue;
-      seenViews.add(resolvedView);
-
-      dynamicTabs.push({
-        id: areaId,
-        label: meta.shortLabel,
-        view: resolvedView,
-        icon: iconForView(resolvedView),
-        matchViews: matchViewsForTab(resolvedView),
-      });
-    }
-
-    // Calm default if user hasn't picked focus areas yet: Today + Work (+ Habits when enabled)
-    if (dynamicTabs.length === 0) {
-      seenViews.add('tasks');
-      dynamicTabs.push({
-        id: 'default-work',
-        label: 'Work',
-        view: 'tasks',
-        icon: CheckSquare,
-        matchViews: ['tasks', 'projects', 'calendar'],
-      });
-      if (isCapabilityEnabled(environmentConfig, 'habits')) {
-        seenViews.add('habits');
-        dynamicTabs.push({
-          id: 'default-habits',
-          label: 'Habits',
-          view: 'habits',
-          icon: Activity,
-          matchViews: ['habits'],
-        });
-      }
-    }
-
-    // Surface dedicated Gym tab when Gym & Training is enabled and there is room in the calm 3-tab cap
-    if (
-      isCapabilityEnabled(environmentConfig, 'health') &&
-      !seenViews.has('health') &&
-      dynamicTabs.length < 3
-    ) {
-      seenViews.add('health');
-      dynamicTabs.push({
-        id: 'gym',
-        label: 'Gym',
-        view: 'health',
-        icon: Dumbbell,
-        matchViews: ['health'],
-      });
-    }
-
-    return [todayTab, ...dynamicTabs];
-  }, [effectiveLifeProfile, environmentConfig]);
-
-  // Extra enabled modules accessible quietly inside the compact More menu
-  const extraEnabledLinks = useMemo<Array<{ view: WorkspaceView; label: string }>>(() => {
-    const coveredViews = new Set<WorkspaceView>();
-    for (const tab of primaryNavItems) {
-      for (const mv of tab.matchViews) coveredViews.add(mv);
-    }
-
-    const candidates: Array<{ view: WorkspaceView; label: string; enabled: boolean }> = [
-      { view: 'inbox', label: 'Inbox', enabled: true },
-      { view: 'tasks', label: 'Work & Tasks', enabled: true },
-      { view: 'habits', label: 'Habits', enabled: isCapabilityEnabled(environmentConfig, 'habits') },
-      { view: 'health', label: 'Gym', enabled: isCapabilityEnabled(environmentConfig, 'health') },
-      { view: 'vault', label: 'Notes Vault', enabled: true },
-      { view: 'contacts', label: 'CRM & People', enabled: isCapabilityEnabled(environmentConfig, 'contacts') },
-      { view: 'create', label: 'Create Studio', enabled: true },
-      { view: 'reset', label: 'Weekly Review', enabled: true },
-      { view: 'student', label: 'Academics', enabled: isCapabilityEnabled(environmentConfig, 'academics') },
-      { view: 'agency', label: 'Agency', enabled: isCapabilityEnabled(environmentConfig, 'agency') },
-      { view: 'finance', label: 'Finance', enabled: isCapabilityEnabled(environmentConfig, 'finance') },
-    ];
-
-    return candidates
-      .filter((item) => item.enabled && !coveredViews.has(item.view))
-      .map(({ view, label }) => ({ view, label }));
-  }, [primaryNavItems, environmentConfig]);
+  // Secondary enabled modules accessible quietly inside the compact More menu
+  const extraEnabledLinks = useMemo<Array<{ view: WorkspaceView; label: string }>>(
+    () => getTrackExtraLinks(workspaceTrack, environmentConfig),
+    [workspaceTrack, environmentConfig]
+  );
 
   useEffect(() => {
     const onScroll = () => {
@@ -318,7 +238,10 @@ export function OsShell({
       : 'grid-cols-5';
 
   return (
-    <div className="min-h-screen bg-canvas text-ink overflow-x-clip flex flex-col">
+    <div
+      className="min-h-screen bg-canvas text-ink overflow-x-clip flex flex-col"
+      style={{ backgroundImage: 'var(--forma-hero-ambient)', backgroundAttachment: 'fixed' }}
+    >
       <ScrollProgressRail />
 
       {/* Architectural Hairline Header: Brand · Primary Tabs · Search / Capture / More */}
@@ -337,7 +260,7 @@ export function OsShell({
               className="h-9 flex items-center gap-2 text-ink whitespace-nowrap cursor-pointer hover:opacity-75 transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-md pr-1"
               aria-label="FORMA home"
             >
-              <FormaMark className="w-4 h-4 text-ink shrink-0" />
+              <FormaMark className="w-4 h-4 text-accent shrink-0" />
               <span className="font-display text-xs sm:text-[13px] font-semibold tracking-[0.1em]">
                 FORMA
               </span>
@@ -395,7 +318,7 @@ export function OsShell({
                       layoutId="os-nav-indicator"
                       transition={MOTION_SPRING}
                       aria-hidden="true"
-                      className="absolute inset-x-2.5 bottom-0 h-[1.5px] bg-ink"
+                      className="absolute inset-x-2.5 bottom-0 h-[2px] bg-accent forma-nav-glow"
                     />
                   )}
                 </button>
@@ -424,7 +347,7 @@ export function OsShell({
               onClick={onOpenCapture}
               aria-label="Quick capture"
               title="Capture anything (C)"
-              className="h-9 px-3 sm:px-3.5 rounded-lg bg-accent text-accent-ink hover:bg-accent-hover inline-flex items-center gap-1.5 text-xs font-medium transition-[transform,colors] duration-150 active:scale-[0.97] whitespace-nowrap cursor-pointer"
+              className="h-9 px-3 sm:px-3.5 rounded-lg bg-accent text-accent-ink hover:bg-accent-hover forma-cta-glow inline-flex items-center gap-1.5 text-xs font-medium transition-[transform,colors,box-shadow] duration-150 active:scale-[0.97] whitespace-nowrap cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Capture</span>
@@ -601,7 +524,7 @@ export function OsShell({
                         </span>
                       ) : (
                         <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted tabular-nums">
-                          $2/mo
+                          ${proMonthlyUsd}/mo
                         </span>
                       )}
                     </button>
@@ -657,6 +580,45 @@ export function OsShell({
           WIDTH_CLASS[readingWidth]
         )}
       >
+        {mode === 'cloud' &&
+          !isPro &&
+          trialActive &&
+          typeof trialDaysRemaining === 'number' &&
+          trialDaysRemaining <= 2 &&
+          (onInstantUpgrade || onOpenBilling) && (
+            <div className="mb-5 rounded-xl border border-[var(--forma-cobalt-border)] bg-surface px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3" style={{ backgroundImage: 'var(--forma-hero-ambient)' }}>
+              <div className="min-w-0">
+                <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted tabular-nums">
+                  48h left on 7-day Pro trial
+                  {cohortOpen ? ` · ${cohortRemaining}/${cohortMax} Founding seats left` : ''}
+                </p>
+                <p className="text-xs text-ink-secondary mt-0.5">
+                  Lock in Pro at ${proMonthlyUsd}/mo to keep Morning Briefings, Recovery Engine, and Calendar sync active.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {onInstantUpgrade && (
+                  <button
+                    type="button"
+                    disabled={upgradingPlanId !== null && upgradingPlanId !== undefined}
+                    onClick={() => onInstantUpgrade({ planId: 'pro', interval: 'monthly' })}
+                    className="min-h-[34px] px-3.5 rounded-lg bg-accent text-accent-ink hover:bg-accent-hover text-xs font-medium transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                  >
+                    {upgradingPlanId === 'pro' ? 'Opening checkout…' : `Instant Pro · $${proMonthlyUsd}/mo`}
+                  </button>
+                )}
+                {onOpenBilling && (
+                  <button
+                    type="button"
+                    onClick={onOpenBilling}
+                    className="min-h-[34px] px-3 rounded-lg border border-rule bg-canvas hover:border-rule-strong text-xs font-medium text-ink transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Compare plans
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         {children}
       </main>
 
@@ -927,7 +889,7 @@ export function OsShell({
                       </span>
                     ) : (
                       <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted tabular-nums">
-                        $2/mo
+                        ${proMonthlyUsd}/mo
                       </span>
                     )}
                   </button>

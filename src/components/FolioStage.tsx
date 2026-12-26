@@ -6,10 +6,17 @@ import {
   LandingEnergyWindowId,
   LandingPullId,
 } from '../lib/osLocalStore';
+import {
+  animateDraftingHairline,
+  animateFolioSheetSettle,
+  buildLandingBriefingPreview,
+  COMPETITOR_CONTRAST_ROWS,
+  LANDING_CHAPTER_META,
+} from '../lib/landingChoreography';
 import { cn } from '../lib/utils';
 
 export type FolioAct = 0 | 1 | 2 | 3 | 4;
-export type FolioLayerId = 'today' | 'rhythm' | 'later';
+export type FolioLayerId = 'today' | 'rhythm' | 'later' | 'compare';
 
 export interface FolioPullInfo {
   id: LandingPullId;
@@ -568,8 +575,72 @@ function InteractiveRhythmSheet({
       </div>
 
       <div className={cn('flex items-center justify-between pt-3 border-t font-mono text-[9px]', divider, muted)}>
-        <span>Protected pace</span>
+        <span>Identity Ledger · zero guilt</span>
         <span>02</span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Interactive Compare sheet inside Act 03 — contrasts FORMA against Notion, Motion & TickTick ($64/mo).
+ */
+function InteractiveCompareSheet({
+  isDark,
+  accent,
+  proMonthlyUsd,
+  onShowToday,
+  onClickSound,
+}: {
+  isDark: boolean;
+  accent: string;
+  proMonthlyUsd: number;
+  onShowToday: () => void;
+  onClickSound: () => void;
+}) {
+  const ink = isDark ? 'text-[#F5F5F3]' : 'text-[#0B0B0C]';
+  const muted = isDark ? 'text-[#92929D]' : 'text-[#595960]';
+  const divider = isDark ? 'border-white/10' : 'border-black/10';
+  const rowBorder = isDark ? 'border-white/8' : 'border-black/8';
+
+  return (
+    <div className="h-full flex flex-col justify-between p-5 select-none">
+      <div className={cn('flex items-center justify-between pb-3 border-b', divider)}>
+        <span className={cn('font-display text-xs font-semibold', ink)}>FORMA vs Stack</span>
+        <span className="font-mono text-[10px] tabular-nums" style={{ color: accent }}>
+          ${proMonthlyUsd} vs $64/mo
+        </span>
+      </div>
+
+      <div className="my-auto space-y-2">
+        {COMPETITOR_CONTRAST_ROWS.map((row) => (
+          <div key={row.capability} className={cn('pb-1.5 border-b', rowBorder)}>
+            <p className={cn('font-mono text-[8px] uppercase tracking-[0.12em]', muted)}>
+              {row.capability}
+            </p>
+            <div className="mt-0.5 flex items-baseline justify-between gap-2 text-[10px]">
+              <span className={cn('font-medium truncate', ink)}>{row.forma}</span>
+              <span className={cn('font-mono text-[9px] truncate opacity-60 line-through', muted)}>
+                {row.legacyStack}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className={cn('flex items-center justify-between pt-3 border-t font-mono text-[9px]', divider, muted)}>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onClickSound();
+            onShowToday();
+          }}
+          className={cn('cursor-pointer transition-colors', isDark ? 'hover:text-white' : 'hover:text-black')}
+        >
+          Back to Today →
+        </button>
+        <span>VS</span>
       </div>
     </div>
   );
@@ -824,6 +895,7 @@ export function FolioStage({
   pointerOffset,
   onClickSound,
   onAdvance,
+  proMonthlyUsd = 9,
 }: {
   act: FolioAct;
   isDark: boolean;
@@ -840,10 +912,13 @@ export function FolioStage({
   pointerOffset: { x: number; y: number };
   onClickSound: () => void;
   onAdvance?: () => void;
+  proMonthlyUsd?: number;
 }) {
   const reduced = Boolean(useReducedMotion());
   const [viewportMode, setViewportMode] = useState<'mobile' | 'tablet' | 'desktop'>('desktop');
   const [coverHovered, setCoverHovered] = useState(false);
+  const leaderLineRef = useRef<HTMLDivElement | null>(null);
+  const frontSheetRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const update = () => {
@@ -856,7 +931,22 @@ export function FolioStage({
     return () => window.removeEventListener('resize', update);
   }, []);
 
+  useEffect(() => {
+    if (act === 1) {
+      return animateDraftingHairline(leaderLineRef.current);
+    }
+    return undefined;
+  }, [act]);
+
+  useEffect(() => {
+    if (act === 2 && activeLayer) {
+      animateFolioSheetSettle(frontSheetRef.current);
+    }
+  }, [act, activeLayer]);
+
   const pose = ACT_POSES[act];
+  const chapterMeta = LANDING_CHAPTER_META[act] ?? LANDING_CHAPTER_META[0];
+  const briefingPreview = buildLandingBriefingPreview(pull.id, energy.id, tasks[0]?.text);
   const accent = isDark ? energy.accentHexDark : energy.accentHexLight;
   const isSpreadOpen = pose.coverAngle < -80 && act !== 2;
 
@@ -905,8 +995,8 @@ export function FolioStage({
   const plateColorDeep = isDark ? '#111113' : '#D6D6D0';
 
   // Dynamic stack slot ordering for Act 03: whichever layer is active rises cleanly to slot 2 (front)!
-  const layerOrder: Record<FolioLayerId, number> =
-    activeLayer === 'today'
+  const layerOrder: Record<'today' | 'rhythm' | 'later', number> =
+    activeLayer === 'today' || activeLayer === 'compare'
       ? { later: 0, rhythm: 1, today: 2 }
       : activeLayer === 'rhythm'
       ? { later: 0, today: 1, rhythm: 2 }
@@ -931,6 +1021,26 @@ export function FolioStage({
       className="relative flex items-center justify-center w-full h-[265px] sm:h-[380px] lg:h-[470px] select-none"
       style={{ perspective: '1800px' }}
     >
+      {/* Subtle 1px studio drafting coordinates & horizontal guide */}
+      <div
+        aria-hidden="true"
+        className={cn(
+          'hidden lg:flex absolute inset-x-4 top-3 items-center justify-between font-mono text-[9px] tracking-[0.16em] uppercase pointer-events-none',
+          isDark ? 'text-white/24' : 'text-black/26'
+        )}
+      >
+        <span>{chapterMeta.coordLabel}</span>
+        <span>34°N · STUDIO GRID</span>
+      </div>
+      {act === 1 && (
+        <div
+          ref={leaderLineRef}
+          aria-hidden="true"
+          className="hidden lg:block absolute left-0 top-1/2 -translate-y-1/2 w-12 h-[1px] origin-left pointer-events-none"
+          style={{ backgroundColor: accent, opacity: 0.28 }}
+        />
+      )}
+
       {/* Single clean ambient contact shadow */}
       <motion.div
         aria-hidden="true"
@@ -1051,31 +1161,62 @@ export function FolioStage({
                   )}
                 >
                   <span className={cn('font-display text-xs font-semibold', isDark ? 'text-[#F5F5F3]' : 'text-[#0B0B0C]')}>
-                    {act === 1 ? 'Inside' : 'Ready'}
+                    {act === 1 ? 'Briefing · 1-2-1' : 'Ready'}
                   </span>
                   <span className={cn('font-mono text-[10px] tabular-nums', isDark ? 'text-[#92929D]' : 'text-[#595960]')}>
                     {energy.clock}
                   </span>
                 </div>
 
-                <div className="my-auto space-y-3">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.14em]" style={{ color: accent }}>
-                    {pull.shortLabel}
-                  </p>
-                  <p className={cn('font-display text-base font-medium leading-snug tracking-[-0.02em]', isDark ? 'text-[#F5F5F3]' : 'text-[#0B0B0C]')}>
-                    {pull.payoffTitle}
-                  </p>
-                  {tasks[0] && (
-                    <div
-                      className={cn(
-                        'pt-2 border-t text-[11px] truncate',
-                        isDark ? 'border-white/8 text-[#92929D]' : 'border-black/8 text-[#595960]'
-                      )}
-                    >
-                      First: {tasks[0].text}
+                {act === 1 ? (
+                  <div className="my-auto space-y-2.5">
+                    <div>
+                      <p className="font-mono text-[9px] uppercase tracking-[0.14em]" style={{ color: accent }}>
+                        1 Big Move
+                      </p>
+                      <p className={cn('text-[11px] font-medium leading-snug mt-0.5 line-clamp-2', isDark ? 'text-[#F5F5F3]' : 'text-[#0B0B0C]')}>
+                        {briefingPreview.bigMove}
+                      </p>
                     </div>
-                  )}
-                </div>
+                    <div className={cn('pt-2 border-t space-y-1', isDark ? 'border-white/8' : 'border-black/8')}>
+                      <p className={cn('font-mono text-[9px] uppercase tracking-[0.14em]', isDark ? 'text-[#92929D]' : 'text-[#595960]')}>
+                        2 Quick Wins
+                      </p>
+                      {briefingPreview.quickWins.map((win) => (
+                        <p key={win} className={cn('text-[10px] truncate', isDark ? 'text-[#C4C4CC]' : 'text-[#343439]')}>
+                          · {win}
+                        </p>
+                      ))}
+                    </div>
+                    <div className={cn('pt-2 border-t', isDark ? 'border-white/8' : 'border-black/8')}>
+                      <p className={cn('font-mono text-[9px] uppercase tracking-[0.14em]', isDark ? 'text-[#92929D]' : 'text-[#595960]')}>
+                        1 Warning
+                      </p>
+                      <p className={cn('text-[10px] leading-snug mt-0.5 line-clamp-2', isDark ? 'text-[#92929D]' : 'text-[#595960]')}>
+                        {briefingPreview.warning}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="my-auto space-y-3">
+                    <p className="font-mono text-[10px] uppercase tracking-[0.14em]" style={{ color: accent }}>
+                      {pull.shortLabel}
+                    </p>
+                    <p className={cn('font-display text-base font-medium leading-snug tracking-[-0.02em]', isDark ? 'text-[#F5F5F3]' : 'text-[#0B0B0C]')}>
+                      {pull.payoffTitle}
+                    </p>
+                    {tasks[0] && (
+                      <div
+                        className={cn(
+                          'pt-2 border-t text-[11px] truncate',
+                          isDark ? 'border-white/8 text-[#92929D]' : 'border-black/8 text-[#595960]'
+                        )}
+                      >
+                        First: {tasks[0].text}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div
                   className={cn(
@@ -1168,10 +1309,11 @@ export function FolioStage({
           />
         </motion.div>
 
-        {/* Sheet 3: Today */}
+        {/* Sheet 3: Today / Compare */}
         <motion.div
+          ref={frontSheetRef}
           onClick={
-            act === 2 && activeLayer !== 'today'
+            act === 2 && activeLayer !== 'today' && activeLayer !== 'compare'
               ? (e) => {
                   e.stopPropagation();
                   onClickSound();
@@ -1188,27 +1330,40 @@ export function FolioStage({
           className={cn(
             'absolute inset-0 rounded-r-[16px] rounded-l-[4px] border backdrop-blur-xl overflow-hidden',
             act === 2 ? 'pointer-events-auto' : 'pointer-events-none',
-            act === 2 && activeLayer !== 'today' && 'cursor-pointer',
+            act === 2 && activeLayer !== 'today' && activeLayer !== 'compare' && 'cursor-pointer',
             isDark
               ? 'border-white/22 bg-[#111113]/96 shadow-[0_32px_68px_-22px_rgba(0,0,0,0.94)]'
               : 'border-black/14 bg-white/98 shadow-[0_28px_60px_-22px_rgba(11,11,12,0.22)]'
           )}
           style={{
             transformStyle: 'preserve-3d',
-            borderColor: act === 2 && activeLayer === 'today' ? accent : edgeBorder,
+            borderColor:
+              act === 2 && (activeLayer === 'today' || activeLayer === 'compare')
+                ? accent
+                : edgeBorder,
           }}
         >
-          <InteractiveTodaySheet
-            pull={pull}
-            energy={energy}
-            isDark={isDark}
-            tasks={tasks}
-            onToggleTask={onToggleTask}
-            onAddTask={onAddTask}
-            onClickSound={onClickSound}
-            onJumpToLater={() => onSelectLayer('later')}
-            laterCount={laterItems.length}
-          />
+          {activeLayer === 'compare' ? (
+            <InteractiveCompareSheet
+              isDark={isDark}
+              accent={accent}
+              proMonthlyUsd={proMonthlyUsd}
+              onShowToday={() => onSelectLayer('today')}
+              onClickSound={onClickSound}
+            />
+          ) : (
+            <InteractiveTodaySheet
+              pull={pull}
+              energy={energy}
+              isDark={isDark}
+              tasks={tasks}
+              onToggleTask={onToggleTask}
+              onAddTask={onAddTask}
+              onClickSound={onClickSound}
+              onJumpToLater={() => onSelectLayer('later')}
+              laterCount={laterItems.length}
+            />
+          )}
         </motion.div>
 
         {/* HINGED FRONT COVER (gently peeks open on hover on Slide 01!) */}

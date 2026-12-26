@@ -135,7 +135,7 @@ async function postAuthedAi<T>(url: string, payload: unknown, validCheck: (d: un
       code === 'auth_required'
         ? 'Sign in with Google to use live FORMA AI.'
         : code === 'pro_required'
-        ? 'Upgrade to FORMA Pro ($2/mo or $19.99/yr) to unlock all 8 Intelligence Engines and 250 monthly runs.'
+        ? 'Upgrade to FORMA Pro ($9/mo or $79/yr) to unlock the Connected AI Layer and 250 monthly runs.'
         : code === 'rate_limited'
         ? 'You have sent several requests quickly. Please pause a moment and try again.'
         : 'FORMA AI is temporarily unavailable. Your workspace is still here.';

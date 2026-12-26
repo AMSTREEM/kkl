@@ -294,7 +294,7 @@ export function FormaAiDrawer({
             ? 'Sign in with Google to use live FORMA AI across your workspace.'
             : isProErr
             ? err.message ||
-              'Upgrade to FORMA Pro ($2/mo or $19.99/yr) to unlock all 8 Intelligence Engines and 250 monthly runs.'
+              'Upgrade to FORMA Pro ($9/mo or $79/yr) to unlock the Connected AI Layer and 250 monthly runs.'
             : err instanceof Error
             ? err.message
             : 'FORMA AI is temporarily unavailable right now.',
@@ -613,9 +613,9 @@ export function FormaAiDrawer({
                       {!isAuthenticated
                         ? 'Live AI requests require a signed-in Google account. You can keep organising manually in preview, or open Personalise my FORMA to adjust your layout directly.'
                         : engineLockedForFree
-                        ? `${engineMeta.description} Switch to Personal Intelligence (12 free runs/mo) or upgrade to FORMA Pro ($2/mo or $19.99/yr) to unlock all 8 engines.`
+                        ? `${engineMeta.description} Switch to Personal Intelligence (12 free runs/mo) or upgrade to FORMA Pro ($9/mo or $79/yr) to unlock all 8 engines.`
                         : freeQuotaExhausted
-                        ? 'You have used all 12 free Personal Intelligence runs this month. Upgrade to FORMA Pro ($2/mo or $19.99/yr) for 250 monthly runs across all 8 engines.'
+                        ? 'You have used all 12 free Personal Intelligence runs this month. Upgrade to FORMA Pro ($9/mo or $79/yr) for 250 monthly runs across all 8 engines.'
                         : `${engineMeta.description} You always review and approve every change before it executes.`}
                     </p>
                     {isAuthenticated && !hasProAccess && !aiLocked && (
@@ -653,7 +653,7 @@ export function FormaAiDrawer({
                             className="min-h-[38px] rounded-full"
                           >
                             <ShieldCheck className="w-3.5 h-3.5" />
-                            Upgrade ($2/mo)
+                            Upgrade ($9/mo)
                           </Button>
                         )}
                         {engineLockedForFree && (
@@ -911,8 +911,8 @@ export function FormaAiDrawer({
                 <div className="p-3.5 border-t border-rule flex flex-wrap items-center justify-between gap-2.5 shrink-0 bg-surface">
                   <span className="text-xs text-ink-secondary">
                     {engineLockedForFree
-                      ? `${engineMeta.shortName} engine requires FORMA Pro ($2/mo).`
-                      : 'Free AI allowance reached (12/12). Upgrade for $2/mo.'}
+                      ? `${engineMeta.shortName} engine requires FORMA Pro ($9/mo).`
+                      : 'Free AI allowance reached (12/12). Upgrade for $9/mo.'}
                   </span>
                   <div className="flex items-center gap-2 shrink-0">
                     {engineLockedForFree && (

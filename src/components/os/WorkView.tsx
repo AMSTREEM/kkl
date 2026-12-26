@@ -39,6 +39,7 @@ import {
   TaskPriority,
   TaskRecurrence,
   TaskStatus,
+  VaultEntry,
 } from '../../types/os';
 import {
   addDaysIso,
@@ -56,14 +57,25 @@ import {
   downloadIcsFile,
 } from '../../core/calendarSync';
 import {
+  GYM_STATE_UPDATED_EVENT,
+  GymTrainingState,
+  readGymState,
+} from '../../core/gymTraining';
+import {
   applyRhythmAnchorToCue,
+  buildRecalibratedPlan,
+  buildVisionActionDraft,
+  detectWholeLifeCollisions,
   FORMA_ANCHORS_UPDATED_EVENT,
   formatRhythmAnchorLabel,
   readTaskAnchorMap,
+  RecoveryEnergyLevel,
   resolveTaskRhythmAnchor,
   RHYTHM_ANCHOR_OPTIONS,
   RhythmAnchor,
   stripRhythmAnchor,
+  VisionActionDraft,
+  WholeLifeCollision,
   writeTaskAnchor,
 } from '../../core/todayMomentum';
 import { validateEventTimeRange } from '../../core/osValidation';
@@ -107,6 +119,7 @@ interface WorkViewProps {
   habits: HabitItem[];
   courses: StudentCourse[];
   clients: AgencyClient[];
+  vault?: VaultEntry[];
   projectsPage: CollectionPageState;
   tasksPage: CollectionPageState;
   eventsPage: CollectionPageState;
@@ -118,6 +131,10 @@ interface WorkViewProps {
   onDeleteProject: (id: string) => Promise<boolean>;
   onCreateTask: (input: Omit<TaskItem, 'id' | 'ownerId'>) => Promise<boolean>;
   onUpdateTask: (next: TaskItem) => Promise<boolean>;
+  onBatchUpdateTaskDates?: (
+    updates: Array<{ task: TaskItem; nextDueDate: string }>,
+    toastMessage?: string
+  ) => Promise<boolean>;
   onSetTaskStatus: (id: string, status: TaskStatus) => Promise<boolean>;
   onDeleteTask: (id: string) => Promise<boolean>;
   onCreateEvent: (input: Omit<OsCalendarEvent, 'id' | 'ownerId'>) => Promise<boolean>;
@@ -175,6 +192,7 @@ export function WorkView({
   habits,
   courses,
   clients,
+  vault = [],
   projectsPage,
   tasksPage,
   eventsPage,
@@ -186,6 +204,7 @@ export function WorkView({
   onDeleteProject,
   onCreateTask,
   onUpdateTask,
+  onBatchUpdateTaskDates,
   onSetTaskStatus,
   onDeleteTask,
   onCreateEvent,
@@ -311,6 +330,47 @@ export function WorkView({
   const [eventSaving, setEventSaving] = useState(false);
   const [eventDeleting, setEventDeleting] = useState(false);
   const [savingStepProjId, setSavingStepProjId] = useState<string | null>(null);
+  const [visionInput, setVisionInput] = useState('');
+  const [visionDraft, setVisionDraft] = useState<VisionActionDraft | null>(null);
+  const [visionBusy, setVisionBusy] = useState(false);
+  const [visionSavedNotice, setVisionSavedNotice] = useState<string | null>(null);
+  const [recalibrateOpen, setRecalibrateOpen] = useState(false);
+  const [recalibratingBusy, setRecalibratingBusy] = useState(false);
+  const [movingCollisionId, setMovingCollisionId] = useState<string | null>(null);
+  const [gymBundle, setGymBundle] = useState<{ owner: string; state: GymTrainingState }>(() => ({
+    owner: safeOwnerId,
+    state: readGymState(safeOwnerId),
+  }));
+
+  useEffect(() => {
+    const syncGym = () => {
+      setGymBundle({ owner: safeOwnerId, state: readGymState(safeOwnerId) });
+    };
+    window.addEventListener(GYM_STATE_UPDATED_EVENT, syncGym);
+    window.addEventListener('storage', syncGym);
+    return () => {
+      window.removeEventListener(GYM_STATE_UPDATED_EVENT, syncGym);
+      window.removeEventListener('storage', syncGym);
+    };
+  }, [safeOwnerId]);
+
+  const gymState = useMemo(
+    () => (gymBundle.owner === safeOwnerId ? gymBundle.state : readGymState(safeOwnerId)),
+    [gymBundle, safeOwnerId]
+  );
+
+  const wholeLifeCollisions = useMemo(
+    () =>
+      detectWholeLifeCollisions({
+        events,
+        gymState,
+        gymEnabled: true,
+        clients,
+        contacts: vault.filter((v) => v.kind === 'contact'),
+        todayIso,
+      }),
+    [events, gymState, clients, vault, todayIso]
+  );
 
   const filteredProjects = useMemo(
     () => (quarterFilter === 'all' ? projects : projects.filter((p) => p.quarter === quarterFilter)),
@@ -688,6 +748,91 @@ export function WorkView({
     }
   };
 
+  const handleRecalibrateEarlier = async (energyLevel: RecoveryEnergyLevel) => {
+    if (recalibratingBusy) return;
+    const plan = buildRecalibratedPlan({ tasks, energyLevel, todayIso });
+    if (plan.taskUpdates.length === 0) return;
+    setRecalibratingBusy(true);
+    try {
+      if (onBatchUpdateTaskDates) {
+        await onBatchUpdateTaskDates(plan.taskUpdates, plan.summary);
+      } else {
+        await Promise.all(
+          plan.taskUpdates.map(({ task, nextDueDate }) =>
+            onUpdateTask({ ...task, dueDate: nextDueDate })
+          )
+        );
+      }
+      setRecalibrateOpen(false);
+      setTaskQuickFilter('all');
+    } finally {
+      setRecalibratingBusy(false);
+    }
+  };
+
+  const handlePreviewVision = () => {
+    const clean = visionInput.trim();
+    if (!clean) return;
+    setVisionSavedNotice(null);
+    setVisionDraft(buildVisionActionDraft({ vision: clean, todayIso }));
+  };
+
+  const handleCommitVisionDraft = async (includeFocusBlock: boolean) => {
+    if (!visionDraft || visionBusy) return;
+    setVisionBusy(true);
+    try {
+      const projOk = await onCreateProject(visionDraft.project);
+      if (!projOk) return;
+      await Promise.all(
+        visionDraft.tasks.map((t) =>
+          onCreateTask({
+            title: t.title,
+            domain: t.domain,
+            status: 'todo',
+            priority: t.priority,
+            dueDate: t.dueDate,
+            areaId: visionDraft.project.areaId,
+            isExam: false,
+            notes: t.notes,
+          })
+        )
+      );
+      if (includeFocusBlock) {
+        await onCreateEvent({
+          title: visionDraft.focusBlock.title,
+          notes: visionDraft.focusBlock.notes,
+          kind: 'event',
+          domain: visionDraft.focusBlock.domain,
+          date: visionDraft.focusBlock.date,
+          allDay: false,
+          startTime: visionDraft.focusBlock.startTime,
+          endTime: visionDraft.focusBlock.endTime,
+        });
+      }
+      setVisionSavedNotice(
+        includeFocusBlock
+          ? `Created "${visionDraft.project.title}", 5 starter tasks, and blocked 45m today.`
+          : `Created "${visionDraft.project.title}" with 4 milestones and 5 starter tasks.`
+      );
+      setVisionInput('');
+      setVisionDraft(null);
+    } finally {
+      setVisionBusy(false);
+    }
+  };
+
+  const handleShiftCollisionEvent = async (collision: WholeLifeCollision) => {
+    if (!collision.eventId || movingCollisionId) return;
+    const evt = events.find((e) => e.id === collision.eventId);
+    if (!evt) return;
+    setMovingCollisionId(collision.id);
+    try {
+      await onUpdateEvent({ ...evt, date: collision.suggestedDate });
+    } finally {
+      setMovingCollisionId(null);
+    }
+  };
+
   const activeAdvancedFilterCount =
     (taskStatusFilter !== 'all' && taskLayout === 'list' ? 1 : 0) +
     (taskDomainFilter !== 'all' ? 1 : 0) +
@@ -734,6 +879,115 @@ export function WorkView({
         {/* PROJECTS TAB */}
         {activeTab === 'projects' && (
           <div>
+            {/* Engine C: Single-Line Vision-to-Action Bridge */}
+            <SpotlightCard className="rounded-2xl p-4 sm:p-5 mb-5 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                <Input
+                  value={visionInput}
+                  onChange={(e) => setVisionInput(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handlePreviewVision()}
+                  placeholder="Turn a vision into action — e.g. Launch my freelance studio…"
+                  aria-label="Turn a vision into action"
+                  className="flex-1 bg-canvas"
+                />
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    onClick={handlePreviewVision}
+                    disabled={!visionInput.trim()}
+                    className="h-10 px-4"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Draft plan
+                  </Button>
+                  {onOpenAiEngine && visionInput.trim() && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() =>
+                        onOpenAiEngine(
+                          'project_execution',
+                          `Turn this vision into a structured project with milestones, starter tasks, and a calendar focus block: "${visionInput.trim()}"`
+                        )
+                      }
+                      className="h-10 px-3.5"
+                    >
+                      AI expand
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {visionSavedNotice && (
+                <p className="text-xs font-medium" style={{ color: 'var(--forma-emerald)' }}>
+                  {visionSavedNotice}
+                </p>
+              )}
+
+              {visionDraft && (
+                <div className="pt-3 border-t border-rule space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+                        Vision-to-Action Preview · {visionDraft.project.quarter}
+                      </p>
+                      <p className="text-sm font-semibold text-ink mt-0.5">
+                        {visionDraft.project.title}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setVisionDraft(null)}
+                      className="text-xs text-ink-muted hover:text-ink self-start cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    <div className="rounded-xl bg-canvas border border-rule p-3 space-y-1">
+                      <p className="font-medium text-ink-muted">4 Milestones</p>
+                      {(visionDraft.project.actionSteps ?? []).map((step, i) => (
+                        <p key={i} className="text-ink truncate">
+                          {i + 1}. {step}
+                        </p>
+                      ))}
+                    </div>
+                    <div className="rounded-xl bg-canvas border border-rule p-3 space-y-1">
+                      <p className="font-medium text-ink-muted">
+                        5 Starter Tasks + 45m Block ({visionDraft.focusBlock.startTime}–{visionDraft.focusBlock.endTime})
+                      </p>
+                      {visionDraft.tasks.map((t, i) => (
+                        <p key={i} className="text-ink truncate">
+                          · {t.title} ({t.dueDate === todayIso ? 'Today' : t.dueDate.slice(5)})
+                        </p>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      disabled={visionBusy}
+                      onClick={() => void handleCommitVisionDraft(true)}
+                      className="min-h-[36px] px-3.5 text-xs"
+                    >
+                      {visionBusy ? 'Saving…' : 'Create Project, 5 Tasks & Block 45m Today'}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={visionBusy}
+                      onClick={() => void handleCommitVisionDraft(false)}
+                      className="min-h-[36px] px-3.5 text-xs"
+                    >
+                      Save Project & 5 Tasks
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </SpotlightCard>
+
             <div data-tour="work-projects" className="flex flex-wrap items-center justify-between gap-3 mb-5">
               <SlidingPillTabs
                 layoutId="forma-quarter-pill"
@@ -912,8 +1166,8 @@ export function WorkView({
                             {linkedTasksCount} linked task{linkedTasksCount === 1 ? '' : 's'}
                             {proj.dueDate ? ` · Due ${proj.dueDate}` : ''}
                             {dLeft !== null && proj.status !== 'completed' && (
-                              <span className={cn('ml-1', dLeft < 0 ? 'text-danger font-semibold' : '')}>
-                                ({dLeft < 0 ? `${Math.abs(dLeft)}d overdue` : dLeft === 0 ? 'Today' : `${dLeft}d left`})
+                              <span className={cn('ml-1', dLeft < 0 ? 'text-ink-secondary font-medium' : '')}>
+                                ({dLeft < 0 ? `${Math.abs(dLeft)}d earlier` : dLeft === 0 ? 'Today' : `${dLeft}d left`})
                               </span>
                             )}
                           </span>
@@ -1129,7 +1383,7 @@ export function WorkView({
                         options={[
                           { id: 'all', label: 'All' },
                           { id: 'today', label: 'Today' },
-                          { id: 'overdue', label: 'Overdue', badge: overdueCount > 0 ? overdueCount : undefined },
+                          { id: 'overdue', label: 'Earlier', badge: overdueCount > 0 ? overdueCount : undefined },
                           { id: 'exams', label: 'Exams' },
                         ]}
                       />
@@ -1156,7 +1410,7 @@ export function WorkView({
                       onClick={() =>
                         onOpenAiEngine(
                           'adaptive_planning',
-                          'Replan my overdue and upcoming tasks realistically across this week.'
+                          'Replan my earlier and upcoming tasks realistically across this week.'
                         )
                       }
                     >
@@ -1234,24 +1488,56 @@ export function WorkView({
             </div>
 
               {taskQuickFilter === 'overdue' && overdueTasks.length > 0 && (
-                <SpotlightCard className="rounded-2xl p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-ink">
-                      {overdueTasks.length} earlier {overdueTasks.length === 1 ? 'task needs' : 'tasks need'} a home
-                    </p>
-                    <p className="text-xs text-ink-muted mt-0.5">
-                      Bring them cleanly into today or adjust individual due dates below.
-                    </p>
+                <SpotlightCard className="rounded-2xl p-4 sm:px-5 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-ink">
+                        {overdueTasks.length} earlier {overdueTasks.length === 1 ? 'task needs' : 'tasks need'} a home
+                      </p>
+                      <p className="text-xs text-ink-muted mt-0.5">
+                        Recalibrate tomorrow around your current energy or bring them cleanly into today.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <Button
+                        size="sm"
+                        onClick={() => setRecalibrateOpen((v) => !v)}
+                        className="h-9"
+                      >
+                        Recalibrate
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={rollingOverBusy}
+                        onClick={() => void handleMoveOverdueToToday()}
+                        className="h-9"
+                      >
+                        {rollingOverBusy ? 'Moving…' : `Move ${overdueTasks.length} to Today`}
+                      </Button>
+                    </div>
                   </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={rollingOverBusy}
-                    onClick={() => void handleMoveOverdueToToday()}
-                    className="shrink-0 h-9"
-                  >
-                    {rollingOverBusy ? 'Moving…' : `Move ${overdueTasks.length} to Today`}
-                  </Button>
+                  {recalibrateOpen && (
+                    <div className="pt-3 border-t border-rule flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <p className="text-xs text-ink-secondary">
+                        Pick your current energy level to auto-rebuild tomorrow (Low 1 · Medium 2 · High 3):
+                      </p>
+                      <div className="grid grid-cols-3 gap-1.5 shrink-0">
+                        {(['low', 'medium', 'high'] as const).map((lvl) => (
+                          <Button
+                            key={lvl}
+                            variant="outline"
+                            size="sm"
+                            disabled={recalibratingBusy}
+                            onClick={() => void handleRecalibrateEarlier(lvl)}
+                            className="h-8 px-3 text-xs capitalize"
+                          >
+                            {lvl}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </SpotlightCard>
               )}
 
@@ -1410,9 +1696,9 @@ export function WorkView({
                                   {t.dueDate && (
                                     <>
                                       <span>·</span>
-                                      <span className={cn(isOverdue && 'text-danger font-semibold')}>
+                                      <span className={cn(isOverdue && 'text-ink-secondary font-medium')}>
                                         {t.dueDate}
-                                        {isOverdue ? ' (Overdue)' : ''}
+                                        {isOverdue ? ' (Earlier)' : ''}
                                       </span>
                                     </>
                                   )}
@@ -1580,7 +1866,7 @@ export function WorkView({
                                         ? ` · ${formatTaskRecurrenceLabel(t.recurrence)}`
                                         : ''}
                                       {t.dueDate && (
-                                        <span className={cn(isOverdue && 'text-danger font-semibold')}>
+                                        <span className={cn(isOverdue && 'text-ink-secondary font-medium')}>
                                           {' '}· {t.dueDate.slice(5)}
                                         </span>
                                       )}
@@ -1673,7 +1959,7 @@ export function WorkView({
                         !canSyncGoogle
                           ? 'Sign in with Google to enable live two-way sync'
                           : !canUseProFeatures
-                          ? 'Upgrade to FORMA Pro ($2/mo or $19.99/yr) for live two-way Google Calendar sync'
+                          ? 'Upgrade to FORMA Pro ($9/mo or $79/yr) for live two-way Google Calendar sync'
                           : lastGoogleSyncAt
                           ? `Last synced at ${lastGoogleSyncAt}`
                           : 'Sync events both ways with Google Calendar'
@@ -1726,6 +2012,38 @@ export function WorkView({
                 </div>
               </div>
             </div>
+
+              {wholeLifeCollisions.length > 0 && (
+                <SpotlightCard className="rounded-2xl p-4 sm:px-5 space-y-2">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+                    Whole-Life Collision Guard
+                  </p>
+                  {wholeLifeCollisions.slice(0, 2).map((col) => (
+                    <div
+                      key={col.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-rule first:border-t-0 first:pt-0"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-ink">{col.headline}</p>
+                        <p className="text-xs text-ink-muted mt-0.5">{col.detail}</p>
+                      </div>
+                      {col.eventId && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={movingCollisionId === col.id}
+                          onClick={() => void handleShiftCollisionEvent(col)}
+                          className="h-8 px-3 text-xs shrink-0 self-start sm:self-center"
+                        >
+                          {movingCollisionId === col.id
+                            ? 'Shifting…'
+                            : `Move block to ${col.suggestedDate.slice(5)}`}
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </SpotlightCard>
+              )}
 
               <div>
                 {calMode === 'month' && (

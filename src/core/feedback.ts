@@ -96,7 +96,7 @@ const COPY_POOLS: Record<FeedbackTone, Record<FeedbackEvent, string[]>> = {
     ],
     missedTask: [
       'Past due. Reschedule, lower priority, or remove it.',
-      'Overdue item needs a decision.',
+      'Slipped item needs a decision — recalibrate or reschedule.',
     ],
     missedHabit: [
       'Unlogged recently. Resume today or pause the habit.',

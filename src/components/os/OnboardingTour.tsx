@@ -27,12 +27,15 @@ import {
   WorkspaceView,
 } from '../../types/os';
 import {
-  BOTTLENECK_OPTIONS,
   ENERGY_WINDOW_OPTIONS,
-  OCCUPATION_OPTIONS,
 } from '../../core/lifeProfile';
 import {
+  BUILDER_IDENTITY_OPTIONS,
+  BuilderIdentityTier,
+  DAILY_TIME_BUDGET_OPTIONS,
+  DailyTimeBudgetId,
   FOCUS_SUGGESTION_CHIPS,
+  ONBOARDING_OBSTACLE_OPTIONS,
   OnboardingArtifacts,
   OnboardingReflection,
   OnboardingTrack,
@@ -48,6 +51,9 @@ import { cn } from '../../lib/utils';
 
 export interface QuickSetupPayload {
   name: string;
+  identityTier?: BuilderIdentityTier;
+  identityTiers?: BuilderIdentityTier[];
+  dailyBudget?: DailyTimeBudgetId;
   occupation?: OccupationSituationId;
   energyWindow?: EnergyWindowId;
   bottleneck?: BottleneckId;
@@ -155,6 +161,16 @@ function QuickSetupDialogBody({
   const [seedTask] = useState<string>(() => readLandingSeed()?.customTaskText ?? '');
   const [step, setStep] = useState(0);
   const [name, setName] = useState(initialName);
+  const [selectedTiers, setSelectedTiers] = useState<BuilderIdentityTier[]>(() => {
+    if (existingProfile?.occupation === 'entrepreneur' || existingProfile?.occupation === 'freelancer') {
+      return ['active_builder'];
+    }
+    if (existingProfile?.occupation === 'side_builder') {
+      return ['aspiring_builder'];
+    }
+    return ['aspiring_builder'];
+  });
+  const [dailyBudget, setDailyBudget] = useState<DailyTimeBudgetId>('90m');
   const [occupation, setOccupation] = useState<OccupationSituationId | undefined>(
     existingProfile?.occupation
   );
@@ -164,6 +180,7 @@ function QuickSetupDialogBody({
   const [selectedAreas, setSelectedAreas] = useState<QuickSetupAreaCardId[]>([
     'work_goals',
     'daily_habits',
+    'health_energy',
   ]);
   const [focusGoal, setFocusGoal] = useState(() => seedTask);
   const [bottleneck, setBottleneck] = useState<BottleneckId>(
@@ -173,6 +190,46 @@ function QuickSetupDialogBody({
   const [customHabit, setCustomHabit] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const primaryTier: BuilderIdentityTier = selectedTiers.includes('active_builder')
+    ? 'active_builder'
+    : selectedTiers.includes('aspiring_builder')
+    ? 'aspiring_builder'
+    : selectedTiers[0] ?? 'self_improver';
+
+  const handleToggleIdentityTier = (tier: BuilderIdentityTier) => {
+    setError(null);
+    setSelectedTiers((prev) => {
+      const next = prev.includes(tier)
+        ? prev.length > 1
+          ? prev.filter((item) => item !== tier)
+          : prev
+        : [...prev, tier];
+      const mergedAreas: QuickSetupAreaCardId[] = [];
+      for (const t of next) {
+        const meta = BUILDER_IDENTITY_OPTIONS.find((o) => o.id === t);
+        if (!meta) continue;
+        for (const area of meta.defaultAreas) {
+          if (!mergedAreas.includes(area) && mergedAreas.length < 3) {
+            mergedAreas.push(area);
+          }
+        }
+      }
+      if (mergedAreas.length > 0) {
+        setSelectedAreas(mergedAreas);
+      }
+      const nextPrimary = next.includes('active_builder')
+        ? 'active_builder'
+        : next.includes('aspiring_builder')
+        ? 'aspiring_builder'
+        : next[0];
+      const primaryMeta = BUILDER_IDENTITY_OPTIONS.find((o) => o.id === nextPrimary);
+      if (primaryMeta) {
+        setOccupation(primaryMeta.defaultOccupation);
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -242,6 +299,9 @@ function QuickSetupDialogBody({
       if (onFinishQuickSetup) {
         await onFinishQuickSetup({
           name: name.trim(),
+          identityTier: primaryTier,
+          identityTiers: selectedTiers,
+          dailyBudget,
           occupation,
           energyWindow,
           bottleneck,
@@ -269,6 +329,12 @@ function QuickSetupDialogBody({
 
   const energyLabel =
     ENERGY_WINDOW_OPTIONS.find((e) => e.id === energyWindow)?.label ?? 'Early morning';
+  const budgetMeta =
+    DAILY_TIME_BUDGET_OPTIONS.find((b) => b.id === dailyBudget) ?? DAILY_TIME_BUDGET_OPTIONS[1];
+  const combinedIdentityLabel = selectedTiers
+    .map((id) => BUILDER_IDENTITY_OPTIONS.find((i) => i.id === id)?.label)
+    .filter((s): s is string => Boolean(s))
+    .join(' + ');
   const areaSummaryLabels = selectedAreas
     .map((id) => QUICK_SETUP_AREA_OPTIONS.find((o) => o.id === id)?.label)
     .filter((s): s is string => Boolean(s));
@@ -295,9 +361,9 @@ function QuickSetupDialogBody({
         <div className="flex items-center justify-between gap-4 mb-6">
           <div className="flex-1 space-y-2">
             <div className="flex items-center justify-between text-[11px] font-mono text-ink-muted tabular-nums">
-              <span>Step {step + 1} of 3</span>
+              <span>Question {step + 1} of 3 · ~90 sec</span>
               <span>
-                {step === 0 ? 'Rhythm & Focus' : step === 1 ? 'Ambition & Friction' : 'Daily Anchors'}
+                {step === 0 ? 'Identity & Rhythm' : step === 1 ? '#1 Goal & Obstacle' : 'Daily Time Budget'}
               </span>
             </div>
             <div className="flex items-center gap-1.5" aria-label={`Step ${step + 1} of 3`}>
@@ -399,30 +465,84 @@ function QuickSetupDialogBody({
                   </div>
 
                   <div className="space-y-2">
-                    <p className="text-xs font-medium text-ink-muted">
-                      What are you building right now? (optional)
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {OCCUPATION_OPTIONS.map((opt) => {
-                        const active = occupation === opt.id;
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-medium text-ink-muted">
+                        1. Which describes what you are building right now?
+                      </p>
+                      <span className="font-mono text-[10px] text-ink-muted tabular-nums">
+                        {selectedTiers.length} selected
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {BUILDER_IDENTITY_OPTIONS.filter((o) => o.id !== 'self_improver').map((opt) => {
+                        const active = selectedTiers.includes(opt.id);
                         return (
                           <button
                             key={opt.id}
                             type="button"
-                            onClick={() => setOccupation(active ? undefined : opt.id)}
+                            onClick={() => handleToggleIdentityTier(opt.id)}
                             aria-pressed={active}
                             className={cn(
-                              'min-h-[36px] px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer',
+                              'rounded-xl border px-3.5 py-3 text-left transition-colors cursor-pointer flex flex-col justify-between',
                               active
                                 ? 'bg-accent text-accent-ink border-accent'
-                                : 'bg-canvas text-ink-secondary border-rule hover:text-ink hover:border-rule-strong'
+                                : 'bg-canvas text-ink border-rule hover:border-rule-strong'
                             )}
                           >
-                            {opt.label}
+                            <div className="flex items-center justify-between gap-1.5">
+                              <p className="text-xs font-semibold leading-tight">{opt.label}</p>
+                              {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                            </div>
+                            <p
+                              className={cn(
+                                'mt-1 text-[11px] leading-snug',
+                                active ? 'text-accent-ink/80' : 'text-ink-muted'
+                              )}
+                            >
+                              {opt.id === 'aspiring_builder'
+                                ? 'Start building · '
+                                : opt.id === 'active_builder'
+                                ? 'Already building · '
+                                : ''}
+                              {opt.description}
+                            </p>
                           </button>
                         );
                       })}
                     </div>
+                    {BUILDER_IDENTITY_OPTIONS.filter((o) => o.id === 'self_improver').map((opt) => {
+                      const active = selectedTiers.includes(opt.id);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleToggleIdentityTier(opt.id)}
+                          aria-pressed={active}
+                          className={cn(
+                            'w-full rounded-xl border px-3.5 py-2 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer',
+                            active
+                              ? 'bg-accent text-accent-ink border-accent'
+                              : 'bg-canvas/70 text-ink-secondary border-rule hover:border-rule-strong hover:text-ink'
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <span className="text-xs font-medium">{opt.label}</span>
+                            <span
+                              className={cn(
+                                'ml-2 text-[11px]',
+                                active ? 'text-accent-ink/80' : 'text-ink-muted'
+                              )}
+                            >
+                              Optional · {opt.description}
+                            </span>
+                          </div>
+                          {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                    <p className="text-[11px] text-ink-muted">
+                      Each choice configures your navigation bar and Today dashboard. Study, family &amp; faith extras live inside Settings → Optional Add-Ons.
+                    </p>
                   </div>
 
                   <div className="space-y-2">
@@ -521,10 +641,10 @@ function QuickSetupDialogBody({
 
                   <div className="space-y-2 pt-1">
                     <p className="text-xs font-medium text-ink-muted">
-                      What usually breaks consistency?
+                      What usually gets in the way?
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {BOTTLENECK_OPTIONS.map((opt) => {
+                      {ONBOARDING_OBSTACLE_OPTIONS.map((opt) => {
                         const active = bottleneck === opt.id;
                         return (
                           <button
@@ -561,11 +681,46 @@ function QuickSetupDialogBody({
               <>
                 <div className="space-y-1">
                   <h2 className="font-display text-2xl sm:text-[26px] font-semibold tracking-[-0.03em] text-ink text-balance">
-                    Pick 1–3 tiny habits &amp; launch
+                    Your daily execution budget &amp; anchors
                   </h2>
                   <p className="text-sm text-ink-secondary">
-                    Small enough for a busy day, anchored cleanly inside Overview.
+                    Caps Day 1 cleanly so you finish what you start without overwhelm.
                   </p>
+                </div>
+
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-ink-muted">
+                    3. Realistic daily execution budget
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {DAILY_TIME_BUDGET_OPTIONS.map((opt) => {
+                      const active = dailyBudget === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setDailyBudget(opt.id)}
+                          aria-pressed={active}
+                          className={cn(
+                            'rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer',
+                            active
+                              ? 'bg-accent text-accent-ink border-accent'
+                              : 'bg-canvas text-ink border-rule hover:border-rule-strong'
+                          )}
+                        >
+                          <p className="font-display text-sm font-semibold">{opt.label}</p>
+                          <p
+                            className={cn(
+                              'mt-0.5 text-[11px] leading-snug',
+                              active ? 'text-accent-ink/80' : 'text-ink-muted'
+                            )}
+                          >
+                            {opt.hint}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -614,18 +769,18 @@ function QuickSetupDialogBody({
                 {/* Calm tailored workspace preview */}
                 <div className="rounded-2xl border border-rule bg-canvas px-4 py-3.5 space-y-1.5 text-xs">
                   <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
-                    Workspace configured for {name.trim() || 'you'}
+                    {combinedIdentityLabel || 'Builder'} workspace ready for {name.trim() || 'you'}
                   </p>
                   <p className="text-ink-secondary leading-relaxed">
-                    <span className="font-medium text-ink">{energyLabel}</span> rhythm
+                    <span className="font-medium text-ink">{energyLabel}</span> peak
+                    <span aria-hidden="true"> · </span>
+                    {budgetMeta.label} budget ({budgetMeta.taskCap} focused today {budgetMeta.taskCap === 1 ? 'task' : 'tasks'})
                     <span aria-hidden="true"> · </span>
                     {areaSummaryLabels.join(', ')}
-                    <span aria-hidden="true"> · </span>
-                    {bottleneck === 'overwhelm' ? 'Calm 3-priority cap' : 'Flexible 5-priority view'}
                   </p>
                   {focusGoal.trim() && (
                     <p className="text-ink-muted truncate">
-                      Today’s One Thing: <span className="text-ink font-medium">{focusGoal.trim()}</span>
+                      1 Project + {budgetMeta.blockMinutes}m calendar block: <span className="text-ink font-medium">{focusGoal.trim()}</span>
                     </p>
                   )}
                 </div>

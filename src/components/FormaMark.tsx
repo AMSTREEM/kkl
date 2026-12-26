@@ -45,25 +45,23 @@ export function FormaMark({
             {isDark ? (
               <>
                 <stop offset="0%" stopColor="#FFFFFF" />
-                <stop offset="28%" stopColor="#C4C4CC" />
-                <stop offset="52%" stopColor="#F5F5F3" />
-                <stop offset="76%" stopColor="#92929D" />
-                <stop offset="100%" stopColor="#E3E3DE" />
+                <stop offset="32%" stopColor="#60A5FA" />
+                <stop offset="62%" stopColor="#F5F5F3" />
+                <stop offset="100%" stopColor="#34D399" />
               </>
             ) : (
               <>
                 <stop offset="0%" stopColor="#0B0B0C" />
-                <stop offset="30%" stopColor="#4A4A50" />
-                <stop offset="52%" stopColor="#060607" />
-                <stop offset="78%" stopColor="#595960" />
-                <stop offset="100%" stopColor="#1D1D21" />
+                <stop offset="36%" stopColor="#2563EB" />
+                <stop offset="72%" stopColor="#0B0B0C" />
+                <stop offset="100%" stopColor="#059669" />
               </>
             )}
           </linearGradient>
           <linearGradient id={sheenId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor={isDark ? '#FFFFFF' : '#595960'} stopOpacity="0" />
-            <stop offset="48%" stopColor={isDark ? '#FFFFFF' : '#C4C4CC'} stopOpacity={isDark ? '0.92' : '0.65'} />
-            <stop offset="100%" stopColor={isDark ? '#C4C4CC' : '#343439'} stopOpacity="0" />
+            <stop offset="0%" stopColor={isDark ? '#3B82F6' : '#2563EB'} stopOpacity="0" />
+            <stop offset="48%" stopColor={isDark ? '#FFFFFF' : '#3B82F6'} stopOpacity={isDark ? '0.92' : '0.68'} />
+            <stop offset="100%" stopColor={isDark ? '#10B981' : '#059669'} stopOpacity="0" />
           </linearGradient>
         </defs>
 

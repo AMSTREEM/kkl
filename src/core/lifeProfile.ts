@@ -12,6 +12,7 @@ import {
   PrimaryDestination,
   SeededTemplateItem,
   UserLifeProfile,
+  WorkspaceTrackId,
   WorkspaceView,
 } from '../types/os';
 
@@ -61,7 +62,7 @@ export const LIFE_AREA_CATALOG: LifeAreaMeta[] = [
     id: 'people_contacts',
     label: 'People & Contacts',
     shortLabel: 'People',
-    description: 'Clients, collaborators, mentors, family, and thoughtful follow-ups.',
+    description: 'Clients, collaborators, founders, mentors, and thoughtful follow-ups.',
     defaultView: 'contacts',
     destination: 'knowledge',
     views: ['contacts', 'vault'],
@@ -144,6 +145,14 @@ export const FOCUS_TAG_CATALOG: FocusTagMeta[] = [
   },
 ];
 
+export const PRIMARY_FOCUS_TAG_CATALOG: FocusTagMeta[] = FOCUS_TAG_CATALOG.filter(
+  (tag) => tag.id === 'study' || tag.id === 'finances'
+);
+
+export const OPTIONAL_LIFE_FOCUS_TAGS: FocusTagMeta[] = FOCUS_TAG_CATALOG.filter(
+  (tag) => tag.id === 'faith' || tag.id === 'family'
+);
+
 export interface OptionMeta<T extends string> {
   id: T;
   label: string;
@@ -154,22 +163,22 @@ export const OCCUPATION_OPTIONS: OptionMeta<OccupationSituationId>[] = [
   {
     id: 'entrepreneur',
     label: 'Founder / Entrepreneur',
-    description: 'Building a business, product, or venture.',
+    description: 'Building a business, startup, or venture.',
   },
   {
     id: 'freelancer',
     label: 'Freelancer / Consultant',
-    description: 'Managing clients, deliverables, and income.',
+    description: 'Managing clients, deliverables, and independent income.',
   },
   {
     id: 'professional',
-    label: 'Young Professional',
-    description: 'Advancing career growth alongside daily routines.',
+    label: 'Discipline & Career Builder',
+    description: 'Compounding output, gym consistency, and career momentum.',
   },
   {
     id: 'side_builder',
-    label: 'Side Builder',
-    description: 'Launching an independent project beside employment.',
+    label: 'Aspiring / Side Builder',
+    description: 'Turning ambitious ideas into tangible shipped projects.',
   },
   {
     id: 'student',
@@ -273,11 +282,19 @@ export const HABITS_FIRST_OPTIONS = [
   { id: 'hydration', label: 'Hydration' },
 ];
 
+export const PRIMARY_HABITS_FIRST_OPTIONS = HABITS_FIRST_OPTIONS.filter(
+  (o) => o.id !== 'prayer_mindfulness'
+);
+
 export const PEOPLE_FOCUS_OPTIONS = [
   { id: 'clients', label: 'Clients' },
   { id: 'collaborators_mentors', label: 'Collaborators / mentors' },
   { id: 'family_community', label: 'Family / community check-ins' },
 ];
+
+export const PRIMARY_PEOPLE_FOCUS_OPTIONS = PEOPLE_FOCUS_OPTIONS.filter(
+  (o) => o.id !== 'family_community'
+);
 
 export type BranchingQuestionKind = 'multi' | 'single';
 
@@ -338,6 +355,11 @@ function cleanEnumArray<T extends string>(raw: unknown, allowed: readonly T[], m
 export function sanitizeUserLifeProfile(raw: unknown): UserLifeProfile | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const obj = raw as Record<string, unknown>;
+
+  const workspaceTrack: WorkspaceTrackId | undefined =
+    obj.workspaceTrack === 'aspiring_builder' || obj.workspaceTrack === 'solopreneur'
+      ? obj.workspaceTrack
+      : undefined;
 
   const occupation: OccupationSituationId | undefined =
     obj.occupation === 'entrepreneur' ||
@@ -470,6 +492,7 @@ export function sanitizeUserLifeProfile(raw: unknown): UserLifeProfile | undefin
     : [];
 
   return {
+    ...(workspaceTrack ? { workspaceTrack } : {}),
     ...(occupation ? { occupation } : {}),
     selectedAreas,
     primaryAreas,
@@ -529,7 +552,7 @@ export function buildBranchingQuestions(profile: Pick<UserLifeProfile, 'selected
       field: 'habitsFirst',
       customField: 'habitsCustom',
       customPlaceholder: 'Or add a custom routine (e.g., 20-min evening walk)',
-      options: HABITS_FIRST_OPTIONS.map((o) => ({ value: o.id, label: o.label })),
+      options: PRIMARY_HABITS_FIRST_OPTIONS.map((o) => ({ value: o.id, label: o.label })),
       secondaryField: {
         field: 'dailyHabitCount',
         prompt: 'What feels like a realistic daily habit count?',
@@ -612,7 +635,7 @@ export function buildBranchingQuestions(profile: Pick<UserLifeProfile, 'selected
       field: 'peopleFocus',
       customField: 'peopleCustom',
       customPlaceholder: 'Optional note (e.g., check in with mentor monthly)',
-      options: PEOPLE_FOCUS_OPTIONS.map((o) => ({ value: o.id, label: o.label })),
+      options: PRIMARY_PEOPLE_FOCUS_OPTIONS.map((o) => ({ value: o.id, label: o.label })),
     });
   }
 
@@ -1022,6 +1045,19 @@ export function buildLifeProfileAiContext(
   dailyState?: { lightDay?: boolean; activeMoment?: CheckInMomentId; freshStart?: boolean }
 ): string {
   const lines: string[] = [];
+  const effectiveTrack: WorkspaceTrackId =
+    profile?.workspaceTrack === 'solopreneur' || profile?.workspaceTrack === 'aspiring_builder'
+      ? profile.workspaceTrack
+      : profile?.occupation === 'entrepreneur' || profile?.occupation === 'freelancer'
+      ? 'solopreneur'
+      : 'aspiring_builder';
+  lines.push(
+    `Active workspace mode: ${
+      effectiveTrack === 'solopreneur'
+        ? 'Solopreneur & Freelancer (already building — managing clients, cashflow, goals, and life)'
+        : 'Aspiring Builder (wants to start building — needs discipline, focus, and simple daily momentum)'
+    }`
+  );
   if (profile?.occupation) {
     const occLabel = OCCUPATION_OPTIONS.find((o) => o.id === profile.occupation)?.label || profile.occupation;
     lines.push(`User situation: ${occLabel}`);

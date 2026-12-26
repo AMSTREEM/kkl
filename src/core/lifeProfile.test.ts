@@ -13,6 +13,8 @@ import {
   getDailyPriorityCap,
   isLightDayActive,
   isRhythmCardDismissed,
+  OPTIONAL_LIFE_FOCUS_TAGS,
+  PRIMARY_FOCUS_TAG_CATALOG,
   pruneUsageLog,
   resolveBottleneckTip,
   resolveDailyAnchors,
@@ -399,5 +401,26 @@ describe('lifeProfile engine', () => {
     });
     assert.equal(cleared.dismissedRhythmKey, undefined);
     assert.equal(cleared.missedDismissedIso, undefined);
+  });
+
+  it('keeps faith and family in optional catalog while stripping them from primary architect focus tags', () => {
+    assert.deepEqual(
+      PRIMARY_FOCUS_TAG_CATALOG.map((t) => t.id),
+      ['study', 'finances']
+    );
+    assert.deepEqual(
+      OPTIONAL_LIFE_FOCUS_TAGS.map((t) => t.id),
+      ['faith', 'family']
+    );
+    const preserved = sanitizeUserLifeProfile({
+      selectedAreas: ['habits_health'],
+      primaryAreas: ['habits_health'],
+      focusTags: ['faith', 'family', 'study'],
+      areaConfigs: {},
+      rhythm: { checkInMoments: [] },
+      seededTemplates: [],
+      updatedAt: '2026-12-26T00:00:00.000Z',
+    });
+    assert.deepEqual(preserved?.focusTags, ['faith', 'family', 'study']);
   });
 });

@@ -41,10 +41,10 @@ import {
   defaultUserLifeProfile,
   deriveEnvironmentFromLifeProfile,
   ENERGY_WINDOW_OPTIONS,
-  FOCUS_TAG_CATALOG,
   getAreaMeta,
   getSecondaryModules,
   LIFE_AREA_CATALOG,
+  PRIMARY_FOCUS_TAG_CATALOG,
   sanitizeUserLifeProfile,
 } from '../../core/lifeProfile';
 import { FEEDBACK_TONE_OPTIONS } from '../../core/feedback';
@@ -1018,14 +1018,13 @@ export function EnvironmentArchitectFullScreen({
                   >
                     <div className="space-y-2.5 text-center sm:text-left">
                       <p className="font-mono text-[11px] uppercase tracking-[0.15em] text-ink-muted">
-                        Step 1 · Choose your areas
+                        Step 1 · Build your operating stack
                       </p>
                       <h1 className="font-display text-3xl sm:text-5xl font-semibold tracking-[-0.035em] leading-[1.06]">
-                        Which parts of life matter right now?
+                        What are you building &amp; disciplining right now?
                       </h1>
                       <p className="text-sm sm:text-base text-ink-secondary max-w-xl leading-relaxed">
-                        Select every area you care about in this season. Nothing is ever deleted —
-                        other modules simply stay tucked neatly under All Modules.
+                        Build your life. Don’t just manage it. Pick the core pillars you want front-and-center—everything else stays tucked cleanly in All Modules.
                       </p>
                     </div>
 
@@ -1080,10 +1079,10 @@ export function EnvironmentArchitectFullScreen({
                     {/* Optional Focus Tags */}
                     <div className="space-y-3 pt-2">
                       <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                        Optional focus tags
+                        Optional tracks (study &amp; runway)
                       </p>
                       <div className="flex flex-wrap gap-2">
-                        {FOCUS_TAG_CATALOG.map((tag) => {
+                        {PRIMARY_FOCUS_TAG_CATALOG.map((tag) => {
                           const active = draft.focusTags.includes(tag.id);
                           return (
                             <button

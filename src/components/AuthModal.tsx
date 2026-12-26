@@ -52,10 +52,11 @@ export function AuthModal({
             aria-modal="true"
             aria-labelledby="forma-auth-title"
             className="w-full max-w-md bg-surface border border-rule-strong rounded-[28px] p-7 md:p-8 shadow-2xl"
+            style={{ backgroundImage: 'var(--forma-hero-ambient)' }}
           >
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-2 text-ink">
-                <FormaMark className="w-[18px] h-[18px] text-ink" />
+                <FormaMark className="w-[18px] h-[18px] text-accent" />
                 <span className="font-display text-sm font-semibold tracking-[0.06em]">
                   FORMA
                 </span>
@@ -99,7 +100,7 @@ export function AuthModal({
                 whileTap={{ scale: 0.975 }}
                 onClick={onGoogleSignIn}
                 disabled={signingIn}
-                className="w-full min-h-[46px] py-3 px-5 text-sm font-medium bg-accent text-accent-ink rounded-full hover:bg-accent-hover disabled:opacity-60 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[46px] py-3 px-5 text-sm font-medium bg-accent text-accent-ink forma-cta-glow rounded-full hover:bg-accent-hover disabled:opacity-60 transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 <span>{signingIn ? 'Signing in…' : 'Continue with Google'}</span>
                 {!signingIn && <ArrowRight className="w-4 h-4" />}
