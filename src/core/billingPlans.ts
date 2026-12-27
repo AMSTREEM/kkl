@@ -543,11 +543,12 @@ export const FORMA_PLANS: readonly FormaPlanDefinition[] = [
     name: 'Pro',
     subtitle: 'Adaptive OS',
     badge: 'Most chosen',
-    tagline: 'Replaces $64/mo of apps. Cohort rate locked forever.',
+    tagline: 'Proof of every retainer hour. Cohort rate locked forever.',
     monthlyPriceUsd: 6.49,
     yearlyPriceUsd: 59,
     monthlyAiRuns: PRO_MONTHLY_AI_LIMIT,
     features: [
+      { label: 'Monthly scope receipts to send your clients', highlight: true },
       { label: 'Auto-Recalibrate around live energy & calendar', highlight: true },
       { label: 'Focus Shield burnout & overbooking alerts', highlight: true },
       { label: '2-way Google Calendar sync & 250 AI runs/mo', highlight: true },

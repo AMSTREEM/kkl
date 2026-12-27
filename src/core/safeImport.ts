@@ -1,4 +1,4 @@
-import { clampHours } from './retainer';
+import { cleanWorkLog, clampHours } from './retainer';
 import {
   AgencyClient,
   CurrencyCode,
@@ -382,6 +382,7 @@ export function validateImportPayload(rawJson: string): ImportValidationResult {
       ...(r.hoursIncluded !== undefined ? { hoursIncluded: clampHours(r.hoursIncluded) } : {}),
       ...(r.hoursUsed !== undefined ? { hoursUsed: clampHours(r.hoursUsed) } : {}),
       ...(typeof r.hoursMonth === 'string' && /^\d{4}-\d{2}$/.test(r.hoursMonth) ? { hoursMonth: r.hoursMonth } : {}),
+      ...(r.workLog !== undefined ? { workLog: cleanWorkLog(r.workLog) } : {}),
       nextAction: sanitizeText(r.nextAction, OS_LIMITS.clientActionMax),
       nextActionDate: typeof r.nextActionDate === 'string' ? r.nextActionDate : '',
     });

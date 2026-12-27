@@ -31,8 +31,8 @@ const STEPS = [
   },
   {
     hours: 23.5,
-    title: 'Extra work is a conversation.',
-    body: 'Copy a short note asking your client whether to bill the extra time or move it to next month.',
+    title: 'Proof, not arguments.',
+    body: 'Ask before you carry on, and record the yes. With Pro, send a scope receipt: every entry, approval and total for the month.',
   },
 ] as const;
 

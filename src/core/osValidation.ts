@@ -1,4 +1,4 @@
-import { clampHours } from './retainer';
+import { cleanWorkLog, clampHours } from './retainer';
 import {
   AgencyClient,
   CalendarEventKind,
@@ -351,6 +351,7 @@ export function normalizeClientRecord(raw: unknown, ownerId: string, fallbackId?
     ...(rec.hoursIncluded !== undefined ? { hoursIncluded: clampHours(rec.hoursIncluded) } : {}),
     ...(rec.hoursUsed !== undefined ? { hoursUsed: clampHours(rec.hoursUsed) } : {}),
     ...(typeof rec.hoursMonth === 'string' && /^\d{4}-\d{2}$/.test(rec.hoursMonth) ? { hoursMonth: rec.hoursMonth } : {}),
+    ...(rec.workLog !== undefined ? { workLog: cleanWorkLog(rec.workLog) } : {}),
     nextAction: sanitizeText(rec.nextAction, OS_LIMITS.clientActionMax),
     nextActionDate: sanitizeOptionalIsoDate(rec.nextActionDate),
   };

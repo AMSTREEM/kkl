@@ -2437,6 +2437,7 @@ function FormaOrynApp() {
 
               {activeView === 'agency' && (
                 <AgencyView
+                  canUseStatements={os.mode !== 'cloud' || effectiveBillingStatus.hasProAccess}
                   clients={os.clients}
                   currencyCode={os.profile.currencyCode}
                   pageState={os.pagination.clients}

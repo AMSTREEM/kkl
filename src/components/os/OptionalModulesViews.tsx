@@ -1,4 +1,4 @@
-import { buildScopeNote, clampHours, getRetainerStatus, logRetainerHours } from '../../core/retainer';
+import { approvedHours, buildScopeNote, buildStatement, clampHours, getRetainerStatus, logRetainerHours, recordApproval } from '../../core/retainer';
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowLeft, ArrowRight, Calculator, ChevronDown, ChevronUp, Plus, Sparkles, Trash2 } from 'lucide-react';
@@ -381,6 +381,7 @@ export function AgencyView({
   onUpdateClient,
   onDeleteClient,
   onOpenAiEngine,
+  canUseStatements = false,
 }: {
   clients: AgencyClient[];
   currencyCode: CurrencyCode;
@@ -389,6 +390,7 @@ export function AgencyView({
   onCreateClient: (input: Omit<AgencyClient, 'id' | 'ownerId'>) => Promise<boolean>;
   onUpdateClient: (next: AgencyClient) => Promise<boolean>;
   onDeleteClient: (id: string) => Promise<boolean>;
+  canUseStatements?: boolean;
   onOpenAiEngine?: (engine: IntelligenceEngineId, prompt: string) => void;
 }) {
   const [name, setName] = useState('');
@@ -396,6 +398,7 @@ export function AgencyView({
   const [service, setService] = useState('Retainer');
   const [value, setValue] = useState('');
   const [hours, setHours] = useState('');
+  const [workNotes, setWorkNotes] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [stage, setStage] = useState<ClientStage>('lead');
   const [nextAction, setNextAction] = useState('');
@@ -627,12 +630,24 @@ export function AgencyView({
                         <div className="h-1.5 rounded-full bg-surface-muted overflow-hidden">
                           <div className="h-full rounded-full" style={{ width: `${Math.min(100, (r.used / r.included) * 100)}%`, background: tone }} />
                         </div>
+                        <Input
+                          value={workNotes[cl.id] ?? ''}
+                          onChange={(e) => setWorkNotes((n) => ({ ...n, [cl.id]: e.target.value }))}
+                          maxLength={140}
+                          placeholder="What did you do? Saved with the next entry"
+                          aria-label={`Work note for ${cl.company}`}
+                          className="text-xs"
+                        />
                         <div className="flex flex-wrap items-center gap-2 text-xs">
                           <span className="mr-auto tabular-nums font-medium" style={r.level === 'ok' ? undefined : { color: tone }}>
                             {r.level === 'over' ? `${r.over} h over scope` : `${r.remaining} of ${r.included} h left this month`}
                           </span>
                           {[-0.5, 0.5, 1].map((h) => (
-                            <Button key={h} variant="outline" size="sm" aria-label={`${h > 0 ? 'Log' : 'Remove'} ${Math.abs(h)} hours for ${cl.company}`} onClick={() => void onUpdateClient(logRetainerHours(cl, h))}>
+                            <Button key={h} variant="outline" size="sm" aria-label={`${h > 0 ? 'Log' : 'Remove'} ${Math.abs(h)} hours for ${cl.company}`} onClick={() =>
+                              void onUpdateClient(logRetainerHours(cl, h, workNotes[cl.id])).then((ok) => {
+                                if (ok) setWorkNotes((n) => ({ ...n, [cl.id]: '' }));
+                              })
+                            }>
                               {h > 0 ? '+' : '−'}{Math.abs(h)} h
                             </Button>
                           ))}
@@ -645,6 +660,28 @@ export function AgencyView({
                             >
                               {copiedId === cl.id ? 'Copied' : 'Copy client note'}
                             </Button>
+                          )}
+                          {r.over > approvedHours(cl) && (
+                            <Button variant="outline" size="sm" onClick={() =>
+                              void onUpdateClient(recordApproval(cl, workNotes[cl.id])).then((ok) => {
+                                if (ok) setWorkNotes((n) => ({ ...n, [cl.id]: '' }));
+                              })
+                            }>
+                              Client approved extra
+                            </Button>
+                          )}
+                          {canUseStatements ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(buildStatement(cl)).then(() => setCopiedId(`receipt:${cl.id}`));
+                              }}
+                            >
+                              {copiedId === `receipt:${cl.id}` ? 'Receipt copied' : 'Copy scope receipt'}
+                            </Button>
+                          ) : (
+                            <span className="text-ink-muted">Monthly scope receipts come with Pro</span>
                           )}
                         </div>
                       </div>

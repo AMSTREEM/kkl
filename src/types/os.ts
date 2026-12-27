@@ -439,6 +439,13 @@ export interface StudentCourse {
 
 export type ClientStage = 'lead' | 'discovery' | 'proposal' | 'active' | 'completed';
 
+export interface WorkLogEntry {
+  date: string; // YYYY-MM-DD
+  hours: number;
+  note: string;
+  kind: 'work' | 'approval';
+}
+
 export interface AgencyClient {
   id: string;
   ownerId: string;
@@ -454,6 +461,8 @@ export interface AgencyClient {
   /** Hours logged during `hoursMonth` (YYYY-MM). */
   hoursUsed?: number;
   hoursMonth?: string;
+  /** Dated record of work and client approvals, newest last. */
+  workLog?: WorkLogEntry[];
   nextAction: string;
   nextActionDate: string; // YYYY-MM-DD or ''
   createdAt?: string;
