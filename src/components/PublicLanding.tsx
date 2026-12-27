@@ -1,35 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { MotionConfig, useReducedMotion } from 'framer-motion';
 import {
   ArrowRight,
   Check,
   ShieldCheck,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
 import { FormaMark } from './FormaMark';
 import { playTactileClick, useDocumentScrollLock } from './MotionPrimitives';
 import {
-  LandingEnergyWindowId,
-  LandingPullId,
   readHomeScreenPromptSeen,
-  readLandingSeed,
   writeHomeScreenPromptSeen,
-  writeLandingSeed,
 } from '../lib/osLocalStore';
 import { AddToHomeScreenModal } from './AddToHomeScreenModal';
 import { usePWAInstall } from '../hooks/usePWAInstall';
-import {
-  buildLandingBriefingPreview,
-  triggerPlaygroundStagger,
-} from '../lib/landingChoreography';
-import {
-  attachLaptopScrollChoreography,
-  INITIAL_LAPTOP_POSE,
-  LaptopChoreographyPose,
-  LaptopScrollSnapshot,
-} from '../lib/animeScrollEngine';
 import {
   BillingInterval,
   BillingPaymentRail,
@@ -43,12 +27,8 @@ import {
 } from '../core/billingPlans';
 import type { BillingConfigResponse } from '../lib/billingClient';
 import { cn } from '../lib/utils';
-import { FormaLaptop3DCanvas } from './landing/FormaLaptop3DCanvas';
-import {
-  FormaLaptopScreenUI,
-  LAPTOP_OS_CHAPTERS,
-  LaptopEnergyLevel,
-} from './landing/FormaLaptopScreenUI';
+import { triggerPlaygroundStagger } from '../lib/landingChoreography';
+import { LandingStory } from './landing/LandingStory';
 
 export interface PublicLandingProps {
   isAuthenticated: boolean;
@@ -66,28 +46,6 @@ export interface PublicLandingProps {
   }) => void;
   upgradingPlanId?: PaidBillingPlanId | null;
 }
-
-const CHORD_FREQUENCIES: Record<LandingEnergyWindowId, [number, number]> = {
-  early_morning: [220, 329.63],
-  afternoon: [196, 293.66],
-  late_night: [174.61, 261.63],
-};
-
-interface ModularEngineItem {
-  id: string;
-  label: string;
-  hoursSaved: number;
-  replaces: string;
-}
-
-const MODULAR_COMPONENTS: readonly ModularEngineItem[] = [
-  { id: 'today', label: 'Today Cockpit', hoursSaved: 1.4, replaces: 'TickTick' },
-  { id: 'recalibrate', label: 'Auto-Recalibrate', hoursSaved: 1.2, replaces: 'Motion' },
-  { id: 'ledger', label: '30d Identity Ledger', hoursSaved: 0.9, replaces: 'Habitica' },
-  { id: 'shield', label: 'Focus Shield', hoursSaved: 1.1, replaces: 'Focus timers' },
-  { id: 'pipeline', label: 'Client Pipeline', hoursSaved: 1.3, replaces: 'Notion CRM' },
-  { id: 'brief', label: 'Chief of Staff Brief', hoursSaved: 1.5, replaces: 'Manual reviews' },
-];
 
 const CTA_GRID_COLS = 12;
 const CTA_GRID_ROWS = 4;
@@ -113,111 +71,25 @@ export function PublicLanding({
       } · $${cohort.activeProMonthlyUsd}/mo locked`
     : `${cohort.batchLabel} closed · Standard Pro $${cohort.activeProMonthlyUsd}/mo`;
 
-  const initialSeed = useMemo(() => readLandingSeed(), []);
-  const [selectedPullId, setSelectedPullId] = useState<LandingPullId>(
-    initialSeed?.primaryPull ?? 'overwhelm'
-  );
-  const [selectedEnergyId, setSelectedEnergyId] = useState<LandingEnergyWindowId>(
-    initialSeed?.energyWindow ?? 'early_morning'
-  );
-  const [customTaskText, setCustomTaskText] = useState<string>(
-    () => initialSeed?.customTaskText ?? ''
-  );
-  const [energyLevel, setEnergyLevel] = useState<LaptopEnergyLevel>('peak');
-  const [trackMode, setTrackMode] = useState<'builder' | 'solopreneur'>('builder');
-  const [shieldRunning, setShieldRunning] = useState(false);
-  const [shieldSeconds, setShieldSeconds] = useState(25 * 60);
-  const [enabledModuleIds, setEnabledModuleIds] = useState<string[]>(() =>
-    MODULAR_COMPONENTS.map((m) => m.id)
-  );
-  const [scrollSnap, setScrollSnap] = useState<LaptopScrollSnapshot>({
-    phase: 'closed_hero',
-    chapterIndex: 0,
-    progress: 0,
-  });
-  const [webglUnavailable, setWebglUnavailable] = useState(false);
-
   const [plansOpen, setPlansOpen] = useState(false);
   const [plansInterval, setPlansInterval] = useState<BillingInterval>('yearly');
   const [pendingAction, setPendingAction] = useState<'build' | 'preview' | null>(null);
   const [launchingCta, setLaunchingCta] = useState(false);
-  const [soundEnabled, setSoundEnabled] = useState(false);
 
   const { isInstalled } = usePWAInstall();
   useDocumentScrollLock(plansOpen || pendingAction !== null);
 
-  const scrollTrackRef = useRef<HTMLDivElement | null>(null);
-  const screenOverlayRef = useRef<HTMLDivElement | null>(null);
   const ctaGridRef = useRef<HTMLDivElement | null>(null);
   const ctaGridCancelRef = useRef<(() => void) | null>(null);
 
-  const poseRef = useRef<LaptopChoreographyPose>({ ...INITIAL_LAPTOP_POSE });
+  const comparisonRows = [
+    { capability: 'Hours left', forma: 'On each client card', legacyStack: 'Added up at month end' },
+    { capability: 'Nearing the limit', forma: 'Warning from 80%', legacyStack: 'Noticed afterwards' },
+    { capability: 'Telling the client', forma: 'Copy a ready-written note', legacyStack: 'Written from scratch' },
+    { capability: 'Planning today', forma: 'Three moves, then stop', legacyStack: 'An endless list' },
+  ];
 
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const droneGainRef = useRef<GainNode | null>(null);
-  const oscARef = useRef<OscillatorNode | null>(null);
-  const oscBRef = useRef<OscillatorNode | null>(null);
-
-  const liveBriefing = useMemo(
-    () => buildLandingBriefingPreview(selectedPullId, selectedEnergyId, customTaskText),
-    [selectedPullId, selectedEnergyId, customTaskText]
-  );
-
-  const activeModulesSummary = useMemo(() => {
-    const active = MODULAR_COMPONENTS.filter((m) => enabledModuleIds.includes(m.id));
-    const hours = active.reduce((sum, item) => sum + item.hoursSaved, 0);
-    return {
-      count: active.length,
-      hoursSaved: hours.toFixed(1),
-    };
-  }, [enabledModuleIds]);
-
-  const comparisonRows = useMemo(
-    () => [
-      {
-        capability: 'Missed days & backlog',
-        forma: 'Auto-Recalibrate + Focus Shield',
-        legacyStack: 'Red overdue counters (TickTick)',
-      },
-      {
-        capability: 'Morning planning speed',
-        forma: '3-minute Chief of Staff brief',
-        legacyStack: 'Manual blocks & setup (Notion)',
-      },
-      {
-        capability: 'Training + client overlap',
-        forma: 'Whole-Life Collision Guard',
-        legacyStack: 'Blind time-blocking (Motion)',
-      },
-      {
-        capability: 'Monthly stack commitment',
-        forma: `$${cohort.activeProMonthlyUsd}/mo Pro ($${cohort.activeProYearlyUsd}/yr)`,
-        legacyStack: `$${OLD_STACK_TOTAL_MONTHLY_USD}/mo across 4 apps`,
-      },
-    ],
-    [cohort.activeProMonthlyUsd, cohort.activeProYearlyUsd]
-  );
-
-  useEffect(() => {
-    if (!shieldRunning) return;
-    const id = window.setInterval(() => {
-      setShieldSeconds((prev) => (prev > 0 ? prev - 1 : 25 * 60));
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [shieldRunning]);
-
-  useEffect(() => {
-    const cleanup = attachLaptopScrollChoreography({
-      scrollTrackEl: scrollTrackRef.current,
-      poseRef,
-      onSnapshotChange: (snap) => setScrollSnap(snap),
-      reducedMotion: reduced,
-    });
-    return () => {
-      cleanup();
-      ctaGridCancelRef.current?.();
-    };
-  }, [reduced]);
+  useEffect(() => () => ctaGridCancelRef.current?.(), []);
 
   useEffect(() => {
     if (!plansOpen) return;
@@ -231,97 +103,7 @@ export function PublicLanding({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [plansOpen]);
 
-  const triggerClick = useCallback(() => {
-    if (soundEnabled) playTactileClick();
-  }, [soundEnabled]);
-
-  const toggleSound = useCallback(() => {
-    if (!soundEnabled) {
-      try {
-        const AudioCtor =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (!AudioCtor) return;
-        const ctx = audioCtxRef.current ?? new AudioCtor();
-        audioCtxRef.current = ctx;
-        if (ctx.state === 'suspended') void ctx.resume();
-        if (!droneGainRef.current) {
-          const master = ctx.createGain();
-          master.gain.value = 0.0;
-          const filter = ctx.createBiquadFilter();
-          filter.type = 'lowpass';
-          filter.frequency.value = 340;
-          const oscA = ctx.createOscillator();
-          const oscB = ctx.createOscillator();
-          oscA.type = 'sine';
-          oscB.type = 'triangle';
-          const [fA, fB] = CHORD_FREQUENCIES[selectedEnergyId];
-          oscA.frequency.value = fA;
-          oscB.frequency.value = fB;
-          const subGainB = ctx.createGain();
-          subGainB.gain.value = 0.22;
-          oscA.connect(filter);
-          oscB.connect(subGainB);
-          subGainB.connect(filter);
-          filter.connect(master);
-          master.connect(ctx.destination);
-          oscA.start();
-          oscB.start();
-          droneGainRef.current = master;
-          oscARef.current = oscA;
-          oscBRef.current = oscB;
-        }
-        droneGainRef.current.gain.setTargetAtTime(0.024, ctx.currentTime, 0.35);
-        setSoundEnabled(true);
-        playTactileClick();
-      } catch {
-        setSoundEnabled(false);
-      }
-    } else {
-      if (audioCtxRef.current && droneGainRef.current) {
-        droneGainRef.current.gain.setTargetAtTime(0.0, audioCtxRef.current.currentTime, 0.25);
-      }
-      setSoundEnabled(false);
-    }
-  }, [soundEnabled, selectedEnergyId]);
-
-  useEffect(() => {
-    if (!soundEnabled || !audioCtxRef.current || !oscARef.current || !oscBRef.current) return;
-    const [fA, fB] = CHORD_FREQUENCIES[selectedEnergyId];
-    const now = audioCtxRef.current.currentTime;
-    oscARef.current.frequency.setTargetAtTime(fA, now, 0.55);
-    oscBRef.current.frequency.setTargetAtTime(fB, now, 0.55);
-  }, [selectedEnergyId, soundEnabled]);
-
-  useEffect(() => {
-    return () => {
-      try {
-        oscARef.current?.stop();
-        oscBRef.current?.stop();
-        void audioCtxRef.current?.close();
-      } catch {
-        // Ignore teardown issues
-      }
-    };
-  }, []);
-
-  const persistCurrentSeed = useCallback(() => {
-    const bottleneckMap: Record<
-      LandingPullId,
-      'overwhelm' | 'forgetting' | 'shifting_schedule' | 'low_energy'
-    > = {
-      overwhelm: 'overwhelm',
-      consistency: 'forgetting',
-      work_life_blur: 'shifting_schedule',
-      restart: 'low_energy',
-    };
-    writeLandingSeed({
-      primaryPull: selectedPullId,
-      bottleneck: bottleneckMap[selectedPullId],
-      energyWindow: selectedEnergyId,
-      ...(customTaskText.trim() ? { customTaskText: customTaskText.trim() } : {}),
-    });
-  }, [selectedPullId, selectedEnergyId, customTaskText]);
+  const triggerClick = useCallback(() => playTactileClick(), []);
 
   const proceedToDestination = useCallback(
     (action: 'build' | 'preview') => {
@@ -344,14 +126,13 @@ export function PublicLanding({
     (action: 'build' | 'preview') => {
       if (launchingCta || pendingAction) return;
       triggerClick();
-      persistCurrentSeed();
       if (!isInstalled && !readHomeScreenPromptSeen()) {
         setPendingAction(action);
         return;
       }
       proceedToDestination(action);
     },
-    [launchingCta, pendingAction, triggerClick, persistCurrentSeed, isInstalled, proceedToDestination]
+    [launchingCta, pendingAction, triggerClick, isInstalled, proceedToDestination]
   );
 
   const handleBuildRhythm = useCallback(() => {
@@ -378,24 +159,6 @@ export function PublicLanding({
     [triggerClick]
   );
 
-  const scrollToChapter = useCallback(
-    (idx: number) => {
-      triggerClick();
-      const track = scrollTrackRef.current;
-      if (!track) return;
-      const trackTop = track.getBoundingClientRect().top + window.scrollY;
-      const totalScrollable = Math.max(1, track.offsetHeight - window.innerHeight);
-      const clampedIdx = Math.max(0, Math.min(4, idx));
-      // 0.30..0.88 showcase range -> midpoint of each chapter slot
-      const targetNorm = 0.30 + (clampedIdx + 0.5) * 0.116;
-      window.scrollTo({
-        top: trackTop + totalScrollable * targetNorm,
-        behavior: 'smooth',
-      });
-    },
-    [triggerClick]
-  );
-
   const triggerCtaWave = useCallback(
     (idx: number) => {
       if (reduced) return;
@@ -415,11 +178,6 @@ export function PublicLanding({
     cohort.activeProMonthlyUsd,
     cohort.activeProYearlyUsd
   );
-
-  const activeChapterMeta =
-    LAPTOP_OS_CHAPTERS[scrollSnap.chapterIndex] ?? LAPTOP_OS_CHAPTERS[0];
-  const showChapterRail =
-    scrollSnap.phase === 'waking_open' || scrollSnap.phase === 'os_showcase';
 
   return (
     <MotionConfig reducedMotion="user">
@@ -459,8 +217,7 @@ export function PublicLanding({
               className="hidden md:flex items-center gap-7 text-xs font-medium text-[#8A8882]"
             >
               {[
-                { id: 'chapters', label: 'Inside OS' },
-                { id: 'modules', label: 'Modules' },
+                { id: 'chapters', label: 'How it works' },
                 { id: 'comparison', label: 'Comparison' },
                 { id: 'plans', label: 'Plans' },
               ].map((item) => (
@@ -489,114 +246,17 @@ export function PublicLanding({
           </div>
         </header>
 
-        {/* PINNED THREE.JS MACHINED CHASSIS + PIXEL-LOCKED FORMA OS SCREEN */}
-        {!webglUnavailable && (
-          <>
-            <FormaLaptop3DCanvas
-              poseRef={poseRef}
-              phase={scrollSnap.phase}
-              screenOverlayRef={screenOverlayRef}
-              reducedMotion={reduced}
-              onClosedLidClick={() => scrollToChapter(0)}
-              onContextLostFallback={() => setWebglUnavailable(true)}
-            />
-            <FormaLaptopScreenUI
-              overlayRef={screenOverlayRef}
-              activeChapterIdx={scrollSnap.chapterIndex}
-              onSelectChapter={scrollToChapter}
-              energyLevel={energyLevel}
-              onChangeEnergyLevel={setEnergyLevel}
-              selectedEnergyId={selectedEnergyId}
-              onChangeEnergyWindow={setSelectedEnergyId}
-              selectedPullId={selectedPullId}
-              onChangePullId={setSelectedPullId}
-              trackMode={trackMode}
-              onChangeTrackMode={setTrackMode}
-              customTaskText={customTaskText}
-              onChangeCustomTaskText={setCustomTaskText}
-              liveBriefing={liveBriefing}
-              shieldRunning={shieldRunning}
-              onToggleShieldRunning={() => setShieldRunning((r) => !r)}
-              onResetShield={() => {
-                setShieldRunning(false);
-                setShieldSeconds(25 * 60);
-              }}
-              shieldSeconds={shieldSeconds}
-              reducedMotion={reduced}
-              onEnterFullOs={handleTryPreview}
-              onPlayClick={triggerClick}
-            />
-          </>
-        )}
-
-        {/* MINIMAL LEFT CHAPTER RAIL (Desktop 1024px+ — cleanly clear of the open Three.js bezel) */}
-        <aside
-          aria-label="Workspace chapters"
-          className={cn(
-            'hidden lg:flex fixed left-8 top-1/2 -translate-y-1/2 z-30 w-[196px] flex-col gap-5 transition-opacity duration-200',
-            showChapterRail
-              ? 'opacity-100 pointer-events-auto'
-              : 'opacity-0 pointer-events-none'
-          )}
-        >
-          <div className="border-l border-white/12 pl-3.5 space-y-1">
-            {LAPTOP_OS_CHAPTERS.map((ch, idx) => {
-              const active = idx === scrollSnap.chapterIndex;
-              return (
-                <button
-                  key={ch.id}
-                  type="button"
-                  onClick={() => scrollToChapter(idx)}
-                  className={cn(
-                    'relative w-full text-left py-1.5 text-xs transition-colors cursor-pointer flex items-center gap-2.5 whitespace-nowrap',
-                    active ? 'text-[#F2EFE9] font-medium' : 'text-[#6D6B66] hover:text-[#B5B2AB]'
-                  )}
-                >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute -left-[15px] top-1/2 -translate-y-1/2 w-[2px] h-4 bg-[#3B82F6]"
-                    />
-                  )}
-                  <span
-                    className={cn(
-                      'font-mono text-[10px] tabular-nums',
-                      active ? 'text-[#60A5FA]' : 'opacity-60'
-                    )}
-                  >
-                    {ch.index}
-                  </span>
-                  <span className="truncate">{ch.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <p className="text-[11px] leading-relaxed text-[#7E7C76] pl-3.5">
-            {activeChapterMeta.subtitle}
-          </p>
-        </aside>
-
-        {/* CONTINUOUS SCROLL TRACK DRIVING CLOSED LID -> BEAM WAKE -> LIFT -> 5 OS CHAPTERS */}
-        <div ref={scrollTrackRef} className="relative z-20 pointer-events-none">
-          {/* 1) HERO STAGE: Minimal typography left; closed CNC laptop on right */}
-          <section className="mx-auto max-w-7xl px-5 sm:px-8 pt-10 sm:pt-14 min-h-[100vh] grid grid-cols-1 lg:grid-cols-12 items-center">
-            <div className="lg:col-span-5 space-y-6 pointer-events-auto">
-              <p className="font-mono text-xs text-[#8A8882] tabular-nums">
-                {cohortStatusLine}
-              </p>
-
-              <h1 className="font-display text-[clamp(2.7rem,5.2vw,4.5rem)] font-medium tracking-[-0.04em] leading-[0.95] text-[#F2EFE9] text-balance">
-                Executive OS
-                <br />
-                for builders.
+        <LandingStory
+          reducedMotion={reduced}
+          hero={
+            <div className="space-y-6">
+              <h1 className="font-display text-[clamp(2.6rem,4.8vw,4.25rem)] font-medium tracking-[-0.04em] leading-[0.98] text-balance">
+                Stop doing unpaid work for your retainer clients.
               </h1>
-
               <p className="text-base sm:text-lg text-[#9B9992] leading-relaxed max-w-md">
-                Replace Notion clutter, rigid Motion blocks, and overdue TickTick guilt with one calm execution workspace.
+                For freelance web designers and developers. Log hours against each monthly retainer, see the limit coming, and pick your three moves for today.
               </p>
-
-              <div className="flex flex-wrap items-center gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
                   onClick={handleBuildRhythm}
@@ -606,15 +266,13 @@ export function PublicLanding({
                   <span>Start 7-Day Cardless Trial</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
-
                 <button
                   type="button"
-                  onClick={() => scrollToChapter(0)}
-                  className="min-h-[46px] px-5 border border-white/18 bg-transparent hover:border-white/40 text-[#F2EFE9] text-sm font-medium inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
+                  onClick={handleTryPreview}
+                  className="min-h-[46px] px-5 border border-white/18 hover:border-white/40 text-sm font-medium cursor-pointer transition-colors whitespace-nowrap"
                 >
-                  <span>Open Machine</span>
+                  Open Live Preview
                 </button>
-
                 {!isAuthenticated && (
                   <button
                     type="button"
@@ -622,190 +280,29 @@ export function PublicLanding({
                       triggerClick();
                       onOpenAuth();
                     }}
-                    className="text-xs font-medium text-[#8A8882] hover:text-[#F2EFE9] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap px-1"
+                    className="text-xs font-medium text-[#8A8882] hover:text-[#F2EFE9] hover:underline underline-offset-4 cursor-pointer px-1"
                   >
                     Sign in
                   </button>
                 )}
               </div>
-
-              <div className="pt-6 border-t border-white/12 grid grid-cols-3 gap-6 max-w-md font-mono text-xs tabular-nums">
-                <div>
-                  <div className="text-[11px] text-[#7A7872]">Old stack</div>
-                  <div className="text-[#8A8882] line-through mt-1">
-                    ${OLD_STACK_TOTAL_MONTHLY_USD}/mo
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-[#7A7872]">Founding Pro</div>
-                  <div className="text-[#F2EFE9] font-medium mt-1">
-                    ${cohort.activeProMonthlyUsd}/mo
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-[#7A7872]">Saved weekly</div>
-                  <div className="text-[#60A5FA] font-medium mt-1">5.4 hrs</div>
-                </div>
-              </div>
-
-              {/* Clean air gap below hero CTAs on viewports < 1024px where closed laptop sits lower */}
-              <div className="h-[240px] lg:hidden" aria-hidden="true" />
             </div>
-
-            <div className="hidden lg:block lg:col-span-7" aria-hidden="true" />
-          </section>
-
-          {/* 2) BEAM WAKE & HYDRAULIC OPENING CORRIDOR */}
-          <div className="h-[52vh]" aria-hidden="true" />
-
-          {/* 3) PINNED FULL-VIEWPORT OS STAGE (Minimal mobile chapter bar + WebGL-loss static fallback) */}
-          <section id="chapters" className="relative min-h-[260vh]">
-            {/* Slim mobile/tablet chapter strip (<15% sticky height budget) */}
-            <div
-              className={cn(
-                'lg:hidden sticky top-16 z-30 border-b border-white/10 bg-[#0C0C0E]/[0.96] transition-opacity duration-200',
-                showChapterRail
-                  ? 'opacity-100 pointer-events-auto'
-                  : 'opacity-0 pointer-events-none'
-              )}
-            >
-              <div className="px-4 h-10 flex items-center gap-1.5 overflow-x-auto forma-scroll">
-                {LAPTOP_OS_CHAPTERS.map((ch, idx) => {
-                  const active = idx === scrollSnap.chapterIndex;
-                  return (
-                    <button
-                      key={ch.id}
-                      type="button"
-                      onClick={() => scrollToChapter(idx)}
-                      className={cn(
-                        'px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors',
-                        active ? 'bg-[#3B82F6] text-white' : 'text-[#8A8882] hover:text-[#F2EFE9]'
-                      )}
-                    >
-                      {ch.index} · {ch.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Static Architectural Fallback Screen if WebGL context is unavailable */}
-            {webglUnavailable && (
-              <div className="mx-auto max-w-7xl px-5 sm:px-8 py-16 pointer-events-auto">
-                <FormaLaptopScreenUI
-                  staticFallback
-                  overlayRef={screenOverlayRef}
-                  activeChapterIdx={scrollSnap.chapterIndex}
-                  onSelectChapter={scrollToChapter}
-                  energyLevel={energyLevel}
-                  onChangeEnergyLevel={setEnergyLevel}
-                  selectedEnergyId={selectedEnergyId}
-                  onChangeEnergyWindow={setSelectedEnergyId}
-                  selectedPullId={selectedPullId}
-                  onChangePullId={setSelectedPullId}
-                  trackMode={trackMode}
-                  onChangeTrackMode={setTrackMode}
-                  customTaskText={customTaskText}
-                  onChangeCustomTaskText={setCustomTaskText}
-                  liveBriefing={liveBriefing}
-                  shieldRunning={shieldRunning}
-                  onToggleShieldRunning={() => setShieldRunning((r) => !r)}
-                  onResetShield={() => {
-                    setShieldRunning(false);
-                    setShieldSeconds(25 * 60);
-                  }}
-                  shieldSeconds={shieldSeconds}
-                  reducedMotion={reduced}
-                  onEnterFullOs={handleTryPreview}
-                  onPlayClick={triggerClick}
-                />
-              </div>
-            )}
-          </section>
-
-          {/* 4) CLOSING RECEDE CORRIDOR */}
-          <div className="h-[36vh]" aria-hidden="true" />
-        </div>
+          }
+        />
 
         {/* POST-HARDWARE SECTIONS: MODULES, COMPARISON & PLANS */}
         <section className="relative z-30 border-t border-white/10 bg-[#0C0C0E] py-20 sm:py-28">
           <div className="mx-auto max-w-7xl px-5 sm:px-8 space-y-24">
             {/* Modules & Stack Comparison 2-Column Balance */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-14 items-start">
-              {/* Modular Footprint */}
-              <div id="modules" className="lg:col-span-6 space-y-6">
-                <div className="space-y-3">
-                  <p className="font-mono text-xs text-[#60A5FA]">02 · Lightweight &amp; Modular</p>
-                  <h2 className="font-display text-3xl sm:text-4xl font-medium tracking-[-0.035em] text-[#F2EFE9] leading-[1.05]">
-                    Enable only what moves your week.
-                  </h2>
-                  <p className="text-sm text-[#9B9992] leading-relaxed max-w-lg">
-                    Keep your executive cockpit stripped to essentials. Toggle workspace layers below to calculate hours reclaimed weekly.
-                  </p>
-                </div>
-
-                <div className="border border-white/12 bg-[#111114] p-5 sm:p-6 space-y-4">
-                  <div className="flex items-center justify-between border-b border-white/10 pb-3 text-xs font-mono tabular-nums">
-                    <span className="text-[#8A8882]">
-                      Active OS modules ({activeModulesSummary.count}/{MODULAR_COMPONENTS.length})
-                    </span>
-                    <span className="text-[#60A5FA] font-medium">
-                      {activeModulesSummary.hoursSaved} hrs/wk reclaimed
-                    </span>
-                  </div>
-
-                  <div className="divide-y divide-white/8">
-                    {MODULAR_COMPONENTS.map((mod) => {
-                      const checked = enabledModuleIds.includes(mod.id);
-                      return (
-                        <button
-                          key={mod.id}
-                          type="button"
-                          onClick={() => {
-                            triggerClick();
-                            setEnabledModuleIds((prev) =>
-                              prev.includes(mod.id)
-                                ? prev.length > 1
-                                  ? prev.filter((id) => id !== mod.id)
-                                  : prev
-                                : [...prev, mod.id]
-                            );
-                          }}
-                          className={cn(
-                            'w-full flex items-center justify-between py-2.5 text-xs transition-colors cursor-pointer',
-                            checked ? 'text-[#F2EFE9]' : 'text-[#6A6863] hover:text-[#9B9992]'
-                          )}
-                        >
-                          <span className="inline-flex items-center gap-2.5 font-medium">
-                            <span
-                              className={cn(
-                                'w-3.5 h-3.5 border inline-flex items-center justify-center transition-colors',
-                                checked ? 'border-[#3B82F6] bg-[#3B82F6]' : 'border-white/25'
-                              )}
-                            >
-                              {checked && <Check className="w-2.5 h-2.5 text-white" />}
-                            </span>
-                            <span>{mod.label}</span>
-                          </span>
-                          <span className="font-mono text-[11px] text-[#7A7872] tabular-nums">
-                            Replaces {mod.replaces} · {mod.hoursSaved.toFixed(1)}h
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
               {/* Stack Comparison Ledger */}
-              <div id="comparison" className="lg:col-span-6 space-y-6">
+              <div id="comparison" className="lg:col-span-12 space-y-6">
                 <div className="space-y-3">
-                  <p className="font-mono text-xs text-[#E5484D]">03 · Why Builders Switch</p>
-                  <h2 className="font-display text-3xl sm:text-4xl font-medium tracking-[-0.035em] text-[#F2EFE9] leading-[1.05]">
-                    Built to win on calm execution.
+                                    <h2 className="font-display text-3xl sm:text-4xl font-medium tracking-[-0.035em] text-[#F2EFE9] leading-[1.05]">
+                    What changes on a retainer.
                   </h2>
                   <p className="text-sm text-[#9B9992] leading-relaxed max-w-lg">
-                    Compare FORMA directly against juggling Notion, Motion, and TickTick every week.
+                    Compared with a task app and a spreadsheet of hours.
                   </p>
                 </div>
 
@@ -813,7 +310,7 @@ export function PublicLanding({
                   <div className="grid grid-cols-12 items-center gap-3 px-5 py-3 text-[11px] font-mono text-[#7A7872]">
                     <span className="col-span-4">Workflow</span>
                     <span className="col-span-4 text-[#F2EFE9]">FORMA OS</span>
-                    <span className="col-span-4">Old 4-app stack</span>
+                    <span className="col-span-4">Tasks plus spreadsheet</span>
                   </div>
                   {comparisonRows.map((row) => (
                     <div
@@ -838,7 +335,7 @@ export function PublicLanding({
               <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-8 border-b border-white/10">
                 <div className="space-y-2 max-w-2xl">
                   <p className="font-mono text-xs text-[#60A5FA] tabular-nums">
-                    04 · {cohortStatusLine}
+                    {cohortStatusLine}
                   </p>
                   <h2 className="font-display text-3xl sm:text-5xl font-medium tracking-[-0.035em] text-[#F2EFE9] text-balance">
                     Lock founding pricing forever. Start cardless today.
@@ -1044,7 +541,7 @@ export function PublicLanding({
                     Start executing.
                   </h2>
                   <p className="text-sm text-[#9B9992]">
-                    Your morning briefing, 30-day continuity ledger, and client pipeline live in one calm system.
+                    Retainer hours, client next steps and your three moves for today, in one place.
                   </p>
                 </div>
 
@@ -1081,15 +578,6 @@ export function PublicLanding({
             </div>
 
             <div className="flex flex-wrap items-center gap-5">
-              <button
-                type="button"
-                onClick={toggleSound}
-                aria-label={soundEnabled ? 'Mute soundscape' : 'Enable calibration soundscape'}
-                className="inline-flex items-center gap-1.5 hover:text-[#F2EFE9] transition-colors whitespace-nowrap cursor-pointer"
-              >
-                {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-                <span>{soundEnabled ? 'Audio On' : 'Audio Off'}</span>
-              </button>
               <button
                 type="button"
                 onClick={handleTryPreview}
@@ -1139,7 +627,7 @@ export function PublicLanding({
                     {cohortStatusLine}
                   </p>
                   <h2 className="mt-1 font-display text-2xl sm:text-3xl font-medium tracking-tight">
-                    Four apps replaced. One calm command center.
+                    One place for client work and today’s plan.
                   </h2>
                   <p className="mt-1.5 text-xs sm:text-sm text-[#9B9992] leading-relaxed">
                     Replace ${OLD_STACK_TOTAL_MONTHLY_USD}/mo of scattered apps for $

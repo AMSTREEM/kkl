@@ -1,3 +1,4 @@
+import { clampHours } from './retainer';
 import {
   AgencyClient,
   CalendarEventKind,
@@ -347,6 +348,9 @@ export function normalizeClientRecord(raw: unknown, ownerId: string, fallbackId?
       ? { originalMonthlyValue: finiteNumber(rec.originalMonthlyValue, 0, 0, OS_LIMITS.moneyMax) }
       : {}),
     ...(origCur ? { originalCurrencyCode: origCur } : {}),
+    ...(rec.hoursIncluded !== undefined ? { hoursIncluded: clampHours(rec.hoursIncluded) } : {}),
+    ...(rec.hoursUsed !== undefined ? { hoursUsed: clampHours(rec.hoursUsed) } : {}),
+    ...(typeof rec.hoursMonth === 'string' && /^\d{4}-\d{2}$/.test(rec.hoursMonth) ? { hoursMonth: rec.hoursMonth } : {}),
     nextAction: sanitizeText(rec.nextAction, OS_LIMITS.clientActionMax),
     nextActionDate: sanitizeOptionalIsoDate(rec.nextActionDate),
   };

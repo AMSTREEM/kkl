@@ -215,6 +215,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerId', 'name', 'company', 'serviceType', 'stage',
           'monthlyValue', 'originalMonthlyValue', 'originalCurrencyCode',
+          'hoursIncluded', 'hoursUsed', 'hoursMonth',
           'nextAction', 'nextActionDate', 'createdAt', 'updatedAt'
         ])
         && data.id == clientId && isValidId(data.id)
@@ -226,6 +227,9 @@ service cloud.firestore {
         && data.monthlyValue is number && data.monthlyValue >= 0 && data.monthlyValue <= 1000000000
         && (!('originalMonthlyValue' in data) || (data.originalMonthlyValue is number && data.originalMonthlyValue >= 0 && data.originalMonthlyValue <= 1000000000))
         && (!('originalCurrencyCode' in data) || data.originalCurrencyCode in ['USD', 'NGN', 'GBP', 'EUR', 'CAD', 'GHS', 'KES', 'ZAR', 'INR', 'JPY'])
+        && (!('hoursIncluded' in data) || (data.hoursIncluded is number && data.hoursIncluded >= 0 && data.hoursIncluded <= 1000))
+        && (!('hoursUsed' in data) || (data.hoursUsed is number && data.hoursUsed >= 0 && data.hoursUsed <= 1000))
+        && (!('hoursMonth' in data) || isValidBoundedString(data.hoursMonth, 7, 7))
         && isValidBoundedString(data.nextAction, 0, 200)
         && isOptionalIsoDate(data.nextActionDate)
         && data.createdAt is timestamp

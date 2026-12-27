@@ -1,3 +1,4 @@
+import { buildScopeNote, clampHours, getRetainerStatus, logRetainerHours } from '../../core/retainer';
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowLeft, ArrowRight, Calculator, ChevronDown, ChevronUp, Plus, Sparkles, Trash2 } from 'lucide-react';
@@ -394,6 +395,8 @@ export function AgencyView({
   const [company, setCompany] = useState('');
   const [service, setService] = useState('Retainer');
   const [value, setValue] = useState('');
+  const [hours, setHours] = useState('');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [stage, setStage] = useState<ClientStage>('lead');
   const [nextAction, setNextAction] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
@@ -429,6 +432,7 @@ export function AgencyView({
       monthlyValue: val,
       originalMonthlyValue: val,
       originalCurrencyCode: currencyCode,
+      ...(clampHours(hours) > 0 ? { hoursIncluded: clampHours(hours) } : {}),
       nextAction: nextAction.trim(),
       nextActionDate: '',
     });
@@ -436,6 +440,7 @@ export function AgencyView({
     setName('');
     setCompany('');
     setValue('');
+    setHours('');
     setNextAction('');
   };
 
@@ -522,7 +527,10 @@ export function AgencyView({
             Add Client
           </Button>
         </div>
-        <Input value={nextAction} onChange={(e) => setNextAction(e.target.value)} placeholder="Optional next action…" className="mt-2.5 text-xs" />
+        <div className="mt-2.5 grid gap-2.5 sm:grid-cols-[14rem_1fr]">
+          <Input value={hours} onChange={(e) => setHours(e.target.value)} type="number" min="0" step="0.5" placeholder="Retainer hours a month" aria-label="Retainer hours a month" className="text-xs" />
+          <Input value={nextAction} onChange={(e) => setNextAction(e.target.value)} placeholder="Optional next action…" className="text-xs" />
+        </div>
       </SpotlightCard>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -541,7 +549,7 @@ export function AgencyView({
                   key={cl.id}
                   layout
                   transition={TACTILE_SPRING}
-                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="p-4 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3"
                 >
                   <div className="min-w-0">
                     <p className="font-mono text-[10px] uppercase text-ink-muted">
@@ -594,6 +602,54 @@ export function AgencyView({
                       <Trash2 className="w-3.5 h-3.5" />
                     </Button>
                   </div>
+                  {(() => {
+                    const r = getRetainerStatus(cl);
+                    const tone = r.level === 'over' ? 'var(--forma-danger)' : r.level === 'near' ? '#D97706' : 'var(--forma-accent)';
+                    if (r.level === 'untracked') {
+                      return (
+                        <label className="basis-full flex items-center gap-2 text-xs text-ink-muted">
+                          Hours included a month
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.5"
+                            className="h-8 w-20 rounded-lg border border-rule bg-canvas px-2 text-ink"
+                            onBlur={(e) => {
+                              const n = clampHours(e.target.value);
+                              if (n > 0) void onUpdateClient({ ...cl, hoursIncluded: n });
+                            }}
+                          />
+                        </label>
+                      );
+                    }
+                    return (
+                      <div className="basis-full space-y-2">
+                        <div className="h-1.5 rounded-full bg-surface-muted overflow-hidden">
+                          <div className="h-full rounded-full" style={{ width: `${Math.min(100, (r.used / r.included) * 100)}%`, background: tone }} />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="mr-auto tabular-nums font-medium" style={r.level === 'ok' ? undefined : { color: tone }}>
+                            {r.level === 'over' ? `${r.over} h over scope` : `${r.remaining} of ${r.included} h left this month`}
+                          </span>
+                          {[-0.5, 0.5, 1].map((h) => (
+                            <Button key={h} variant="outline" size="sm" aria-label={`${h > 0 ? 'Log' : 'Remove'} ${Math.abs(h)} hours for ${cl.company}`} onClick={() => void onUpdateClient(logRetainerHours(cl, h))}>
+                              {h > 0 ? '+' : '−'}{Math.abs(h)} h
+                            </Button>
+                          ))}
+                          {r.level !== 'ok' && (
+                            <Button
+                              size="sm"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(buildScopeNote(cl)).then(() => setCopiedId(cl.id));
+                              }}
+                            >
+                              {copiedId === cl.id ? 'Copied' : 'Copy client note'}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </motion.div>
               );
             })

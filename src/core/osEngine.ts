@@ -13,8 +13,8 @@ import {
   TaskRecurrence,
 } from '../types/os';
 
-export const OPTIONAL_MODULE_IDS: OptionalModuleId[] = ['academics', 'agency', 'finance'];
-export const DEFAULT_ENABLED_MODULES: OptionalModuleId[] = ['academics', 'agency', 'finance'];
+export const OPTIONAL_MODULE_IDS: OptionalModuleId[] = ['agency', 'finance'];
+export const DEFAULT_ENABLED_MODULES: OptionalModuleId[] = ['agency', 'finance'];
 
 export function normalizeEnabledModules(raw?: unknown): OptionalModuleId[] {
   if (!Array.isArray(raw)) return [...DEFAULT_ENABLED_MODULES];

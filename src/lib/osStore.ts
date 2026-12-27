@@ -1,3 +1,4 @@
+import { clampHours } from '../core/retainer';
 import {
   collection,
   deleteDoc,
@@ -271,6 +272,9 @@ function buildClientPayload(uid: string, item: AgencyClient, isCreate: boolean) 
       ? { originalMonthlyValue: finiteNumber(item.originalMonthlyValue, 0, 0, OS_LIMITS.moneyMax) }
       : {}),
     ...(hasValidOrigCurrency ? { originalCurrencyCode: item.originalCurrencyCode } : {}),
+    ...(item.hoursIncluded !== undefined ? { hoursIncluded: clampHours(item.hoursIncluded) } : {}),
+    ...(item.hoursUsed !== undefined ? { hoursUsed: clampHours(item.hoursUsed) } : {}),
+    ...(typeof item.hoursMonth === 'string' && /^\d{4}-\d{2}$/.test(item.hoursMonth) ? { hoursMonth: item.hoursMonth } : {}),
     nextAction: sanitizeText(item.nextAction, OS_LIMITS.clientActionMax),
     nextActionDate: sanitizeOptionalIsoDate(item.nextActionDate),
     updatedAt: serverTimestamp(),

@@ -449,6 +449,11 @@ export interface AgencyClient {
   monthlyValue: number;
   originalMonthlyValue?: number;
   originalCurrencyCode?: CurrencyCode;
+  /** Retainer hours included per month; 0 or missing means untracked. */
+  hoursIncluded?: number;
+  /** Hours logged during `hoursMonth` (YYYY-MM). */
+  hoursUsed?: number;
+  hoursMonth?: string;
   nextAction: string;
   nextActionDate: string; // YYYY-MM-DD or ''
   createdAt?: string;
