@@ -9,8 +9,9 @@ export interface FormaMarkProps {
 }
 
 /**
- * Original 3-stroke architectural Folio monogram for FORMA.
- * Use variant="chrome" on landing surfaces for a subtle liquid-metal sheen.
+ * Bespoke interlocking F + A architectural monogram exclusive to FORMA by Amstreem.
+ * Vertical F spine & cantilevered upper rail interlock through a shared precision
+ * crossbar into the soaring A apex chevron.
  */
 export function FormaMark({
   className = 'w-5 h-5',
@@ -18,20 +19,22 @@ export function FormaMark({
   isDark = true,
 }: FormaMarkProps) {
   const uid = useId().replace(/:/g, '');
-  const gradId = `forma-chrome-${uid}`;
-  const sheenId = `forma-chrome-sheen-${uid}`;
+  const gradId = `fa-chrome-${uid}`;
+  const accentId = `fa-accent-${uid}`;
+  const sheenId = `fa-sheen-${uid}`;
   const svgRef = useRef<SVGSVGElement>(null);
 
   useAnimeSvgDraw(svgRef, [variant], {
     selector: '[data-forma-stroke]',
-    duration: variant === 'chrome' ? 680 : 480,
-    staggerMs: variant === 'chrome' ? 110 : 75,
+    duration: variant === 'chrome' ? 720 : 500,
+    staggerMs: variant === 'chrome' ? 115 : 80,
     delay: 20,
     ease: ANIME_EASE.outExpo,
   });
 
   if (variant === 'chrome') {
     const strokeUrl = `url(#${gradId})`;
+    const bridgeUrl = `url(#${accentId})`;
     return (
       <svg
         ref={svgRef}
@@ -41,56 +44,90 @@ export function FormaMark({
         aria-hidden="true"
       >
         <defs>
-          <linearGradient id={gradId} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+          <linearGradient id={gradId} x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
             {isDark ? (
               <>
                 <stop offset="0%" stopColor="#FFFFFF" />
-                <stop offset="32%" stopColor="#60A5FA" />
-                <stop offset="62%" stopColor="#F5F5F3" />
+                <stop offset="38%" stopColor="#93C5FD" />
+                <stop offset="70%" stopColor="#F5F5F3" />
                 <stop offset="100%" stopColor="#34D399" />
               </>
             ) : (
               <>
                 <stop offset="0%" stopColor="#0B0B0C" />
-                <stop offset="36%" stopColor="#2563EB" />
-                <stop offset="72%" stopColor="#0B0B0C" />
+                <stop offset="42%" stopColor="#2563EB" />
+                <stop offset="76%" stopColor="#0B0B0C" />
                 <stop offset="100%" stopColor="#059669" />
               </>
             )}
           </linearGradient>
+          <linearGradient id={accentId} x1="4" y1="12.5" x2="18.5" y2="12.5" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor={isDark ? '#3B82F6' : '#2563EB'} />
+            <stop offset="100%" stopColor={isDark ? '#10B981' : '#059669'} />
+          </linearGradient>
           <linearGradient id={sheenId} x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor={isDark ? '#3B82F6' : '#2563EB'} stopOpacity="0" />
-            <stop offset="48%" stopColor={isDark ? '#FFFFFF' : '#3B82F6'} stopOpacity={isDark ? '0.92' : '0.68'} />
+            <stop offset="48%" stopColor={isDark ? '#FFFFFF' : '#3B82F6'} stopOpacity={isDark ? '0.94' : '0.72'} />
             <stop offset="100%" stopColor={isDark ? '#10B981' : '#059669'} stopOpacity="0" />
           </linearGradient>
         </defs>
 
-        <rect
+        {/* F vertical spine + upper rail */}
+        <path
           data-forma-stroke=""
-          x="3"
-          y="3"
-          width="18"
-          height="18"
-          rx="2.4"
+          d="M 4.2 19.8 V 4.4 H 12.2"
           stroke={strokeUrl}
-          strokeWidth="1.75"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
         />
-        <line data-forma-stroke="" x1="9.5" y1="3" x2="9.5" y2="21" stroke={strokeUrl} strokeWidth="1.75" />
-        <line data-forma-stroke="" x1="9.5" y1="10.5" x2="21" y2="10.5" stroke={strokeUrl} strokeWidth="1.75" />
+        {/* A soaring architectural chevron */}
+        <path
+          data-forma-stroke=""
+          d="M 9.2 19.8 L 15.0 4.0 L 20.4 19.8"
+          stroke={strokeUrl}
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        {/* Shared interlocking F-arm & A-crossbar */}
+        <path
+          data-forma-stroke=""
+          d="M 4.2 12.5 H 17.8"
+          stroke={bridgeUrl}
+          strokeWidth="1.9"
+          strokeLinecap="round"
+        />
+        {/* Precision keystone terminal */}
+        <circle
+          cx="15.0"
+          cy="4.0"
+          r="1.1"
+          fill={isDark ? '#34D399' : '#2563EB'}
+        />
 
-        {/* Subtle animated liquid-chrome specular sweep */}
-        <g className="forma-liquid-chrome-sweep" opacity={isDark ? '0.85' : '0.55'}>
-          <rect
-            x="3"
-            y="3"
-            width="18"
-            height="18"
-            rx="2.4"
+        {/* Animated liquid-chrome specular sweep */}
+        <g className="forma-liquid-chrome-sweep" opacity={isDark ? '0.85' : '0.58'}>
+          <path
+            d="M 4.2 19.8 V 4.4 H 12.2"
             stroke={`url(#${sheenId})`}
-            strokeWidth="1.2"
+            strokeWidth="1.15"
+            strokeLinecap="round"
+            strokeLinejoin="round"
           />
-          <line x1="9.5" y1="3" x2="9.5" y2="21" stroke={`url(#${sheenId})`} strokeWidth="1.2" />
-          <line x1="9.5" y1="10.5" x2="21" y2="10.5" stroke={`url(#${sheenId})`} strokeWidth="1.2" />
+          <path
+            d="M 9.2 19.8 L 15.0 4.0 L 20.4 19.8"
+            stroke={`url(#${sheenId})`}
+            strokeWidth="1.15"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M 4.2 12.5 H 17.8"
+            stroke={`url(#${sheenId})`}
+            strokeWidth="1.15"
+            strokeLinecap="round"
+          />
         </g>
       </svg>
     );
@@ -104,18 +141,29 @@ export function FormaMark({
       className={className}
       aria-hidden="true"
     >
-      <rect
+      <path
         data-forma-stroke=""
-        x="3"
-        y="3"
-        width="18"
-        height="18"
-        rx="2"
+        d="M 4.2 19.8 V 4.4 H 12.2"
         stroke="currentColor"
-        strokeWidth="1.6"
+        strokeWidth="1.85"
+        strokeLinecap="round"
+        strokeLinejoin="round"
       />
-      <line data-forma-stroke="" x1="9.5" y1="3" x2="9.5" y2="21" stroke="currentColor" strokeWidth="1.6" />
-      <line data-forma-stroke="" x1="9.5" y1="10.5" x2="21" y2="10.5" stroke="currentColor" strokeWidth="1.6" />
+      <path
+        data-forma-stroke=""
+        d="M 9.2 19.8 L 15.0 4.0 L 20.4 19.8"
+        stroke="currentColor"
+        strokeWidth="1.85"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        data-forma-stroke=""
+        d="M 4.2 12.5 H 17.8"
+        stroke="currentColor"
+        strokeWidth="1.85"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }

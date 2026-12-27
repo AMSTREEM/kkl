@@ -1,32 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'framer-motion';
+import { MotionConfig, useReducedMotion } from 'framer-motion';
 import {
-  ArrowLeft,
   ArrowRight,
   Check,
-  Moon,
-  Sun,
-  Sunrise,
+  ShieldCheck,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
-import {
-  FolioAct,
-  FolioEnergyInfo,
-  FolioLayerId,
-  FolioPullInfo,
-  FolioStage,
-  FolioTaskItem,
-} from './FolioStage';
 import { FormaMark } from './FormaMark';
+import { playTactileClick, useDocumentScrollLock } from './MotionPrimitives';
 import {
-  MOTION_EASE,
-  playTactileClick,
-  useDocumentScrollLock,
-} from './MotionPrimitives';
-import {
-  LandingBottleneckId,
   LandingEnergyWindowId,
   LandingPullId,
   readHomeScreenPromptSeen,
@@ -38,8 +22,14 @@ import { AddToHomeScreenModal } from './AddToHomeScreenModal';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
   buildLandingBriefingPreview,
-  runActStageEntrance,
+  triggerPlaygroundStagger,
 } from '../lib/landingChoreography';
+import {
+  attachLaptopScrollChoreography,
+  INITIAL_LAPTOP_POSE,
+  LaptopChoreographyPose,
+  LaptopScrollSnapshot,
+} from '../lib/animeScrollEngine';
 import {
   BillingInterval,
   BillingPaymentRail,
@@ -47,13 +37,18 @@ import {
   computeFoundingCohortSnapshot,
   formatCohortDeadlineShort,
   FORMA_PLANS,
-  OLD_STACK_COST_ITEMS,
   OLD_STACK_TOTAL_MONTHLY_USD,
   PaidBillingPlanId,
   PLAN_COMPARISON_ROWS,
 } from '../core/billingPlans';
 import type { BillingConfigResponse } from '../lib/billingClient';
 import { cn } from '../lib/utils';
+import { FormaLaptop3DCanvas } from './landing/FormaLaptop3DCanvas';
+import {
+  FormaLaptopScreenUI,
+  LAPTOP_OS_CHAPTERS,
+  LaptopEnergyLevel,
+} from './landing/FormaLaptopScreenUI';
 
 export interface PublicLandingProps {
   isAuthenticated: boolean;
@@ -72,155 +67,34 @@ export interface PublicLandingProps {
   upgradingPlanId?: PaidBillingPlanId | null;
 }
 
-type ScreenId = 'cover' | 'focus' | 'layers' | 'rhythm' | 'enter';
-
-const SCREENS: ReadonlyArray<{ id: ScreenId; index: string; label: string }> = [
-  { id: 'cover', index: '01', label: 'Cover' },
-  { id: 'focus', index: '02', label: 'Focus' },
-  { id: 'layers', index: '03', label: 'Layers' },
-  { id: 'rhythm', index: '04', label: 'Rhythm' },
-  { id: 'enter', index: '05', label: 'Open' },
-];
-
-interface PullChoice extends FolioPullInfo {
-  bottleneck: LandingBottleneckId;
-  subtitle: string;
-}
-
-const PULL_CHOICES: readonly PullChoice[] = [
-  {
-    id: 'overwhelm',
-    bottleneck: 'overwhelm',
-    label: 'Ideas stuck in drafts',
-    shortLabel: 'Three-action cap',
-    payoffTitle: 'Ambition narrows into three real moves.',
-    subtitle:
-      'Keep only what moves the needle today. Everything else waits cleanly in Later.',
-  },
-  {
-    id: 'consistency',
-    bottleneck: 'forgetting',
-    label: 'Restarting habits from zero',
-    shortLabel: 'Identity Ledger',
-    payoffTitle: 'Consistency holds without streak shame.',
-    subtitle:
-      'No red counters or starting over from Day 1. Anchor training and daily habits to moments you keep.',
-  },
-  {
-    id: 'work_life_blur',
-    bottleneck: 'shifting_schedule',
-    label: 'Clients eating gym & sleep',
-    shortLabel: 'Collision guard',
-    payoffTitle: 'Projects, training, and recovery fit one day.',
-    subtitle:
-      'Switch on Light Day when client deadlines spike so training and sleep stay protected.',
-  },
-  {
-    id: 'restart',
-    bottleneck: 'low_energy',
-    label: 'Too overwhelmed to start',
-    shortLabel: 'Clean 10m start',
-    payoffTitle: 'Drop the backlog and move forward today.',
-    subtitle:
-      'Older tasks step aside quietly. Pick one realistic starting step and rebuild momentum.',
-  },
-];
-
-interface EnergyChoice extends FolioEnergyInfo {
-  icon: typeof Sunrise;
-}
-
-const ENERGY_CHOICES: readonly EnergyChoice[] = [
-  {
-    id: 'early_morning',
-    label: 'Early morning',
-    clock: '06:30',
-    boundaries: 'Plan 06–11 · Reset 11–16 · Close 16+',
-    subtitle: 'Clear thinking while the house is still quiet.',
-    angleDeg: 32,
-    lampX: '28%',
-    lampY: '16%',
-    accentHexDark: '#3B82F6',
-    accentHexLight: '#2563EB',
-    icon: Sunrise,
-  },
-  {
-    id: 'afternoon',
-    label: 'Afternoon',
-    clock: '13:30',
-    boundaries: 'Plan 08–12 · Reset 12–18 · Close 18+',
-    subtitle: 'Steady focus once the morning settles.',
-    angleDeg: 90,
-    lampX: '64%',
-    lampY: '14%',
-    accentHexDark: '#10B981',
-    accentHexLight: '#059669',
-    icon: Sun,
-  },
-  {
-    id: 'late_night',
-    label: 'Late night',
-    clock: '21:30',
-    boundaries: 'Plan 10–15 · Reset 15–20 · Close 20+',
-    subtitle: 'Unhurried concentration after the day slows down.',
-    angleDeg: 148,
-    lampX: '76%',
-    lampY: '32%',
-    accentHexDark: '#60A5FA',
-    accentHexLight: '#1D4ED8',
-    icon: Moon,
-  },
-];
-
-const CHORD_FREQUENCIES: Record<LandingEnergyWindowId, readonly [number, number]> = {
-  early_morning: [174.61, 261.63],
-  afternoon: [164.81, 246.94],
-  late_night: [110.0, 164.81],
+const CHORD_FREQUENCIES: Record<LandingEnergyWindowId, [number, number]> = {
+  early_morning: [220, 329.63],
+  afternoon: [196, 293.66],
+  late_night: [174.61, 261.63],
 };
 
-const INITIAL_TASKS: FolioTaskItem[] = [
-  { id: 't1', text: 'Ship onboarding v1 release', done: false },
-  { id: 't2', text: 'Upper body hypertrophy · 45 min', done: false },
-  { id: 't3', text: 'Reply to early beta users', done: false },
+interface ModularEngineItem {
+  id: string;
+  label: string;
+  hoursSaved: number;
+  replaces: string;
+}
+
+const MODULAR_COMPONENTS: readonly ModularEngineItem[] = [
+  { id: 'today', label: 'Today Cockpit', hoursSaved: 1.4, replaces: 'TickTick' },
+  { id: 'recalibrate', label: 'Auto-Recalibrate', hoursSaved: 1.2, replaces: 'Motion' },
+  { id: 'ledger', label: '30d Identity Ledger', hoursSaved: 0.9, replaces: 'Habitica' },
+  { id: 'shield', label: 'Focus Shield', hoursSaved: 1.1, replaces: 'Focus timers' },
+  { id: 'pipeline', label: 'Client Pipeline', hoursSaved: 1.3, replaces: 'Notion CRM' },
+  { id: 'brief', label: 'Chief of Staff Brief', hoursSaved: 1.5, replaces: 'Manual reviews' },
 ];
 
-const INITIAL_LATER = [
-  'Refactor billing webhook logs',
-  'Restock creatine & electrolytes',
-  'Outline Sunday build log',
-  'Review Q2 runway sheet',
-];
-
-const LAYER_META: ReadonlyArray<{ id: FolioLayerId; label: string; caption: string }> = [
-  { id: 'today', label: 'Today', caption: 'Check off items or add your own task directly on the page.' },
-  { id: 'rhythm', label: 'Rhythm', caption: 'Start a live 25-minute focus block without switching apps.' },
-  { id: 'later', label: 'Later', caption: 'Click any parked item to promote it straight into Today.' },
-  {
-    id: 'compare',
-    label: 'Compare',
-    caption: 'FORMA Pro ($6.49/mo) replaces $64/mo of Notion, Motion, and TickTick.',
-  },
-];
-
-const COPY_VARIANTS = {
-  enter: (direction: number) => ({
-    opacity: 0,
-    y: direction >= 0 ? 18 : -18,
-  }),
-  center: {
-    opacity: 1,
-    y: 0,
-  },
-  exit: (direction: number) => ({
-    opacity: 0,
-    y: direction >= 0 ? -14 : 14,
-  }),
-};
+const CTA_GRID_COLS = 12;
+const CTA_GRID_ROWS = 4;
+const CTA_GRID_CELLS = Array.from({ length: CTA_GRID_COLS * CTA_GRID_ROWS }, (_, i) => i);
 
 export function PublicLanding({
   isAuthenticated,
-  isDark,
-  onToggleTheme,
   onOpenAuth,
   onEnterPreview,
   onEnterWorkspace,
@@ -229,13 +103,14 @@ export function PublicLanding({
   onInstantUpgrade,
   upgradingPlanId,
 }: PublicLandingProps) {
-  useDocumentScrollLock(true);
   const reduced = Boolean(useReducedMotion());
 
   const cohort = billingConfig?.cohort ?? computeFoundingCohortSnapshot();
   const cohortDeadlineLabel = formatCohortDeadlineShort(cohort.deadlineIso);
   const cohortStatusLine = cohort.isOpen
-    ? `${cohort.batchLabel} · ${cohort.remainingSeats}/${cohort.maxSeats} seats left${cohortDeadlineLabel ? ` · ends ${cohortDeadlineLabel}` : ''} · $${cohort.activeProMonthlyUsd}/mo locked`
+    ? `${cohort.batchLabel} · ${cohort.remainingSeats}/${cohort.maxSeats} seats left${
+        cohortDeadlineLabel ? ` · ends ${cohortDeadlineLabel}` : ''
+      } · $${cohort.activeProMonthlyUsd}/mo locked`
     : `${cohort.batchLabel} closed · Standard Pro $${cohort.activeProMonthlyUsd}/mo`;
 
   const initialSeed = useMemo(() => readLandingSeed(), []);
@@ -243,191 +118,122 @@ export function PublicLanding({
     initialSeed?.primaryPull ?? 'overwhelm'
   );
   const [selectedEnergyId, setSelectedEnergyId] = useState<LandingEnergyWindowId>(
-    initialSeed?.energyWindow ?? 'late_night'
+    initialSeed?.energyWindow ?? 'early_morning'
   );
-  const [screenIndex, setScreenIndex] = useState<number>(0);
-  const [direction, setDirection] = useState<number>(1);
-  const [soundEnabled, setSoundEnabled] = useState(false);
-  const [launchingCta, setLaunchingCta] = useState(false);
-  const [plansOpen, setPlansOpen] = useState(false);
-  const [plansInterval, setPlansInterval] = useState<BillingInterval>('yearly');
-  const [pendingAction, setPendingAction] = useState<'build' | 'preview' | null>(null);
-  const { isInstalled } = usePWAInstall();
-  const [pointerOffset, setPointerOffset] = useState({ x: 0, y: 0 });
-  const [activeLayer, setActiveLayer] = useState<FolioLayerId>('today');
   const [customTaskText, setCustomTaskText] = useState<string>(
     () => initialSeed?.customTaskText ?? ''
   );
-  const [tasks, setTasks] = useState<FolioTaskItem[]>(() =>
-    initialSeed?.customTaskText
-      ? [
-          { id: 'custom-seed', text: initialSeed.customTaskText, done: false },
-          ...INITIAL_TASKS.slice(0, 2),
-        ]
-      : INITIAL_TASKS
+  const [energyLevel, setEnergyLevel] = useState<LaptopEnergyLevel>('peak');
+  const [trackMode, setTrackMode] = useState<'builder' | 'solopreneur'>('builder');
+  const [shieldRunning, setShieldRunning] = useState(false);
+  const [shieldSeconds, setShieldSeconds] = useState(25 * 60);
+  const [enabledModuleIds, setEnabledModuleIds] = useState<string[]>(() =>
+    MODULAR_COMPONENTS.map((m) => m.id)
   );
-  const [laterItems, setLaterItems] = useState<string[]>(INITIAL_LATER);
+  const [scrollSnap, setScrollSnap] = useState<LaptopScrollSnapshot>({
+    phase: 'closed_hero',
+    chapterIndex: 0,
+    progress: 0,
+  });
+  const [webglUnavailable, setWebglUnavailable] = useState(false);
+
+  const [plansOpen, setPlansOpen] = useState(false);
+  const [plansInterval, setPlansInterval] = useState<BillingInterval>('yearly');
+  const [pendingAction, setPendingAction] = useState<'build' | 'preview' | null>(null);
+  const [launchingCta, setLaunchingCta] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(false);
+
+  const { isInstalled } = usePWAInstall();
+  useDocumentScrollLock(plansOpen || pendingAction !== null);
+
+  const scrollTrackRef = useRef<HTMLDivElement | null>(null);
+  const screenOverlayRef = useRef<HTMLDivElement | null>(null);
+  const ctaGridRef = useRef<HTMLDivElement | null>(null);
+  const ctaGridCancelRef = useRef<(() => void) | null>(null);
+
+  const poseRef = useRef<LaptopChoreographyPose>({ ...INITIAL_LAPTOP_POSE });
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const droneGainRef = useRef<GainNode | null>(null);
   const oscARef = useRef<OscillatorNode | null>(null);
   const oscBRef = useRef<OscillatorNode | null>(null);
-  const wheelLockRef = useRef(0);
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
-  const editorialStageRef = useRef<HTMLDivElement | null>(null);
 
-  const act = screenIndex as FolioAct;
-  const currentScreen = SCREENS[screenIndex];
-  const activePull =
-    PULL_CHOICES.find((p) => p.id === selectedPullId) ?? PULL_CHOICES[0];
-  const activeEnergy =
-    ENERGY_CHOICES.find((e) => e.id === selectedEnergyId) ?? ENERGY_CHOICES[2];
   const liveBriefing = useMemo(
-    () => buildLandingBriefingPreview(activePull.id, activeEnergy.id, tasks[0]?.text),
-    [activePull.id, activeEnergy.id, tasks]
+    () => buildLandingBriefingPreview(selectedPullId, selectedEnergyId, customTaskText),
+    [selectedPullId, selectedEnergyId, customTaskText]
+  );
+
+  const activeModulesSummary = useMemo(() => {
+    const active = MODULAR_COMPONENTS.filter((m) => enabledModuleIds.includes(m.id));
+    const hours = active.reduce((sum, item) => sum + item.hoursSaved, 0);
+    return {
+      count: active.length,
+      hoursSaved: hours.toFixed(1),
+    };
+  }, [enabledModuleIds]);
+
+  const comparisonRows = useMemo(
+    () => [
+      {
+        capability: 'Missed days & backlog',
+        forma: 'Auto-Recalibrate + Focus Shield',
+        legacyStack: 'Red overdue counters (TickTick)',
+      },
+      {
+        capability: 'Morning planning speed',
+        forma: '3-minute Chief of Staff brief',
+        legacyStack: 'Manual blocks & setup (Notion)',
+      },
+      {
+        capability: 'Training + client overlap',
+        forma: 'Whole-Life Collision Guard',
+        legacyStack: 'Blind time-blocking (Motion)',
+      },
+      {
+        capability: 'Monthly stack commitment',
+        forma: `$${cohort.activeProMonthlyUsd}/mo Pro ($${cohort.activeProYearlyUsd}/yr)`,
+        legacyStack: `$${OLD_STACK_TOTAL_MONTHLY_USD}/mo across 4 apps`,
+      },
+    ],
+    [cohort.activeProMonthlyUsd, cohort.activeProYearlyUsd]
   );
 
   useEffect(() => {
-    if (reduced || screenIndex < 0) return;
-    return runActStageEntrance(editorialStageRef.current);
-  }, [screenIndex, reduced]);
+    if (!shieldRunning) return;
+    const id = window.setInterval(() => {
+      setShieldSeconds((prev) => (prev > 0 ? prev - 1 : 25 * 60));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [shieldRunning]);
 
-  // Tactile subtle pointer tilt on the 3D folio
   useEffect(() => {
-    if (reduced) return;
-    let rafId: number | null = null;
-    const onMove = (e: PointerEvent) => {
-      if (window.innerWidth === 0 || window.innerHeight === 0) return;
-      const nx = (e.clientX / window.innerWidth) * 2 - 1;
-      const ny = (e.clientY / window.innerHeight) * 2 - 1;
-      if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        setPointerOffset({ x: nx, y: ny });
-      });
-    };
-    window.addEventListener('pointermove', onMove, { passive: true });
+    const cleanup = attachLaptopScrollChoreography({
+      scrollTrackEl: scrollTrackRef.current,
+      poseRef,
+      onSnapshotChange: (snap) => setScrollSnap(snap),
+      reducedMotion: reduced,
+    });
     return () => {
-      window.removeEventListener('pointermove', onMove);
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      cleanup();
+      ctaGridCancelRef.current?.();
     };
   }, [reduced]);
 
-  const triggerClick = useCallback(() => {
-    if (soundEnabled) playTactileClick();
-  }, [soundEnabled]);
-
-  // Subtle synthesized paper-rustle foley played gently when flipping the folio (sound on only)
-  const triggerPageFlip = useCallback(() => {
-    if (!soundEnabled) return;
-    try {
-      const ctx = audioCtxRef.current;
-      if (!ctx || ctx.state !== 'running') {
-        playTactileClick();
-        return;
-      }
-      const duration = 0.095;
-      const sampleCount = Math.floor(ctx.sampleRate * duration);
-      const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < sampleCount; i += 1) {
-        const env = Math.sin((i / sampleCount) * Math.PI);
-        data[i] = (Math.random() * 2 - 1) * env * 0.22;
-      }
-      const src = ctx.createBufferSource();
-      src.buffer = buffer;
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(1450, ctx.currentTime);
-      filter.frequency.exponentialRampToValueAtTime(620, ctx.currentTime + duration);
-      filter.Q.value = 0.9;
-      const gain = ctx.createGain();
-      gain.gain.value = 0.085;
-      src.connect(filter);
-      filter.connect(gain);
-      gain.connect(ctx.destination);
-      src.start();
-    } catch {
-      playTactileClick();
-    }
-  }, [soundEnabled]);
-
-  const goToScreen = useCallback(
-    (nextIndex: number) => {
-      const clamped = Math.max(0, Math.min(SCREENS.length - 1, nextIndex));
-      if (clamped === screenIndex) return;
-      triggerPageFlip();
-      setDirection(clamped > screenIndex ? 1 : -1);
-      setScreenIndex(clamped);
-    },
-    [screenIndex, triggerPageFlip]
-  );
-
-  const handleNext = useCallback(() => {
-    goToScreen(screenIndex + 1);
-  }, [goToScreen, screenIndex]);
-
-  const handleBack = useCallback(() => {
-    goToScreen(screenIndex - 1);
-  }, [goToScreen, screenIndex]);
-
   useEffect(() => {
+    if (!plansOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && plansOpen) {
+      if (e.key === 'Escape') {
         e.preventDefault();
         setPlansOpen(false);
-        return;
-      }
-      if (plansOpen || pendingAction !== null) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      const isInteractive = tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'TEXTAREA';
-
-      if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown') {
-        e.preventDefault();
-        goToScreen(screenIndex + 1);
-      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'PageUp') {
-        e.preventDefault();
-        goToScreen(screenIndex - 1);
-      } else if (e.key === ' ' && !isInteractive) {
-        e.preventDefault();
-        goToScreen(screenIndex + 1);
-      } else if (screenIndex === 1 && ['1', '2', '3', '4'].includes(e.key)) {
-        const picked = PULL_CHOICES[Number(e.key) - 1];
-        if (picked) {
-          triggerClick();
-          setSelectedPullId(picked.id);
-          writeLandingSeed({ primaryPull: picked.id, bottleneck: picked.bottleneck });
-        }
-      } else if (screenIndex === 3 && ['1', '2', '3'].includes(e.key)) {
-        const picked = ENERGY_CHOICES[Number(e.key) - 1];
-        if (picked) {
-          triggerClick();
-          setSelectedEnergyId(picked.id);
-          writeLandingSeed({ energyWindow: picked.id });
-        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [screenIndex, goToScreen, triggerClick, plansOpen, pendingAction]);
+  }, [plansOpen]);
 
-  useEffect(() => {
-    const onWheel = (e: WheelEvent) => {
-      if (plansOpen || pendingAction !== null) return;
-      const now = Date.now();
-      if (now < wheelLockRef.current) return;
-      const dominant = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
-      if (Math.abs(dominant) < 26) return;
-      wheelLockRef.current = now + 460;
-      if (dominant > 0) {
-        goToScreen(screenIndex + 1);
-      } else {
-        goToScreen(screenIndex - 1);
-      }
-    };
-    window.addEventListener('wheel', onWheel, { passive: true });
-    return () => window.removeEventListener('wheel', onWheel);
-  }, [screenIndex, goToScreen, plansOpen, pendingAction]);
+  const triggerClick = useCallback(() => {
+    if (soundEnabled) playTactileClick();
+  }, [soundEnabled]);
 
   const toggleSound = useCallback(() => {
     if (!soundEnabled) {
@@ -438,9 +244,7 @@ export function PublicLanding({
         if (!AudioCtor) return;
         const ctx = audioCtxRef.current ?? new AudioCtor();
         audioCtxRef.current = ctx;
-        if (ctx.state === 'suspended') {
-          void ctx.resume();
-        }
+        if (ctx.state === 'suspended') void ctx.resume();
         if (!droneGainRef.current) {
           const master = ctx.createGain();
           master.gain.value = 0.0;
@@ -467,7 +271,7 @@ export function PublicLanding({
           oscARef.current = oscA;
           oscBRef.current = oscB;
         }
-        droneGainRef.current.gain.setTargetAtTime(0.025, ctx.currentTime, 0.35);
+        droneGainRef.current.gain.setTargetAtTime(0.024, ctx.currentTime, 0.35);
         setSoundEnabled(true);
         playTactileClick();
       } catch {
@@ -496,72 +300,28 @@ export function PublicLanding({
         oscBRef.current?.stop();
         void audioCtxRef.current?.close();
       } catch {
-        // Ignore audio teardown edge cases.
+        // Ignore teardown issues
       }
     };
   }, []);
 
-  const handleSelectPull = useCallback(
-    (choice: PullChoice) => {
-      triggerClick();
-      setSelectedPullId(choice.id);
-      writeLandingSeed({
-        primaryPull: choice.id,
-        bottleneck: choice.bottleneck,
-      });
-    },
-    [triggerClick]
-  );
-
-  const handleSelectEnergy = useCallback(
-    (choice: EnergyChoice) => {
-      triggerClick();
-      setSelectedEnergyId(choice.id);
-      writeLandingSeed({ energyWindow: choice.id });
-    },
-    [triggerClick]
-  );
-
-  const handleSelectEnergyId = useCallback(
-    (id: LandingEnergyWindowId) => {
-      setSelectedEnergyId(id);
-      writeLandingSeed({ energyWindow: id });
-    },
-    []
-  );
-
-  const handleToggleTask = useCallback((id: string) => {
-    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));
-  }, []);
-
-  const handleAddTask = useCallback((text: string) => {
-    const clean = text.trim().slice(0, 120);
-    if (!clean) return;
-    setCustomTaskText(clean);
-    writeLandingSeed({ customTaskText: clean });
-    setTasks((prev) => [
-      { id: `custom-${Date.now()}`, text: clean, done: false },
-      ...prev.filter((t) => t.text !== clean).slice(0, 2),
-    ]);
-  }, []);
-
-  const handlePromoteLater = useCallback((item: string) => {
-    setLaterItems((prev) => prev.filter((x) => x !== item));
-    setTasks((prev) => [
-      { id: `promoted-${Date.now()}`, text: item, done: false },
-      ...prev.slice(0, 2),
-    ]);
-    setActiveLayer('today');
-  }, []);
-
   const persistCurrentSeed = useCallback(() => {
+    const bottleneckMap: Record<
+      LandingPullId,
+      'overwhelm' | 'forgetting' | 'shifting_schedule' | 'low_energy'
+    > = {
+      overwhelm: 'overwhelm',
+      consistency: 'forgetting',
+      work_life_blur: 'shifting_schedule',
+      restart: 'low_energy',
+    };
     writeLandingSeed({
-      primaryPull: activePull.id,
-      bottleneck: activePull.bottleneck,
-      energyWindow: activeEnergy.id,
-      ...(customTaskText ? { customTaskText } : {}),
+      primaryPull: selectedPullId,
+      bottleneck: bottleneckMap[selectedPullId],
+      energyWindow: selectedEnergyId,
+      ...(customTaskText.trim() ? { customTaskText: customTaskText.trim() } : {}),
     });
-  }, [activePull, activeEnergy, customTaskText]);
+  }, [selectedPullId, selectedEnergyId, customTaskText]);
 
   const proceedToDestination = useCallback(
     (action: 'build' | 'preview') => {
@@ -577,13 +337,7 @@ export function PublicLanding({
         onEnterPreview();
       }
     },
-    [
-      launchingCta,
-      isAuthenticated,
-      onEnterWorkspace,
-      onEnterOnboardingInterview,
-      onEnterPreview,
-    ]
+    [launchingCta, isAuthenticated, onEnterWorkspace, onEnterOnboardingInterview, onEnterPreview]
   );
 
   const requestExitWithInstallGuide = useCallback(
@@ -615,772 +369,512 @@ export function PublicLanding({
     proceedToDestination(nextAction);
   }, [pendingAction, proceedToDestination]);
 
-  const handleSkip = useCallback(() => {
-    triggerClick();
-    if (isAuthenticated) {
-      onEnterWorkspace();
-    } else {
-      onOpenAuth();
-    }
-  }, [triggerClick, isAuthenticated, onEnterWorkspace, onOpenAuth]);
-
-  const onTouchStart = useCallback((e: React.TouchEvent) => {
-    const t = e.touches[0];
-    if (!t) return;
-    touchStartRef.current = { x: t.clientX, y: t.clientY };
-  }, []);
-
-  const onTouchEnd = useCallback(
-    (e: React.TouchEvent) => {
-      const start = touchStartRef.current;
-      touchStartRef.current = null;
-      const t = e.changedTouches[0];
-      if (!start || !t) return;
-      const dx = start.x - t.clientX;
-      const dy = start.y - t.clientY;
-      const dominant = Math.abs(dy) >= Math.abs(dx) ? dy : dx;
-      if (Math.abs(dominant) < 48) return;
-      if (dominant > 0) {
-        goToScreen(screenIndex + 1);
-      } else {
-        goToScreen(screenIndex - 1);
-      }
+  const scrollToSection = useCallback(
+    (id: string) => {
+      triggerClick();
+      const el = document.getElementById(id);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     },
-    [goToScreen, screenIndex]
+    [triggerClick]
   );
 
-  const progressPct = ((screenIndex + 1) / SCREENS.length) * 100;
-  const accentHex = isDark ? activeEnergy.accentHexDark : activeEnergy.accentHexLight;
+  const scrollToChapter = useCallback(
+    (idx: number) => {
+      triggerClick();
+      const track = scrollTrackRef.current;
+      if (!track) return;
+      const trackTop = track.getBoundingClientRect().top + window.scrollY;
+      const totalScrollable = Math.max(1, track.offsetHeight - window.innerHeight);
+      const clampedIdx = Math.max(0, Math.min(4, idx));
+      // 0.30..0.88 showcase range -> midpoint of each chapter slot
+      const targetNorm = 0.30 + (clampedIdx + 0.5) * 0.116;
+      window.scrollTo({
+        top: trackTop + totalScrollable * targetNorm,
+        behavior: 'smooth',
+      });
+    },
+    [triggerClick]
+  );
 
-  // Dual-theme architectural neutrals synchronized with workspace tokens
-  const stageBg = isDark ? 'bg-[#060607] text-[#F5F5F3]' : 'bg-[#ECECE8] text-[#0B0B0C]';
-  const railClass = isDark
-    ? 'border-white/10 bg-[#060607]/75 text-[#F5F5F3]'
-    : 'border-black/9 bg-[#ECECE8]/78 text-[#0B0B0C]';
-  const headingClass = isDark ? 'text-[#F5F5F3]' : 'text-[#0B0B0C]';
-  const bodyClass = isDark ? 'text-[#C4C4CC]' : 'text-[#343439]';
-  const metaClass = isDark ? 'text-[#92929D]' : 'text-[#595960]';
-  const primaryBtnClass =
-    'bg-accent text-accent-ink hover:bg-accent-hover forma-cta-glow';
-  const secondaryBtnClass = isDark
-    ? 'border-white/18 text-[#F5F5F3] hover:bg-white/8 hover:border-white/32'
-    : 'border-black/18 text-[#0B0B0C] hover:bg-black/6 hover:border-black/32';
-  const choiceIdleClass = isDark
-    ? 'border-white/10 bg-[#111113]/85 text-[#F5F5F3] hover:border-white/24 hover:bg-[#17171A]'
-    : 'border-black/10 bg-white/85 text-[#0B0B0C] hover:border-black/24 hover:bg-white';
-  const choiceActiveClass =
-    'border-[var(--forma-cobalt-border)] bg-[var(--forma-chart-cobalt-soft)] text-ink';
+  const triggerCtaWave = useCallback(
+    (idx: number) => {
+      if (reduced) return;
+      ctaGridCancelRef.current?.();
+      ctaGridCancelRef.current = triggerPlaygroundStagger(
+        ctaGridRef.current,
+        idx,
+        CTA_GRID_COLS,
+        CTA_GRID_ROWS,
+        'focus_ripple'
+      );
+    },
+    [reduced]
+  );
+
+  const proSavingsPct = calculateYearlySavingsPercent(
+    cohort.activeProMonthlyUsd,
+    cohort.activeProYearlyUsd
+  );
+
+  const activeChapterMeta =
+    LAPTOP_OS_CHAPTERS[scrollSnap.chapterIndex] ?? LAPTOP_OS_CHAPTERS[0];
+  const showChapterRail =
+    scrollSnap.phase === 'waking_open' || scrollSnap.phase === 'os_showcase';
 
   return (
     <MotionConfig reducedMotion="user">
       <div
-        onTouchStart={onTouchStart}
-        onTouchEnd={onTouchEnd}
-        className={cn(
-          'fixed inset-0 overflow-hidden flex flex-col transition-colors duration-500',
-          stageBg
-        )}
+        id="top"
+        className="relative min-h-screen w-full overflow-x-clip bg-[#0C0C0E] text-[#F2EFE9] selection:bg-[#3B82F6]/30 selection:text-white"
       >
-        {/* Ambient drifting cobalt & emerald fields matching Membership & Today */}
-        <div aria-hidden="true" className="fixed inset-0 z-0 pointer-events-none overflow-hidden">
-          <div
-            className="absolute -top-[18%] -left-[10%] w-[52vw] h-[52vw] max-w-[740px] max-h-[740px] rounded-full blur-[110px] forma-stage-drift-a"
-            style={{
-              background:
-                'radial-gradient(circle, var(--forma-chart-cobalt-halo) 0%, transparent 68%)',
-            }}
-          />
-          <div
-            className="absolute -bottom-[20%] -right-[10%] w-[50vw] h-[50vw] max-w-[720px] max-h-[720px] rounded-full blur-[115px] forma-stage-drift-b"
-            style={{
-              background:
-                'radial-gradient(circle, var(--forma-chart-emerald-halo) 0%, transparent 68%)',
-            }}
-          />
-          <div
-            className="absolute inset-0 transition-all duration-1000 ease-out"
-            style={{
-              background: isDark
-                ? `radial-gradient(58% 54% at ${activeEnergy.lampX} ${activeEnergy.lampY}, color-mix(in srgb, ${accentHex} 14%, transparent) 0%, transparent 68%)`
-                : `radial-gradient(60% 56% at ${activeEnergy.lampX} ${activeEnergy.lampY}, color-mix(in srgb, ${accentHex} 10%, transparent) 0%, transparent 72%)`,
-            }}
-          />
-        </div>
-
-        {/* Hairline slide progress indicator */}
+        {/* Calibrated Obsidian Studio Spotlight (Static compositor gradient) */}
         <div
           aria-hidden="true"
-          className={cn(
-            'fixed top-0 left-0 right-0 h-[2px] z-50 pointer-events-none',
-            isDark ? 'bg-white/8' : 'bg-black/8'
-          )}
-        >
-          <motion.div
-            className="h-full origin-left"
-            style={{ backgroundColor: accentHex }}
-            initial={false}
-            animate={{ scaleX: progressPct / 100 }}
-            transition={{ duration: 0.45, ease: MOTION_EASE }}
-          />
-        </div>
+          className="pointer-events-none fixed inset-0 z-0"
+          style={{
+            background:
+              'radial-gradient(56% 48% at 62% 38%, rgba(255, 255, 255, 0.045) 0%, rgba(12, 12, 14, 0) 72%), radial-gradient(42% 36% at 24% 72%, rgba(59, 130, 246, 0.03) 0%, transparent 72%)',
+          }}
+        />
 
-        {/* Minimalist single-row architectural header rail */}
-        <header
-          className={cn(
-            'relative z-40 h-16 px-5 sm:px-8 lg:px-10 shrink-0 flex items-center justify-between gap-4 border-b backdrop-blur-md transition-colors duration-300',
-            railClass
-          )}
-        >
-          <button
-            type="button"
-            onClick={() => goToScreen(0)}
-            className="flex items-center gap-2.5 shrink-0 whitespace-nowrap cursor-pointer focus-visible:outline-offset-4"
-          >
-            <FormaMark className="w-[18px] h-[18px]" />
-            <span className="font-display text-xs sm:text-sm font-semibold tracking-[0.22em]">
-              FORMA
-            </span>
-            <span className={cn('hidden sm:inline font-mono text-[10px] tracking-[0.12em] uppercase opacity-70', metaClass)}>
-              by Amstreem
-            </span>
-          </button>
-
-          <div className={cn('hidden sm:flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.16em] tabular-nums', metaClass)}>
-            <span className={cn('font-medium', headingClass)}>{currentScreen.index}</span>
-            <span aria-hidden="true">/</span>
-            <span>0{SCREENS.length}</span>
-            <span aria-hidden="true" className="mx-1 opacity-40">
-              ·
-            </span>
-            <span>{currentScreen.label}</span>
-          </div>
-
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                triggerClick();
-                setPlansOpen(true);
+        {/* Strict 3-Zone Top Bar (Opaque dark matte — zero backdrop-blur over WebGL) */}
+        <header className="sticky top-0 z-50 border-b border-white/10 bg-[#0C0C0E]/[0.96]">
+          <div className="mx-auto max-w-7xl px-5 sm:px-8 h-16 flex items-center justify-between gap-8">
+            <a
+              href="#top"
+              onClick={(e) => {
+                e.preventDefault();
+                window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              className={cn(
-                'h-9 px-3 rounded-full text-xs font-medium transition-colors whitespace-nowrap cursor-pointer',
-                isDark
-                  ? 'text-white/80 hover:text-white hover:bg-white/10'
-                  : 'text-black/80 hover:text-black hover:bg-black/8'
-              )}
+              className="flex items-center gap-2.5 shrink-0 whitespace-nowrap"
             >
-              Plans
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                triggerClick();
-                onToggleTheme();
-              }}
-              aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-              className={cn(
-                'h-9 w-9 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer',
-                isDark
-                  ? 'text-white/75 hover:text-white hover:bg-white/10'
-                  : 'text-black/75 hover:text-black hover:bg-black/8'
-              )}
-            >
-              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-            <button
-              type="button"
-              onClick={handleSkip}
-              className={cn(
-                'h-9 px-3.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap cursor-pointer',
-                isDark
-                  ? 'text-white/85 hover:bg-white/10'
-                  : 'text-black/85 hover:bg-black/8'
-              )}
-            >
-              {isAuthenticated ? 'Workspace' : 'Sign in'}
-            </button>
-          </div>
-        </header>
+              <FormaMark variant="chrome" isDark className="w-5 h-5" />
+              <span className="font-display text-sm font-medium tracking-[0.16em] text-[#F2EFE9]">
+                FORMA
+              </span>
+            </a>
 
-        {/* Continuous 2-zone stage: Editorial copy left + persistent animated 3D Folio right */}
-        <main className="relative z-10 flex-1 min-h-0 flex items-center px-5 sm:px-8 lg:px-14 py-3 sm:py-4 overflow-y-auto lg:overflow-hidden forma-scroll">
-          <div className="w-full max-w-6xl mx-auto grid lg:grid-cols-12 gap-4 sm:gap-6 lg:gap-10 items-center my-auto">
-            {/* Editorial Copy & Controls */}
-            <div ref={editorialStageRef} className="lg:col-span-5 order-2 lg:order-1 min-h-[190px] sm:min-h-[260px] flex flex-col justify-center">
-              <AnimatePresence mode="wait" custom={direction}>
-                <motion.div
-                  key={currentScreen.id}
-                  custom={direction}
-                  variants={COPY_VARIANTS}
-                  initial={reduced ? false : 'enter'}
-                  animate="center"
-                  exit={reduced ? { opacity: 0 } : 'exit'}
-                  transition={reduced ? { duration: 0.01 } : { duration: 0.36, ease: MOTION_EASE }}
-                  className="space-y-5"
+            <nav
+              aria-label="Landing sections"
+              className="hidden md:flex items-center gap-7 text-xs font-medium text-[#8A8882]"
+            >
+              {[
+                { id: 'chapters', label: 'Inside OS' },
+                { id: 'modules', label: 'Modules' },
+                { id: 'comparison', label: 'Comparison' },
+                { id: 'plans', label: 'Plans' },
+              ].map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => scrollToSection(item.id)}
+                  className="hover:text-[#F2EFE9] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  {currentScreen.id === 'cover' && (
-                    <>
-                      <p
-                        data-folio-stagger=""
-                        className={cn('font-mono text-[11px] uppercase tracking-[0.16em] tabular-nums', metaClass)}
-                      >
-                        {cohortStatusLine}
-                      </p>
-                      <h1
-                        data-folio-stagger=""
-                        className={cn(
-                          'font-display font-semibold tracking-[-0.04em] leading-[1.04] text-balance',
-                          headingClass
-                        )}
-                        style={{ fontSize: 'clamp(1.95rem, 3.7vw, 3.2rem)' }}
-                      >
-                        Stop restarting and ship daily.
-                      </h1>
-                      <p data-folio-stagger="" className={cn('text-sm sm:text-base leading-relaxed max-w-md', bodyClass)}>
-                        1 Big Move in 3 minutes. Zero-guilt recovery. Live 30-day Consistency Ratio.
-                        Built for aspiring builders and solo freelancers tired of managing Notion templates instead of finishing work.
-                      </p>
-                      <div data-folio-stagger="" className="pt-1 flex flex-wrap items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={handleNext}
-                          className={cn(
-                            'min-h-[46px] px-6 rounded-full text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap',
-                            primaryBtnClass
-                          )}
-                        >
-                          <span>Open the folio</span>
-                          <ArrowRight className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleBuildRhythm}
-                          disabled={launchingCta}
-                          className={cn(
-                            'min-h-[46px] px-5 rounded-full text-sm font-medium border transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap',
-                            secondaryBtnClass
-                          )}
-                        >
-                          Start 7-day free trial
-                        </button>
-                        {onInstantUpgrade && (
-                          <button
-                            type="button"
-                            disabled={upgradingPlanId !== null && upgradingPlanId !== undefined}
-                            onClick={() => {
-                              triggerClick();
-                              onInstantUpgrade({ planId: 'pro', interval: 'monthly' });
-                            }}
-                            className={cn(
-                              'text-xs font-mono underline underline-offset-4 cursor-pointer transition-colors disabled:opacity-60 whitespace-nowrap',
-                              metaClass,
-                              isDark ? 'hover:text-white' : 'hover:text-black'
-                            )}
-                          >
-                            {upgradingPlanId === 'pro'
-                              ? 'Opening checkout...'
-                              : `Instant Pro · $${cohort.activeProMonthlyUsd}/mo`}
-                          </button>
-                        )}
-                      </div>
-                      <p data-folio-stagger="" className={cn('font-mono text-[10px] tracking-[0.04em]', metaClass)}>
-                        7-Day Cardless Pro Trial · Zero Auto-Charges · Replaces ${OLD_STACK_TOTAL_MONTHLY_USD}/mo across Notion, Motion, TickTick &amp; CRM
-                      </p>
-                    </>
-                  )}
+                  {item.label}
+                </button>
+              ))}
+            </nav>
 
-                  {currentScreen.id === 'focus' && (
-                    <>
-                      <p data-folio-stagger="" className={cn('font-mono text-[11px] uppercase tracking-[0.18em]', metaClass)}>
-                        Aspiring builders &amp; freelancers
-                      </p>
-                      <h2
-                        data-folio-stagger=""
-                        className={cn(
-                          'font-display text-2xl sm:text-4xl font-semibold tracking-[-0.035em] leading-[1.08] text-balance',
-                          headingClass
-                        )}
-                      >
-                        What keeps pulling you off track right now?
-                      </h2>
-                      <div data-folio-stagger="" className="grid grid-cols-2 gap-2 sm:gap-2.5">
-                        {PULL_CHOICES.map((choice, idx) => {
-                          const active = choice.id === selectedPullId;
-                          return (
-                            <button
-                              key={choice.id}
-                              type="button"
-                              onClick={() => handleSelectPull(choice)}
-                              aria-pressed={active}
-                              className={cn(
-                                'rounded-xl p-3 sm:p-3.5 border text-left transition-colors cursor-pointer flex flex-col justify-between min-h-[72px] sm:min-h-[82px]',
-                                active ? choiceActiveClass : choiceIdleClass
-                              )}
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className={cn('font-mono text-[10px] tabular-nums', metaClass)}>
-                                  0{idx + 1}
-                                </span>
-                                {active && <Check className="w-3.5 h-3.5 shrink-0" style={{ color: accentHex }} />}
-                              </div>
-                              <p className="font-display text-sm font-medium tracking-[-0.015em] mt-2 leading-snug">
-                                {choice.label}
-                              </p>
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <p data-folio-stagger="" className={cn('text-xs leading-relaxed max-w-md', bodyClass)}>
-                        Built for two modes: starting your first build with steady daily execution, or running clients, cashflow &amp; life solo—without restarting every Monday.
-                      </p>
-                      <p data-folio-stagger="" className={cn('font-mono text-[11px] truncate', metaClass)}>
-                        Morning Briefing: <span className={headingClass}>{liveBriefing.bigMove}</span>
-                      </p>
-                      <div data-folio-stagger="" className="pt-1">
-                        <button
-                          type="button"
-                          onClick={handleNext}
-                          className={cn(
-                            'min-h-[46px] px-6 rounded-full text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap',
-                            primaryBtnClass
-                          )}
-                        >
-                          <span>Lift the layers</span>
-                          <ArrowRight className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </>
-                  )}
-
-                  {currentScreen.id === 'layers' && (
-                    <>
-                      <p className={cn('font-mono text-[11px] uppercase tracking-[0.18em]', metaClass)}>
-                        Connect. Execute. Evolve. · {activePull.shortLabel}
-                      </p>
-                      <h2
-                        className={cn(
-                          'font-display text-2xl sm:text-4xl font-semibold tracking-[-0.035em] leading-[1.08] text-balance',
-                          headingClass
-                        )}
-                      >
-                        {activePull.payoffTitle}
-                      </h2>
-                      <p className={cn('text-sm sm:text-base leading-relaxed max-w-md', bodyClass)}>
-                        {LAYER_META.find((l) => l.id === activeLayer)?.caption ?? activePull.subtitle}
-                      </p>
-                      {/* Clean interactive layer selector syncing directly with the 3D folio stack */}
-                      <div
-                        className={cn(
-                          'inline-flex items-center gap-1 p-1 rounded-full border',
-                          isDark ? 'border-white/12 bg-white/[0.03]' : 'border-black/12 bg-black/[0.03]'
-                        )}
-                      >
-                        {LAYER_META.map((layer) => {
-                          const active = activeLayer === layer.id;
-                          return (
-                            <button
-                              key={layer.id}
-                              type="button"
-                              onClick={() => {
-                                triggerClick();
-                                setActiveLayer(layer.id);
-                              }}
-                              className={cn(
-                                'px-4 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
-                                active
-                                  ? 'bg-accent text-accent-ink forma-cta-glow'
-                                  : isDark
-                                  ? 'text-white/65 hover:text-white'
-                                  : 'text-black/65 hover:text-black'
-                              )}
-                            >
-                              {layer.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <div className="pt-1">
-                        <button
-                          type="button"
-                          onClick={handleNext}
-                          className={cn(
-                            'min-h-[46px] px-6 rounded-full text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap',
-                            primaryBtnClass
-                          )}
-                        >
-                          <span>Set your daylight</span>
-                          <ArrowRight className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </>
-                  )}
-
-                  {currentScreen.id === 'rhythm' && (
-                    <>
-                      <p data-folio-stagger="" className={cn('font-mono text-[11px] uppercase tracking-[0.18em]', metaClass)}>
-                        One system. Zero guilt. Total control.
-                      </p>
-                      <h2
-                        data-folio-stagger=""
-                        className={cn(
-                          'font-display text-2xl sm:text-4xl font-semibold tracking-[-0.035em] leading-[1.08] text-balance',
-                          headingClass
-                        )}
-                      >
-                        When do you execute at your best?
-                      </h2>
-                      <div data-folio-stagger="" className="space-y-2">
-                        {ENERGY_CHOICES.map((choice) => {
-                          const Icon = choice.icon;
-                          const active = choice.id === selectedEnergyId;
-                          return (
-                            <button
-                              key={choice.id}
-                              type="button"
-                              onClick={() => handleSelectEnergy(choice)}
-                              aria-pressed={active}
-                              className={cn(
-                                'w-full rounded-xl px-4 py-3 border text-left transition-colors cursor-pointer flex items-center justify-between gap-3',
-                                active ? choiceActiveClass : choiceIdleClass
-                              )}
-                            >
-                              <div className="flex items-center gap-3 min-w-0">
-                                <Icon className="w-4 h-4 shrink-0" style={active ? { color: accentHex } : undefined} />
-                                <div className="min-w-0">
-                                  <p className="font-display text-sm font-medium truncate">
-                                    {choice.label}
-                                  </p>
-                                  <p className={cn('text-xs truncate', metaClass)}>
-                                    {choice.subtitle}
-                                  </p>
-                                </div>
-                              </div>
-                              <span className={cn('font-mono text-xs tabular-nums shrink-0', metaClass)}>
-                                {choice.clock}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <p data-folio-stagger="" className={cn('font-mono text-[11px] leading-relaxed', metaClass)}>
-                        Amateurs rely on motivation. Builders run on FORMA. Consistency Ratio protects long-term discipline even after an off day.
-                      </p>
-                      <div data-folio-stagger="" className="pt-1">
-                        <button
-                          type="button"
-                          onClick={handleNext}
-                          className={cn(
-                            'min-h-[46px] px-6 rounded-full text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap',
-                            primaryBtnClass
-                          )}
-                        >
-                          <span>Continue</span>
-                          <ArrowRight className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </>
-                  )}
-
-                  {currentScreen.id === 'enter' && (
-                    <>
-                      <p data-folio-stagger="" className={cn('font-mono text-[11px] uppercase tracking-[0.18em] tabular-nums', metaClass)}>
-                        {activePull.shortLabel} · {activeEnergy.label} · {cohort.isOpen ? `${cohort.remainingSeats} cohort seats left` : `Pro $${cohort.activeProMonthlyUsd}/mo`}
-                      </p>
-                      <h2
-                        data-folio-stagger=""
-                        className={cn(
-                          'font-display font-semibold tracking-[-0.04em] leading-[1.04] text-balance',
-                          headingClass
-                        )}
-                        style={{ fontSize: 'clamp(1.95rem, 3.8vw, 3.25rem)' }}
-                      >
-                        Amateurs rely on motivation. Builders run on FORMA.
-                      </h2>
-                      <p data-folio-stagger="" className={cn('text-sm sm:text-base leading-relaxed max-w-md', bodyClass)}>
-                        Replace $64/mo of fragmented apps. Free forever, $6.49/mo Pro, or $14.09/mo Operator—with Auto-Recalibrate, Focus Shield, AI Chief of Staff, and 90-day forecasts.
-                      </p>
-                      {customTaskText && (
-                        <p data-folio-stagger="" className={cn('font-mono text-[11px] truncate max-w-md', metaClass)}>
-                          First move ready: <span className={headingClass}>{customTaskText}</span>
-                        </p>
-                      )}
-                      <div data-folio-stagger="" className="pt-2 flex flex-wrap items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={handleBuildRhythm}
-                          disabled={launchingCta}
-                          className={cn(
-                            'min-h-[48px] px-7 rounded-full text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap',
-                            primaryBtnClass
-                          )}
-                        >
-                          <span>Start 7-day free trial</span>
-                          <ArrowRight className="w-4 h-4" />
-                        </button>
-                        {onInstantUpgrade && (
-                          <button
-                            type="button"
-                            disabled={upgradingPlanId !== null && upgradingPlanId !== undefined}
-                            onClick={() => {
-                              triggerClick();
-                              onInstantUpgrade({ planId: 'pro', interval: 'monthly' });
-                            }}
-                            className={cn(
-                              'min-h-[48px] px-5 rounded-full text-sm font-medium border transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap',
-                              secondaryBtnClass
-                            )}
-                          >
-                            {upgradingPlanId === 'pro'
-                              ? 'Opening checkout...'
-                              : `Instant Pro · $${cohort.activeProMonthlyUsd}/mo`}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={handleTryPreview}
-                          className={cn(
-                            'text-xs font-mono underline underline-offset-4 cursor-pointer transition-colors whitespace-nowrap',
-                            metaClass,
-                            isDark ? 'hover:text-white' : 'hover:text-black'
-                          )}
-                        >
-                          Try live preview
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            triggerClick();
-                            setPlansOpen(true);
-                          }}
-                          className={cn(
-                            'text-xs font-mono underline underline-offset-4 cursor-pointer transition-colors whitespace-nowrap',
-                            metaClass,
-                            isDark ? 'hover:text-white' : 'hover:text-black'
-                          )}
-                        >
-                          Compare Free · Pro · Operator
-                        </button>
-                      </div>
-                      <p data-folio-stagger="" className={cn('font-mono text-[10px] tracking-[0.03em]', metaClass)}>
-                        7-Day Cardless Pro Trial · Zero Auto-Charges · 30-Day Money-Back Guarantee on Annual Plans.
-                      </p>
-                    </>
-                  )}
-                </motion.div>
-              </AnimatePresence>
-            </div>
-
-            {/* Persistent Animated 3D Folio Hero Stage */}
-            <div className="lg:col-span-7 order-1 lg:order-2 flex items-center justify-center">
-              <FolioStage
-                act={act}
-                isDark={isDark}
-                pull={activePull}
-                energy={activeEnergy}
-                activeLayer={activeLayer}
-                onSelectLayer={setActiveLayer}
-                onSelectEnergyId={handleSelectEnergyId}
-                tasks={tasks}
-                onToggleTask={handleToggleTask}
-                onAddTask={handleAddTask}
-                laterItems={laterItems}
-                onPromoteLater={handlePromoteLater}
-                pointerOffset={pointerOffset}
-                onClickSound={triggerClick}
-                onAdvance={act === 0 ? handleNext : undefined}
-                proMonthlyUsd={cohort.activeProMonthlyUsd}
-              />
-            </div>
-          </div>
-        </main>
-
-        {/* Minimalist bottom navigation rail */}
-        <footer
-          className={cn(
-            'relative z-40 h-14 sm:h-16 px-4 sm:px-8 lg:px-10 pb-[env(safe-area-inset-bottom)] shrink-0 flex items-center justify-between gap-3 border-t backdrop-blur-md transition-colors duration-300',
-            railClass
-          )}
-        >
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={handleBack}
-              disabled={screenIndex === 0}
-              aria-label="Previous screen"
-              className={cn(
-                'min-h-[40px] px-2.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer',
-                isDark ? 'text-white/80 hover:text-white' : 'text-black/80 hover:text-black'
-              )}
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span className="hidden sm:inline">Back</span>
-            </button>
-
-            <div role="tablist" aria-label="Landing screens" className="flex items-center gap-1.5">
-              {SCREENS.map((screen, idx) => {
-                const active = idx === screenIndex;
-                return (
-                  <button
-                    key={screen.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    aria-label={`Screen ${screen.index}: ${screen.label}`}
-                    onClick={() => goToScreen(idx)}
-                    className="h-9 px-1 flex items-center justify-center cursor-pointer group"
-                  >
-                    <span
-                      className={cn(
-                        'block h-1.5 rounded-full transition-all duration-300 ease-out',
-                        active
-                          ? 'w-7'
-                          : isDark
-                          ? 'w-1.5 bg-white/28 group-hover:bg-white/60'
-                          : 'w-1.5 bg-black/26 group-hover:bg-black/58'
-                      )}
-                      style={active ? { backgroundColor: accentHex } : undefined}
-                    />
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={toggleSound}
-              aria-label={soundEnabled ? 'Mute ambient sound' : 'Enable ambient sound'}
-              aria-pressed={soundEnabled}
-              className={cn(
-                'h-9 w-9 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer',
-                isDark
-                  ? 'text-white/75 hover:text-white hover:bg-white/10'
-                  : 'text-black/75 hover:text-black hover:bg-black/8'
-              )}
-            >
-              {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-            </button>
-
-            {screenIndex < SCREENS.length - 1 ? (
-              <button
-                type="button"
-                onClick={handleNext}
-                className={cn(
-                  'min-h-[38px] px-4 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap',
-                  primaryBtnClass
-                )}
-              >
-                <span>Next</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            ) : (
+            <div className="shrink-0">
               <button
                 type="button"
                 onClick={handleBuildRhythm}
                 disabled={launchingCta}
-                className={cn(
-                  'min-h-[38px] px-4 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap',
-                  primaryBtnClass
-                )}
+                className="h-9 px-4 bg-[#F2EFE9] text-[#0C0C0E] hover:bg-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-60"
               >
-                <span>Enter</span>
+                <span>{isAuthenticated ? 'Open OS' : 'Start Cardless Trial'}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
-            )}
+            </div>
           </div>
-        </footer>
+        </header>
 
-        <AddToHomeScreenModal
-          open={pendingAction !== null}
-          isDark={isDark}
-          onContinue={handleCompleteInstallGuide}
-        />
+        {/* PINNED THREE.JS MACHINED CHASSIS + PIXEL-LOCKED FORMA OS SCREEN */}
+        {!webglUnavailable && (
+          <>
+            <FormaLaptop3DCanvas
+              poseRef={poseRef}
+              phase={scrollSnap.phase}
+              screenOverlayRef={screenOverlayRef}
+              reducedMotion={reduced}
+              onClosedLidClick={() => scrollToChapter(0)}
+              onContextLostFallback={() => setWebglUnavailable(true)}
+            />
+            <FormaLaptopScreenUI
+              overlayRef={screenOverlayRef}
+              activeChapterIdx={scrollSnap.chapterIndex}
+              onSelectChapter={scrollToChapter}
+              energyLevel={energyLevel}
+              onChangeEnergyLevel={setEnergyLevel}
+              selectedEnergyId={selectedEnergyId}
+              onChangeEnergyWindow={setSelectedEnergyId}
+              selectedPullId={selectedPullId}
+              onChangePullId={setSelectedPullId}
+              trackMode={trackMode}
+              onChangeTrackMode={setTrackMode}
+              customTaskText={customTaskText}
+              onChangeCustomTaskText={setCustomTaskText}
+              liveBriefing={liveBriefing}
+              shieldRunning={shieldRunning}
+              onToggleShieldRunning={() => setShieldRunning((r) => !r)}
+              onResetShield={() => {
+                setShieldRunning(false);
+                setShieldSeconds(25 * 60);
+              }}
+              shieldSeconds={shieldSeconds}
+              reducedMotion={reduced}
+              onEnterFullOs={handleTryPreview}
+              onPlayClick={triggerClick}
+            />
+          </>
+        )}
 
-        {plansOpen && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="FORMA Plans and Pricing"
-            className="fixed inset-0 z-[70] flex items-center justify-center p-4 sm:p-6 bg-black/55 backdrop-blur-sm"
-            onClick={() => setPlansOpen(false)}
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-4xl max-h-[92svh] overflow-y-auto forma-scroll rounded-[28px] border border-rule-strong bg-surface text-ink p-5 sm:p-8 shadow-2xl"
-              style={{ backgroundImage: 'var(--forma-hero-ambient)' }}
-            >
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <p className={cn('font-mono text-[11px] uppercase tracking-[0.16em] tabular-nums', metaClass)}>
-                    {cohortStatusLine}
-                  </p>
-                  <h2 className="mt-1 font-display text-2xl sm:text-3xl font-semibold tracking-tight">
-                    Four apps replaced. One calm command center.
-                  </h2>
-                  <p className={cn('mt-1.5 text-xs sm:text-sm leading-relaxed', bodyClass)}>
-                    Replace ${OLD_STACK_TOTAL_MONTHLY_USD}/mo of scattered apps for ${cohort.activeProMonthlyUsd}/mo on Pro (${cohort.activeProYearlyUsd}/yr).
-                    {cohort.isOpen
-                      ? ` Founding rate locks forever before shifting to $${cohort.postCohortProMonthlyUsd}/mo${cohortDeadlineLabel ? ` on ${cohortDeadlineLabel}` : ''}.`
-                      : ''}
-                  </p>
-                </div>
+        {/* MINIMAL LEFT CHAPTER RAIL (Desktop 1024px+ — cleanly clear of the open Three.js bezel) */}
+        <aside
+          aria-label="Workspace chapters"
+          className={cn(
+            'hidden lg:flex fixed left-8 top-1/2 -translate-y-1/2 z-30 w-[196px] flex-col gap-5 transition-opacity duration-200',
+            showChapterRail
+              ? 'opacity-100 pointer-events-auto'
+              : 'opacity-0 pointer-events-none'
+          )}
+        >
+          <div className="border-l border-white/12 pl-3.5 space-y-1">
+            {LAPTOP_OS_CHAPTERS.map((ch, idx) => {
+              const active = idx === scrollSnap.chapterIndex;
+              return (
                 <button
+                  key={ch.id}
                   type="button"
-                  onClick={() => setPlansOpen(false)}
-                  aria-label="Close plans"
+                  onClick={() => scrollToChapter(idx)}
                   className={cn(
-                    'h-9 w-9 rounded-lg border border-rule inline-flex items-center justify-center shrink-0 cursor-pointer',
-                    isDark ? 'hover:bg-white/10 text-white/80' : 'hover:bg-black/8 text-black/80'
+                    'relative w-full text-left py-1.5 text-xs transition-colors cursor-pointer flex items-center gap-2.5 whitespace-nowrap',
+                    active ? 'text-[#F2EFE9] font-medium' : 'text-[#6D6B66] hover:text-[#B5B2AB]'
                   )}
                 >
-                  <X className="w-4 h-4" />
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -left-[15px] top-1/2 -translate-y-1/2 w-[2px] h-4 bg-[#3B82F6]"
+                    />
+                  )}
+                  <span
+                    className={cn(
+                      'font-mono text-[10px] tabular-nums',
+                      active ? 'text-[#60A5FA]' : 'opacity-60'
+                    )}
+                  >
+                    {ch.index}
+                  </span>
+                  <span className="truncate">{ch.label}</span>
                 </button>
+              );
+            })}
+          </div>
+
+          <p className="text-[11px] leading-relaxed text-[#7E7C76] pl-3.5">
+            {activeChapterMeta.subtitle}
+          </p>
+        </aside>
+
+        {/* CONTINUOUS SCROLL TRACK DRIVING CLOSED LID -> BEAM WAKE -> LIFT -> 5 OS CHAPTERS */}
+        <div ref={scrollTrackRef} className="relative z-20 pointer-events-none">
+          {/* 1) HERO STAGE: Minimal typography left; closed CNC laptop on right */}
+          <section className="mx-auto max-w-7xl px-5 sm:px-8 pt-10 sm:pt-14 min-h-[100vh] grid grid-cols-1 lg:grid-cols-12 items-center">
+            <div className="lg:col-span-5 space-y-6 pointer-events-auto">
+              <p className="font-mono text-xs text-[#8A8882] tabular-nums">
+                {cohortStatusLine}
+              </p>
+
+              <h1 className="font-display text-[clamp(2.7rem,5.2vw,4.5rem)] font-medium tracking-[-0.04em] leading-[0.95] text-[#F2EFE9] text-balance">
+                Executive OS
+                <br />
+                for builders.
+              </h1>
+
+              <p className="text-base sm:text-lg text-[#9B9992] leading-relaxed max-w-md">
+                Replace Notion clutter, rigid Motion blocks, and overdue TickTick guilt with one calm execution workspace.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={handleBuildRhythm}
+                  disabled={launchingCta}
+                  className="min-h-[46px] px-6 bg-[#3B82F6] hover:bg-[#2563EB] text-white text-sm font-medium inline-flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-60 whitespace-nowrap"
+                >
+                  <span>Start 7-Day Cardless Trial</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => scrollToChapter(0)}
+                  className="min-h-[46px] px-5 border border-white/18 bg-transparent hover:border-white/40 text-[#F2EFE9] text-sm font-medium inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <span>Open Machine</span>
+                </button>
+
+                {!isAuthenticated && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerClick();
+                      onOpenAuth();
+                    }}
+                    className="text-xs font-medium text-[#8A8882] hover:text-[#F2EFE9] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap px-1"
+                  >
+                    Sign in
+                  </button>
+                )}
               </div>
 
-              {/* Interval Switcher + Legacy Stack Contrast */}
-              <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-rule bg-canvas/85 px-4 py-3 text-xs">
-                <div className="inline-grid grid-cols-2 rounded-xl border border-rule bg-surface p-1 self-start sm:self-auto shrink-0">
+              <div className="pt-6 border-t border-white/12 grid grid-cols-3 gap-6 max-w-md font-mono text-xs tabular-nums">
+                <div>
+                  <div className="text-[11px] text-[#7A7872]">Old stack</div>
+                  <div className="text-[#8A8882] line-through mt-1">
+                    ${OLD_STACK_TOTAL_MONTHLY_USD}/mo
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#7A7872]">Founding Pro</div>
+                  <div className="text-[#F2EFE9] font-medium mt-1">
+                    ${cohort.activeProMonthlyUsd}/mo
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#7A7872]">Saved weekly</div>
+                  <div className="text-[#60A5FA] font-medium mt-1">5.4 hrs</div>
+                </div>
+              </div>
+
+              {/* Clean air gap below hero CTAs on viewports < 1024px where closed laptop sits lower */}
+              <div className="h-[240px] lg:hidden" aria-hidden="true" />
+            </div>
+
+            <div className="hidden lg:block lg:col-span-7" aria-hidden="true" />
+          </section>
+
+          {/* 2) BEAM WAKE & HYDRAULIC OPENING CORRIDOR */}
+          <div className="h-[52vh]" aria-hidden="true" />
+
+          {/* 3) PINNED FULL-VIEWPORT OS STAGE (Minimal mobile chapter bar + WebGL-loss static fallback) */}
+          <section id="chapters" className="relative min-h-[260vh]">
+            {/* Slim mobile/tablet chapter strip (<15% sticky height budget) */}
+            <div
+              className={cn(
+                'lg:hidden sticky top-16 z-30 border-b border-white/10 bg-[#0C0C0E]/[0.96] transition-opacity duration-200',
+                showChapterRail
+                  ? 'opacity-100 pointer-events-auto'
+                  : 'opacity-0 pointer-events-none'
+              )}
+            >
+              <div className="px-4 h-10 flex items-center gap-1.5 overflow-x-auto forma-scroll">
+                {LAPTOP_OS_CHAPTERS.map((ch, idx) => {
+                  const active = idx === scrollSnap.chapterIndex;
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => scrollToChapter(idx)}
+                      className={cn(
+                        'px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors',
+                        active ? 'bg-[#3B82F6] text-white' : 'text-[#8A8882] hover:text-[#F2EFE9]'
+                      )}
+                    >
+                      {ch.index} · {ch.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Static Architectural Fallback Screen if WebGL context is unavailable */}
+            {webglUnavailable && (
+              <div className="mx-auto max-w-7xl px-5 sm:px-8 py-16 pointer-events-auto">
+                <FormaLaptopScreenUI
+                  staticFallback
+                  overlayRef={screenOverlayRef}
+                  activeChapterIdx={scrollSnap.chapterIndex}
+                  onSelectChapter={scrollToChapter}
+                  energyLevel={energyLevel}
+                  onChangeEnergyLevel={setEnergyLevel}
+                  selectedEnergyId={selectedEnergyId}
+                  onChangeEnergyWindow={setSelectedEnergyId}
+                  selectedPullId={selectedPullId}
+                  onChangePullId={setSelectedPullId}
+                  trackMode={trackMode}
+                  onChangeTrackMode={setTrackMode}
+                  customTaskText={customTaskText}
+                  onChangeCustomTaskText={setCustomTaskText}
+                  liveBriefing={liveBriefing}
+                  shieldRunning={shieldRunning}
+                  onToggleShieldRunning={() => setShieldRunning((r) => !r)}
+                  onResetShield={() => {
+                    setShieldRunning(false);
+                    setShieldSeconds(25 * 60);
+                  }}
+                  shieldSeconds={shieldSeconds}
+                  reducedMotion={reduced}
+                  onEnterFullOs={handleTryPreview}
+                  onPlayClick={triggerClick}
+                />
+              </div>
+            )}
+          </section>
+
+          {/* 4) CLOSING RECEDE CORRIDOR */}
+          <div className="h-[36vh]" aria-hidden="true" />
+        </div>
+
+        {/* POST-HARDWARE SECTIONS: MODULES, COMPARISON & PLANS */}
+        <section className="relative z-30 border-t border-white/10 bg-[#0C0C0E] py-20 sm:py-28">
+          <div className="mx-auto max-w-7xl px-5 sm:px-8 space-y-24">
+            {/* Modules & Stack Comparison 2-Column Balance */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-14 items-start">
+              {/* Modular Footprint */}
+              <div id="modules" className="lg:col-span-6 space-y-6">
+                <div className="space-y-3">
+                  <p className="font-mono text-xs text-[#60A5FA]">02 · Lightweight &amp; Modular</p>
+                  <h2 className="font-display text-3xl sm:text-4xl font-medium tracking-[-0.035em] text-[#F2EFE9] leading-[1.05]">
+                    Enable only what moves your week.
+                  </h2>
+                  <p className="text-sm text-[#9B9992] leading-relaxed max-w-lg">
+                    Keep your executive cockpit stripped to essentials. Toggle workspace layers below to calculate hours reclaimed weekly.
+                  </p>
+                </div>
+
+                <div className="border border-white/12 bg-[#111114] p-5 sm:p-6 space-y-4">
+                  <div className="flex items-center justify-between border-b border-white/10 pb-3 text-xs font-mono tabular-nums">
+                    <span className="text-[#8A8882]">
+                      Active OS modules ({activeModulesSummary.count}/{MODULAR_COMPONENTS.length})
+                    </span>
+                    <span className="text-[#60A5FA] font-medium">
+                      {activeModulesSummary.hoursSaved} hrs/wk reclaimed
+                    </span>
+                  </div>
+
+                  <div className="divide-y divide-white/8">
+                    {MODULAR_COMPONENTS.map((mod) => {
+                      const checked = enabledModuleIds.includes(mod.id);
+                      return (
+                        <button
+                          key={mod.id}
+                          type="button"
+                          onClick={() => {
+                            triggerClick();
+                            setEnabledModuleIds((prev) =>
+                              prev.includes(mod.id)
+                                ? prev.length > 1
+                                  ? prev.filter((id) => id !== mod.id)
+                                  : prev
+                                : [...prev, mod.id]
+                            );
+                          }}
+                          className={cn(
+                            'w-full flex items-center justify-between py-2.5 text-xs transition-colors cursor-pointer',
+                            checked ? 'text-[#F2EFE9]' : 'text-[#6A6863] hover:text-[#9B9992]'
+                          )}
+                        >
+                          <span className="inline-flex items-center gap-2.5 font-medium">
+                            <span
+                              className={cn(
+                                'w-3.5 h-3.5 border inline-flex items-center justify-center transition-colors',
+                                checked ? 'border-[#3B82F6] bg-[#3B82F6]' : 'border-white/25'
+                              )}
+                            >
+                              {checked && <Check className="w-2.5 h-2.5 text-white" />}
+                            </span>
+                            <span>{mod.label}</span>
+                          </span>
+                          <span className="font-mono text-[11px] text-[#7A7872] tabular-nums">
+                            Replaces {mod.replaces} · {mod.hoursSaved.toFixed(1)}h
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Stack Comparison Ledger */}
+              <div id="comparison" className="lg:col-span-6 space-y-6">
+                <div className="space-y-3">
+                  <p className="font-mono text-xs text-[#E5484D]">03 · Why Builders Switch</p>
+                  <h2 className="font-display text-3xl sm:text-4xl font-medium tracking-[-0.035em] text-[#F2EFE9] leading-[1.05]">
+                    Built to win on calm execution.
+                  </h2>
+                  <p className="text-sm text-[#9B9992] leading-relaxed max-w-lg">
+                    Compare FORMA directly against juggling Notion, Motion, and TickTick every week.
+                  </p>
+                </div>
+
+                <div className="border border-white/12 bg-[#111114] divide-y divide-white/10">
+                  <div className="grid grid-cols-12 items-center gap-3 px-5 py-3 text-[11px] font-mono text-[#7A7872]">
+                    <span className="col-span-4">Workflow</span>
+                    <span className="col-span-4 text-[#F2EFE9]">FORMA OS</span>
+                    <span className="col-span-4">Old 4-app stack</span>
+                  </div>
+                  {comparisonRows.map((row) => (
+                    <div
+                      key={row.capability}
+                      className="grid grid-cols-12 items-center gap-3 px-5 py-3.5 text-xs"
+                    >
+                      <span className="col-span-4 text-[#8A8882]">{row.capability}</span>
+                      <span className="col-span-4 font-medium text-[#F2EFE9] tabular-nums">
+                        {row.forma}
+                      </span>
+                      <span className="col-span-4 text-[#6A6863] line-through tabular-nums">
+                        {row.legacyStack}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Pricing Ledger */}
+            <div id="plans" className="space-y-10">
+              <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-8 border-b border-white/10">
+                <div className="space-y-2 max-w-2xl">
+                  <p className="font-mono text-xs text-[#60A5FA] tabular-nums">
+                    04 · {cohortStatusLine}
+                  </p>
+                  <h2 className="font-display text-3xl sm:text-5xl font-medium tracking-[-0.035em] text-[#F2EFE9] text-balance">
+                    Lock founding pricing forever. Start cardless today.
+                  </h2>
+                </div>
+
+                <div
+                  className="inline-grid grid-cols-2 border border-white/15 bg-[#121215] p-1 self-start shrink-0"
+                  role="tablist"
+                  aria-label="Pricing billing interval"
+                >
                   {(['monthly', 'yearly'] as const).map((opt) => {
                     const active = plansInterval === opt;
-                    const proSave = calculateYearlySavingsPercent(
-                      cohort.activeProMonthlyUsd,
-                      cohort.activeProYearlyUsd
-                    );
                     return (
                       <button
                         key={opt}
                         type="button"
+                        role="tab"
+                        aria-selected={active}
                         onClick={() => {
                           triggerClick();
                           setPlansInterval(opt);
                         }}
                         className={cn(
-                          'px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer tabular-nums',
-                          active ? 'bg-accent text-accent-ink forma-cta-glow' : 'text-ink-muted hover:text-ink'
+                          'px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums',
+                          active ? 'bg-[#3B82F6] text-white' : 'text-[#8A8882] hover:text-[#F2EFE9]'
                         )}
                       >
-                        {opt === 'monthly' ? 'Monthly' : `Annual · Save ${proSave}%`}
+                        {opt === 'monthly' ? 'Monthly' : `Annual · Save ${proSavingsPct}%`}
                       </button>
                     );
                   })}
                 </div>
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                  {OLD_STACK_COST_ITEMS.map((item) => (
-                    <span key={item.tool} className="font-mono text-[11px] line-through opacity-70 text-ink-secondary">
-                      {item.tool} ${item.monthlyUsd}
-                    </span>
-                  ))}
-                  <span
-                    className="font-mono text-[11px] font-semibold tabular-nums"
-                    style={{ color: 'var(--forma-chart-emerald)' }}
-                  >
-                    ${OLD_STACK_TOTAL_MONTHLY_USD}/mo → ${cohort.activeProMonthlyUsd}/mo
-                  </span>
-                </div>
               </div>
 
-              <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
                 {FORMA_PLANS.map((plan) => {
                   const isFree = plan.id === 'free';
                   const isPro = plan.id === 'pro';
@@ -1400,94 +894,75 @@ export function PublicLanding({
                     isFree ? 0 : plansInterval === 'yearly' ? yearlyUsd / 12 : monthlyUsd;
                   const dailyCents = Math.max(1, Math.round((effectiveMonthly / 30) * 100));
                   const dailyLabel = `$${(dailyCents / 100).toFixed(2)}/day`;
+
                   return (
                     <div
                       key={plan.id}
                       className={cn(
-                        'rounded-2xl border p-5 flex flex-col justify-between gap-4 bg-canvas/75',
-                        isPro
-                          ? 'border-[var(--forma-cobalt-border)]'
-                          : isOperator
-                          ? 'border-[var(--forma-emerald-border)]'
-                          : 'border-rule'
+                        'border p-6 sm:p-8 flex flex-col justify-between gap-6 bg-[#111114]',
+                        isPro ? 'border-[#3B82F6]' : 'border-white/12'
                       )}
-                      style={
-                        isPro
-                          ? { boxShadow: '0 0 28px -14px var(--forma-chart-cobalt-halo)' }
-                          : isOperator
-                          ? { boxShadow: '0 0 28px -14px var(--forma-chart-emerald-halo)' }
-                          : undefined
-                      }
                     >
-                      <div>
+                      <div className="space-y-4">
                         <div className="flex items-baseline justify-between gap-2">
-                          <h3 className="font-display text-lg font-semibold">{plan.name}</h3>
+                          <h3 className="font-display text-2xl font-medium text-[#F2EFE9]">
+                            FORMA {plan.name}
+                          </h3>
                           {plan.badge && (
                             <span
-                              className="font-mono text-[10px] uppercase tracking-[0.12em] font-semibold shrink-0"
-                              style={{
-                                color: isOperator
-                                  ? 'var(--forma-chart-emerald)'
-                                  : 'var(--forma-chart-cobalt)',
-                              }}
+                              className="font-mono text-[11px] font-medium"
+                              style={{ color: isPro ? '#60A5FA' : '#8A8882' }}
                             >
                               {plan.badge}
                             </span>
                           )}
                         </div>
-                        <div className="mt-2 flex items-baseline justify-between gap-2">
-                          <span
-                            className="font-display text-3xl font-semibold tabular-nums leading-none"
-                            style={
-                              isPro
-                                ? { color: 'var(--forma-chart-cobalt)' }
-                                : isOperator
-                                ? { color: 'var(--forma-chart-emerald)' }
-                                : undefined
-                            }
-                          >
-                            {isFree
-                              ? '$0'
-                              : `$${activeUsd}/${plansInterval === 'yearly' ? 'yr' : 'mo'}`}
-                          </span>
-                          {!isFree && (
-                            <span className="font-mono text-[11px] text-ink-muted tabular-nums">
-                              {dailyLabel}
+
+                        <div className="flex items-baseline justify-between gap-2 pb-4 border-b border-white/10">
+                          <div className="flex items-baseline gap-1">
+                            <span className="font-display text-4xl font-medium tabular-nums leading-none text-[#F2EFE9]">
+                              {isFree ? '$0' : `$${activeUsd}`}
                             </span>
-                          )}
+                            {!isFree && (
+                              <span className="text-xs text-[#8A8882]">
+                                /{plansInterval === 'yearly' ? 'yr' : 'mo'}
+                              </span>
+                            )}
+                          </div>
+                          <span className="font-mono text-xs text-[#8A8882] tabular-nums">
+                            {isFree ? 'Forever free' : dailyLabel}
+                          </span>
                         </div>
-                        <p className="mt-2 text-xs leading-relaxed text-ink-secondary">{plan.tagline}</p>
-                        <ul className="mt-3 space-y-1.5 pt-3 border-t border-rule">
+
+                        <p className="text-sm text-[#9B9992]">{plan.tagline}</p>
+
+                        <ul className="space-y-2.5 pt-2">
                           {plan.features.map((feat) => (
-                            <li key={feat.label} className="flex items-start gap-2 text-xs text-ink-secondary">
+                            <li
+                              key={feat.label}
+                              className="flex items-start gap-2.5 text-xs sm:text-[13px] text-[#9B9992] leading-snug"
+                            >
                               <Check
-                                className="w-3.5 h-3.5 mt-0.5 shrink-0"
-                                style={{
-                                  color: isOperator
-                                    ? 'var(--forma-chart-emerald)'
-                                    : 'var(--forma-chart-cobalt)',
-                                }}
+                                className="w-4 h-4 mt-0.5 shrink-0"
+                                style={{ color: isPro ? '#3B82F6' : '#7A7872' }}
                               />
-                              <span>{feat.label}</span>
+                              <span className={feat.highlight ? 'text-[#F2EFE9] font-medium' : undefined}>
+                                {feat.label}
+                              </span>
                             </li>
                           ))}
                         </ul>
                       </div>
 
-                      <div className="pt-2">
+                      <div className="pt-4 border-t border-white/10">
                         {isFree ? (
                           <button
                             type="button"
-                            onClick={() => {
-                              setPlansOpen(false);
-                              handleBuildRhythm();
-                            }}
-                            className={cn(
-                              'w-full min-h-[40px] px-4 rounded-xl border text-xs font-medium cursor-pointer transition-colors whitespace-nowrap',
-                              secondaryBtnClass
-                            )}
+                            onClick={handleBuildRhythm}
+                            className="w-full min-h-[42px] px-4 border border-white/18 bg-transparent text-[#F2EFE9] hover:border-white/40 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                           >
-                            Start on Free ($0)
+                            <span>Start on Free ($0)</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
                           </button>
                         ) : (
                           <button
@@ -1501,20 +976,24 @@ export function PublicLanding({
                                   interval: plansInterval,
                                 });
                               } else {
-                                setPlansOpen(false);
                                 onOpenAuth();
                               }
                             }}
                             className={cn(
-                              'w-full min-h-[40px] px-4 rounded-xl text-xs font-medium cursor-pointer transition-colors disabled:opacity-60 whitespace-nowrap',
+                              'w-full min-h-[42px] px-4 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap',
                               isPro
-                                ? 'bg-accent text-accent-ink forma-cta-glow hover:bg-accent-hover'
-                                : cn(secondaryBtnClass, 'border border-[var(--forma-emerald-border)]')
+                                ? 'bg-[#3B82F6] text-white hover:bg-[#2563EB]'
+                                : 'bg-[#F2EFE9] text-[#0C0C0E] hover:bg-white'
                             )}
                           >
-                            {upgradingPlanId === plan.id
-                              ? 'Opening checkout...'
-                              : `Choose ${plan.name} · $${activeUsd}${plansInterval === 'yearly' ? '/yr' : '/mo'}`}
+                            <span>
+                              {upgradingPlanId === plan.id
+                                ? 'Opening checkout...'
+                                : `Choose ${plan.name} · $${activeUsd}${
+                                    plansInterval === 'yearly' ? '/yr' : '/mo'
+                                  }`}
+                            </span>
+                            <ArrowRight className="w-3.5 h-3.5" />
                           </button>
                         )}
                       </div>
@@ -1523,7 +1002,166 @@ export function PublicLanding({
                 })}
               </div>
 
-              <div className="mt-4 rounded-2xl border border-rule overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs text-[#8A8882]">
+                <span className="inline-flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[#60A5FA]" />
+                  7-day cardless Pro trial · Zero auto-charges · Full JSON, CSV &amp; Markdown export anytime
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerClick();
+                    setPlansOpen(true);
+                  }}
+                  className="font-medium text-[#F2EFE9] hover:underline whitespace-nowrap cursor-pointer"
+                >
+                  Inspect capability matrix
+                </button>
+              </div>
+            </div>
+
+            {/* Final Kinetic Staggered Tile CTA */}
+            <div className="border-t border-white/12 pt-12 space-y-10">
+              <div
+                ref={ctaGridRef}
+                className="grid grid-cols-12 gap-2 opacity-45"
+                aria-hidden="true"
+              >
+                {CTA_GRID_CELLS.map((idx) => (
+                  <div
+                    key={idx}
+                    data-pg-cell=""
+                    onMouseEnter={() => triggerCtaWave(idx)}
+                    className="h-8 sm:h-10 border border-white/12 bg-white/[0.02] hover:border-[#3B82F6] transition-colors"
+                  />
+                ))}
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6">
+                <div className="space-y-3 max-w-xl">
+                  <FormaMark variant="chrome" isDark className="w-6 h-6" />
+                  <h2 className="font-display text-4xl sm:text-6xl font-medium tracking-[-0.04em] text-[#F2EFE9]">
+                    Start executing.
+                  </h2>
+                  <p className="text-sm text-[#9B9992]">
+                    Your morning briefing, 30-day continuity ledger, and client pipeline live in one calm system.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleTryPreview}
+                    className="min-h-[44px] px-5 border border-white/18 bg-transparent text-[#F2EFE9] hover:border-white/40 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
+                  >
+                    Open Live Preview
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBuildRhythm}
+                    className="min-h-[44px] px-6 bg-[#F2EFE9] text-[#0C0C0E] hover:bg-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
+                  >
+                    <span>Start 7-Day Cardless Trial</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Quiet Architectural Footer */}
+        <footer className="relative z-30 border-t border-white/10 bg-[#0C0C0E]">
+          <div className="mx-auto max-w-7xl px-5 sm:px-8 py-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[#8A8882]">
+            <div className="flex items-center gap-2.5">
+              <FormaMark variant="chrome" isDark className="w-4 h-4" />
+              <span className="font-display font-medium text-[#F2EFE9] tracking-[0.14em]">FORMA</span>
+              <span aria-hidden="true">·</span>
+              <span>Built by Amstreem</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-5">
+              <button
+                type="button"
+                onClick={toggleSound}
+                aria-label={soundEnabled ? 'Mute soundscape' : 'Enable calibration soundscape'}
+                className="inline-flex items-center gap-1.5 hover:text-[#F2EFE9] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                <span>{soundEnabled ? 'Audio On' : 'Audio Off'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleTryPreview}
+                className="hover:text-[#F2EFE9] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Preview OS
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlansOpen(true)}
+                className="hover:text-[#F2EFE9] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Capability Matrix
+              </button>
+              <button
+                type="button"
+                onClick={isAuthenticated ? onEnterWorkspace : onOpenAuth}
+                className="hover:text-[#F2EFE9] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                {isAuthenticated ? 'Workspace' : 'Sign in'}
+              </button>
+            </div>
+          </div>
+        </footer>
+
+        <AddToHomeScreenModal
+          open={pendingAction !== null}
+          isDark
+          onContinue={handleCompleteInstallGuide}
+        />
+
+        {plansOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="FORMA Plans and Pricing"
+            className="fixed inset-0 z-[70] flex items-center justify-center p-4 sm:p-6 bg-black/80"
+            onClick={() => setPlansOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-4xl max-h-[92svh] overflow-y-auto forma-scroll border border-white/15 bg-[#111114] text-[#F2EFE9] p-6 sm:p-8 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <p className="font-mono text-xs text-[#60A5FA] tabular-nums">
+                    {cohortStatusLine}
+                  </p>
+                  <h2 className="mt-1 font-display text-2xl sm:text-3xl font-medium tracking-tight">
+                    Four apps replaced. One calm command center.
+                  </h2>
+                  <p className="mt-1.5 text-xs sm:text-sm text-[#9B9992] leading-relaxed">
+                    Replace ${OLD_STACK_TOTAL_MONTHLY_USD}/mo of scattered apps for $
+                    {cohort.activeProMonthlyUsd}/mo on Pro (${cohort.activeProYearlyUsd}/yr).
+                    {cohort.isOpen
+                      ? ` Founding rate locks forever before shifting to $${cohort.postCohortProMonthlyUsd}/mo${
+                          cohortDeadlineLabel ? ` on ${cohortDeadlineLabel}` : ''
+                        }.`
+                      : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPlansOpen(false)}
+                  aria-label="Close plans"
+                  className="h-9 w-9 border border-white/15 inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-white/[0.04]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="mt-5 border border-white/12 overflow-hidden">
                 {PLAN_COMPARISON_ROWS.map((row, idx) => {
                   const tierLabel = row.includedInFree
                     ? 'Free · Pro · Operator'
@@ -1534,12 +1172,12 @@ export function PublicLanding({
                     <div
                       key={row.label}
                       className={cn(
-                        'flex items-center justify-between gap-3 px-4 py-2 text-xs',
-                        idx !== PLAN_COMPARISON_ROWS.length - 1 && 'border-b border-rule'
+                        'flex items-center justify-between gap-3 px-4 py-2.5 text-xs',
+                        idx !== PLAN_COMPARISON_ROWS.length - 1 && 'border-b border-white/10'
                       )}
                     >
-                      <span className={cn('truncate', bodyClass)}>{row.label}</span>
-                      <span className={cn('shrink-0 font-mono text-[10px] font-medium', metaClass)}>
+                      <span className="truncate text-[#C4C4CC]">{row.label}</span>
+                      <span className="shrink-0 font-mono text-[11px] font-medium text-[#8A8882]">
                         {tierLabel}
                       </span>
                     </div>
@@ -1547,18 +1185,15 @@ export function PublicLanding({
                 })}
               </div>
 
-              <div className="mt-5 pb-1 flex flex-wrap items-center justify-between gap-2.5">
-                <p className={cn('font-mono text-[11px]', metaClass)}>
+              <div className="mt-5 pb-1 flex flex-wrap items-center justify-between gap-3">
+                <p className="font-mono text-xs text-[#8A8882]">
                   7-day cardless Pro trial · Zero auto-charges · Cancel anytime · Full data export forever
                 </p>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => setPlansOpen(false)}
-                    className={cn(
-                      'min-h-[40px] px-4 rounded-xl border text-xs font-medium cursor-pointer transition-colors whitespace-nowrap',
-                      secondaryBtnClass
-                    )}
+                    className="min-h-[40px] px-4 border border-white/18 text-xs font-medium text-[#F2EFE9] cursor-pointer hover:border-white/40 transition-colors whitespace-nowrap"
                   >
                     Close
                   </button>
@@ -1572,7 +1207,7 @@ export function PublicLanding({
                         onOpenAuth();
                       }
                     }}
-                    className="min-h-[40px] px-5 rounded-xl bg-accent text-accent-ink forma-cta-glow hover:bg-accent-hover text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                    className="min-h-[40px] px-5 bg-[#3B82F6] text-white hover:bg-[#2563EB] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
                   >
                     <span>{isAuthenticated ? 'Open Workspace' : 'Start 7-Day Free Trial'}</span>
                     <ArrowRight className="w-3.5 h-3.5" />

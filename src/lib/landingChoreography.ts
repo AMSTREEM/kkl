@@ -1,4 +1,4 @@
-import { animate, stagger } from 'animejs';
+import { animate, createScope, createTimeline, onScroll, stagger, svg } from 'animejs';
 import type { LandingEnergyWindowId, LandingPullId } from './osLocalStore';
 
 export type LandingScreenId = 'cover' | 'focus' | 'layers' | 'rhythm' | 'enter';
@@ -138,6 +138,245 @@ function canAnimateDom(): boolean {
   return true;
 }
 
+export type PlaygroundPresetId = 'focus_ripple' | 'flow_wave' | 'energy_reset' | 'cohort_pulse';
+
+export interface PlaygroundPresetMeta {
+  id: PlaygroundPresetId;
+  label: string;
+  mechanism: string;
+  outcome: string;
+  metric: string;
+}
+
+export const PLAYGROUND_PRESETS: readonly PlaygroundPresetMeta[] = [
+  {
+    id: 'focus_ripple',
+    label: 'Focus Ripple',
+    mechanism: 'Concentrates energy outward from one primary priority.',
+    outcome: 'Protects a 90-minute uninterrupted build block and quiets competing noise.',
+    metric: '1 priority locked',
+  },
+  {
+    id: 'flow_wave',
+    label: 'Flow Wave',
+    mechanism: 'Synchronizes tasks, client deliverables, and recovery buffers sequentially.',
+    outcome: 'Eliminates afternoon collisions between heavy gym splits and client calls.',
+    metric: '0 overlaps',
+  },
+  {
+    id: 'energy_reset',
+    label: 'Energy Reset',
+    mechanism: 'Adapts backlog carryovers around live energy without overdue shame.',
+    outcome: 'Defers lower-leverage tasks cleanly so you finish what matters today.',
+    metric: '+5h reclaimed/wk',
+  },
+  {
+    id: 'cohort_pulse',
+    label: 'Identity Ledger',
+    mechanism: 'Measures 30-day rolling consistency rather than fragile streak counts.',
+    outcome: 'One missed day stays a single cell in a rolling 30-day momentum wave.',
+    metric: '84% 30d ratio',
+  },
+] as const;
+
+/**
+ * Orchestrates the bespoke F+A architectural vector hero stage using Anime.js v5 Timeline + SVG Drawable.
+ */
+export function runHeroEmblemTimeline(container: HTMLElement | null): {
+  replay: () => void;
+  cancel: () => void;
+} {
+  if (!container || !canAnimateDom()) {
+    return { replay: () => {}, cancel: () => {} };
+  }
+
+  let activeTimeline: ReturnType<typeof createTimeline> | null = null;
+
+  const play = () => {
+    activeTimeline?.cancel();
+    const guides = Array.from(container.querySelectorAll<SVGGeometryElement>('[data-hero-guide]'));
+    const strokes = Array.from(container.querySelectorAll<SVGGeometryElement>('[data-hero-stroke]'));
+    const nodes = Array.from(container.querySelectorAll<HTMLElement | SVGElement>('[data-hero-node]'));
+    const ticks = Array.from(container.querySelectorAll<SVGGeometryElement>('[data-hero-tick]'));
+
+    const tl = createTimeline({
+      defaults: { ease: 'outExpo' },
+    });
+
+    if (guides.length > 0) {
+      try {
+        tl.add(svg.createDrawable(guides), {
+          draw: ['0 0', '0 1'],
+          duration: 780,
+          delay: stagger(70),
+          ease: 'outQuart',
+        });
+      } catch {
+        // Ignore drawable edge cases on unmeasured SVGs
+      }
+    }
+
+    if (strokes.length > 0) {
+      try {
+        tl.add(
+          svg.createDrawable(strokes),
+          {
+            draw: ['0 0', '0 1'],
+            duration: 920,
+            delay: stagger(140),
+            ease: 'outExpo',
+          },
+          guides.length > 0 ? 180 : 0
+        );
+      } catch {
+        // Fallback opacity pop if geometry measurement fails
+      }
+    }
+
+    if (ticks.length > 0) {
+      try {
+        tl.add(
+          svg.createDrawable(ticks),
+          {
+            draw: ['0 0', '0 1'],
+            duration: 420,
+            delay: stagger(22),
+            ease: 'outQuad',
+          },
+          340
+        );
+      } catch {
+        // ignore
+      }
+    }
+
+    if (nodes.length > 0) {
+      tl.add(
+        nodes,
+        {
+          scale: [0.4, 1],
+          opacity: [0, 1],
+          duration: 540,
+          delay: stagger(90),
+          ease: 'outBack(1.4)',
+        },
+        460
+      );
+    }
+
+    activeTimeline = tl;
+  };
+
+  play();
+  return {
+    replay: play,
+    cancel: () => activeTimeline?.cancel(),
+  };
+}
+
+/**
+ * Triggers a responsive Anime.js v5 stagger ripple across the interactive playground grid.
+ */
+export function triggerPlaygroundStagger(
+  gridContainer: HTMLElement | null,
+  originIndex: number,
+  cols: number,
+  rows: number,
+  preset: PlaygroundPresetId
+): () => void {
+  if (!gridContainer || !canAnimateDom()) return () => {};
+  const cells = Array.from(gridContainer.querySelectorAll<HTMLElement>('[data-pg-cell]'));
+  if (cells.length === 0) return () => {};
+
+  const safeFrom = Math.max(0, Math.min(cells.length - 1, originIndex));
+
+  const anim =
+    preset === 'flow_wave'
+      ? animate(cells, {
+          scale: [
+            { to: 0.72, duration: 160, ease: 'outQuad' },
+            { to: 1.18, duration: 240, ease: 'outBack(1.4)' },
+            { to: 1, duration: 360, ease: 'outExpo' },
+          ],
+          opacity: [
+            { to: 1, duration: 180 },
+            { to: 0.45, duration: 420 },
+          ],
+          delay: stagger(28, { grid: [cols, rows], from: 'first', axis: 'x' }),
+        })
+      : preset === 'energy_reset'
+      ? animate(cells, {
+          scale: [
+            { to: 0.42, duration: 180, ease: 'inOutQuad' },
+            { to: 1, duration: 440, ease: 'outExpo' },
+          ],
+          opacity: [
+            { to: 0.95, duration: 200 },
+            { to: 0.38, duration: 440 },
+          ],
+          delay: stagger(32, { grid: [cols, rows], from: safeFrom, reversed: true }),
+        })
+      : preset === 'cohort_pulse'
+      ? animate(cells, {
+          scale: [
+            { to: 1.24, duration: 200, ease: 'outQuad' },
+            { to: 1, duration: 460, ease: 'outElastic(1, .6)' },
+          ],
+          opacity: [
+            { to: 1, duration: 200 },
+            { to: 0.45, duration: 480 },
+          ],
+          delay: stagger(36, { grid: [cols, rows], from: 'center' }),
+        })
+      : animate(cells, {
+          scale: [
+            { to: 1.32, duration: 180, ease: 'outQuad' },
+            { to: 0.88, duration: 180, ease: 'inOutQuad' },
+            { to: 1, duration: 320, ease: 'outExpo' },
+          ],
+          opacity: [
+            { to: 1, duration: 180 },
+            { to: 0.45, duration: 420 },
+          ],
+          delay: stagger(34, { grid: [cols, rows], from: safeFrom }),
+        });
+
+  return () => {
+    anim.cancel();
+  };
+}
+
+/**
+ * Registers Anime.js v5 onScroll viewport choreography across vertical sections.
+ */
+export function registerLandingScrollAnimations(rootEl: HTMLElement | null): () => void {
+  if (!rootEl || !canAnimateDom()) return () => {};
+
+  const scope = createScope({ root: rootEl }).add(() => {
+    const blocks = Array.from(rootEl.querySelectorAll<HTMLElement>('[data-anime-scroll]'));
+    for (const block of blocks) {
+      animate(block, {
+        opacity: [0.15, 1],
+        translateY: [22, 0],
+        duration: 580,
+        ease: 'outExpo',
+        autoplay: onScroll({
+          target: block,
+          enter: 'bottom-=6% top',
+        }),
+        onComplete: () => {
+          block.style.removeProperty('opacity');
+          block.style.removeProperty('transform');
+        },
+      });
+    }
+  });
+
+  return () => {
+    scope.revert();
+  };
+}
+
 /**
  * Quiet Anime.js v5 chapter reveal for editorial stage copy elements.
  */
@@ -170,7 +409,7 @@ export function runActStageEntrance(container: HTMLElement | null): () => void {
 }
 
 /**
- * Draws the subtle 1px drafting leader hairline on Act transitions.
+ * Draws the subtle 1px drafting leader hairline on transitions.
  */
 export function animateDraftingHairline(el: HTMLElement | null): () => void {
   if (!el || !canAnimateDom()) return () => {};
@@ -190,7 +429,7 @@ export function animateDraftingHairline(el: HTMLElement | null): () => void {
 }
 
 /**
- * Subtle tactile settle when changing interactive sheets in Act 03.
+ * Subtle tactile settle when changing interactive sheets.
  */
 export function animateFolioSheetSettle(el: HTMLElement | null): void {
   if (!el || !canAnimateDom()) return;

@@ -57,10 +57,12 @@ import {
   clearLandingCustomTask,
   clearLandingSeed,
   loadPreviewOsWorkspace,
+  readCloudSessionHint,
   readDismissedRhythmKey,
   readHandledMissedHabitIds,
   readLandingSeed,
   readMissedDismissedIso,
+  readPreviewSessionHint,
   writeDismissedRhythmKey,
   writeHandledMissedHabitIds,
   writeMissedDismissedIso,
@@ -129,7 +131,7 @@ import { ViewInlineTip } from './components/os/ViewInlineTip';
 import type { AiActionExecutionResult } from './components/os/FormaAiDrawer';
 import type { ApplyEnvironmentPatch } from './components/os/EnvironmentArchitectDialog';
 import type { QuickSetupPayload } from './components/os/OnboardingTour';
-import { BootSplashScreen, WorkspaceSkeleton } from './components/os/LoadingAndEmptyStates';
+import { BootSplashScreen } from './components/os/LoadingAndEmptyStates';
 
 const SignOutGuardDialog = lazy(() =>
   import('./components/os/OsPrimitives').then((m) => ({ default: m.SignOutGuardDialog }))
@@ -141,9 +143,14 @@ const ConfirmActionDialog = lazy(() =>
   import('./components/os/OsPrimitives').then((m) => ({ default: m.ConfirmActionDialog }))
 );
 
-const PublicLanding = lazy(() =>
-  import('./components/PublicLanding').then((m) => ({ default: m.PublicLanding }))
-);
+const loadPublicLandingModule = () =>
+  import('./components/PublicLanding').then((m) => ({ default: m.PublicLanding }));
+
+if (typeof window !== 'undefined' && !readCloudSessionHint() && !readPreviewSessionHint()) {
+  void loadPublicLandingModule();
+}
+
+const PublicLanding = lazy(loadPublicLandingModule);
 const OverviewView = lazy(() =>
   import('./components/os/OverviewView').then((m) => ({ default: m.OverviewView }))
 );
@@ -2128,7 +2135,7 @@ function FormaOrynApp() {
   return (
     <>
       {showingLanding ? (
-        <Suspense fallback={<WorkspaceSkeleton />}>
+        <Suspense fallback={<div className="min-h-screen w-full bg-[#111113]" />}>
           <PublicLanding
             isAuthenticated={Boolean(os.user)}
             isDark={isDark}
