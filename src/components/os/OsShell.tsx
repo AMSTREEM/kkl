@@ -657,7 +657,7 @@ export function OsShell({
                 {active && (
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-3 top-0 h-[1.5px] bg-ink"
+                    className="absolute inset-x-3 top-0 h-[2px] bg-accent forma-nav-glow"
                   />
                 )}
                 <span className="relative">
@@ -688,7 +688,7 @@ export function OsShell({
             {moreActive && !mobileSheetOpen && (
               <span
                 aria-hidden="true"
-                className="absolute inset-x-3 top-0 h-[1.5px] bg-ink"
+                className="absolute inset-x-3 top-0 h-[2px] bg-accent forma-nav-glow"
               />
             )}
             <span className="relative">

@@ -53,7 +53,7 @@ export function DestinationSubnav({
                   layoutId={layoutId}
                   transition={MOTION_SPRING}
                   aria-hidden="true"
-                  className="absolute inset-x-2 bottom-0 h-[1.5px] bg-ink"
+                  className="absolute inset-x-2 bottom-0 h-[2px] bg-accent forma-nav-glow"
                 />
               )}
             </button>

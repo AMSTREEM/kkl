@@ -4,14 +4,11 @@ import {
   AlertTriangle,
   ArrowRight,
   Check,
-  ChevronDown,
   CreditCard,
   ExternalLink,
   Loader2,
-  RefreshCw,
   ShieldCheck,
   Sparkles,
-  TrendingUp,
   X,
 } from 'lucide-react';
 import type { CurrencyCode } from '../../types/os';
@@ -55,39 +52,6 @@ interface ProBillingDialogProps {
   onToast: (msg: string, tone?: 'neutral' | 'positive' | 'danger') => void;
 }
 
-const SIGNATURE_TILES = [
-  {
-    id: 'recalibrate',
-    title: 'Auto-Recalibrate',
-    tier: 'Pro',
-    icon: RefreshCw,
-    preview: 'Rebuilds overdue tasks around your live energy and open calendar slots in one tap.',
-  },
-  {
-    id: 'chief',
-    title: 'AI Chief of Staff',
-    tier: 'Operator',
-    icon: Sparkles,
-    preview: 'Weekly executive brief auditing shipped output, bottlenecks, and next week’s priority.',
-  },
-  {
-    id: 'forecast',
-    title: 'Follow-Up & Forecast',
-    tier: 'Operator',
-    icon: TrendingUp,
-    preview: 'Flags overdue client touchpoints and projects 90-day net cashflow from live retainers.',
-  },
-  {
-    id: 'shield',
-    title: 'Focus Shield',
-    tier: 'Pro',
-    icon: ShieldCheck,
-    preview: 'Catches overbooking, overdue debt spikes, and heavy training collisions before burnout.',
-  },
-] as const;
-
-type SignatureTileId = (typeof SIGNATURE_TILES)[number]['id'];
-
 export function ProBillingDialog({
   open,
   onClose,
@@ -101,16 +65,16 @@ export function ProBillingDialog({
   const [interval, setInterval] = useState<BillingInterval>(
     billingStatus.planInterval === 'monthly' ? 'monthly' : 'yearly'
   );
-  const [selectedPlanId, setSelectedPlanId] = useState<BillingPlanId>(
+  const [roiPlanId, setRoiPlanId] = useState<PaidBillingPlanId>(
     billingStatus.planTier === 'operator' ? 'operator' : 'pro'
   );
   const [paymentRail, setPaymentRail] = useState<BillingPaymentRail>('stripe');
   const [replacedToolsCount, setReplacedToolsCount] = useState(4);
-  const [activeTileId, setActiveTileId] = useState<SignatureTileId>('recalibrate');
-  const [showCompare, setShowCompare] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busyTier, setBusyTier] = useState<BillingPlanId | 'portal' | null>(null);
   const [externalActionUrl, setExternalActionUrl] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const busy = busyTier !== null;
 
   useDocumentScrollLock(open);
 
@@ -129,58 +93,27 @@ export function ProBillingDialog({
   const proYearlyUsd = cohort.activeProYearlyUsd;
   const proSavingsPct = calculateYearlySavingsPercent(proMonthlyUsd, proYearlyUsd);
 
-  const activePlan = FORMA_PLANS.find((p) => p.id === selectedPlanId) ?? FORMA_PLANS[1];
-  const isPaidSelected = selectedPlanId === 'pro' || selectedPlanId === 'operator';
-  const selectedPaidTier: PaidBillingPlanId = selectedPlanId === 'operator' ? 'operator' : 'pro';
-
-  const activeMonthlyUsd =
-    selectedPlanId === 'free'
-      ? 0
-      : selectedPlanId === 'pro'
-      ? proMonthlyUsd
-      : activePlan.monthlyPriceUsd;
-  const activeYearlyUsd =
-    selectedPlanId === 'free'
-      ? 0
-      : selectedPlanId === 'pro'
-      ? proYearlyUsd
-      : activePlan.yearlyPriceUsd;
-
-  const displayAmount =
-    selectedPlanId === 'free'
-      ? '$0'
+  const operatorPlan = FORMA_PLANS.find((p) => p.id === 'operator') ?? FORMA_PLANS[2];
+  const roiMonthlyEquivalent =
+    roiPlanId === 'operator'
+      ? interval === 'yearly'
+        ? operatorPlan.yearlyPriceUsd / 12
+        : operatorPlan.monthlyPriceUsd
       : interval === 'yearly'
-      ? formatUsdAmount(activeYearlyUsd)
-      : formatUsdAmount(activeMonthlyUsd);
+      ? proYearlyUsd / 12
+      : proMonthlyUsd;
 
-  const displayMonthlyEq =
-    selectedPlanId === 'free'
-      ? 'Free forever · no card'
-      : interval === 'yearly'
-      ? `$${(activeYearlyUsd / 12).toFixed(2)}/mo billed annually`
-      : 'Cancel anytime';
-
-  const activePlanSavingsPct = calculateYearlySavingsPercent(activeMonthlyUsd, activeYearlyUsd);
-  const effectiveMonthlyForSlider =
-    selectedPlanId === 'free'
-      ? 0
-      : interval === 'yearly'
-      ? activeYearlyUsd / 12
-      : activeMonthlyUsd;
-
-  const stackSavings = calculateStackSavings(replacedToolsCount, effectiveMonthlyForSlider);
-  const legacyBarWidthPct = 100;
+  const stackSavings = calculateStackSavings(replacedToolsCount, roiMonthlyEquivalent);
   const formaBarWidthPct =
     stackSavings.legacyMonthlyUsd > 0
-      ? Math.min(100, Math.max(effectiveMonthlyForSlider > 0 ? 6 : 2, (effectiveMonthlyForSlider / stackSavings.legacyMonthlyUsd) * 100))
+      ? Math.min(
+          100,
+          Math.max(6, (roiMonthlyEquivalent / stackSavings.legacyMonthlyUsd) * 100)
+        )
       : 0;
 
-  const activeRegionalHint = isPaidSelected
-    ? formatRegionalPriceHint(currencyCode, interval, selectedPaidTier)
-    : null;
-
-  const stripePriceConfigured =
-    selectedPaidTier === 'operator'
+  const isStripePriceConfigured = (tier: PaidBillingPlanId): boolean =>
+    tier === 'operator'
       ? interval === 'yearly'
         ? Boolean(billingConfig?.operatorYearlyConfigured)
         : Boolean(billingConfig?.operatorMonthlyConfigured)
@@ -188,9 +121,9 @@ export function ProBillingDialog({
       ? Boolean(billingConfig?.yearlyConfigured)
       : Boolean(billingConfig?.monthlyConfigured);
 
-  const railConfigured =
+  const isRailConfiguredForTier = (tier: PaidBillingPlanId): boolean =>
     paymentRail === 'stripe'
-      ? Boolean(billingConfig?.stripeConfigured && stripePriceConfigured)
+      ? Boolean(billingConfig?.stripeConfigured && isStripePriceConfigured(tier))
       : paymentRail === 'paystack'
       ? Boolean(billingConfig?.paystackConfigured)
       : Boolean(billingConfig?.flutterwaveConfigured);
@@ -209,16 +142,10 @@ export function ProBillingDialog({
     aiRemaining: billingStatus.aiUsage?.remaining,
   });
 
-  const isCurrentActivePlan =
-    (selectedPlanId === 'free' && !billingStatus.isPro) ||
-    (billingStatus.isPro &&
-      billingStatus.planTier === selectedPlanId &&
-      billingStatus.planInterval === interval);
-
-  const activeTile = SIGNATURE_TILES.find((t) => t.id === activeTileId) ?? SIGNATURE_TILES[0];
-
   const claimedPct =
-    cohort.maxSeats > 0 ? Math.min(100, Math.round((cohort.claimedSeats / cohort.maxSeats) * 100)) : 0;
+    cohort.maxSeats > 0
+      ? Math.min(100, Math.round((cohort.claimedSeats / cohort.maxSeats) * 100))
+      : 0;
 
   const openCheckoutRedirect = (url: string) => {
     setExternalActionUrl(url);
@@ -233,10 +160,9 @@ export function ProBillingDialog({
     }
   };
 
-  const handleCheckout = async (tierOverride?: PaidBillingPlanId) => {
+  const handleCheckout = async (tierToPurchase: PaidBillingPlanId) => {
     if (busy) return;
-    const tierToPurchase = tierOverride ?? selectedPaidTier;
-    setSelectedPlanId(tierToPurchase);
+    setRoiPlanId(tierToPurchase);
     if (!isAuthenticated) {
       writePendingCheckoutIntent({
         planId: tierToPurchase,
@@ -248,7 +174,7 @@ export function ProBillingDialog({
       onOpenAuth();
       return;
     }
-    setBusy(true);
+    setBusyTier(tierToPurchase);
     setErrorMsg(null);
     setExternalActionUrl(null);
     try {
@@ -267,13 +193,13 @@ export function ProBillingDialog({
       setErrorMsg(msg);
       onToast(msg, 'danger');
     } finally {
-      setBusy(false);
+      setBusyTier(null);
     }
   };
 
   const handlePortal = async () => {
     if (busy) return;
-    setBusy(true);
+    setBusyTier('portal');
     setErrorMsg(null);
     setExternalActionUrl(null);
     try {
@@ -284,20 +210,12 @@ export function ProBillingDialog({
       setErrorMsg(msg);
       onToast(msg, 'danger');
     } finally {
-      setBusy(false);
+      setBusyTier(null);
     }
   };
 
-  const primaryCtaLabel = () => {
-    if (selectedPlanId === 'free') {
-      return billingStatus.isPro ? 'Manage plan' : 'Continue on Free';
-    }
-    if (isCurrentActivePlan) return 'Active plan';
-    if (!isAuthenticated) {
-      return selectedPlanId === 'operator' ? 'Start Operator' : 'Start Pro';
-    }
-    return `Upgrade to ${activePlan.name} · ${displayAmount}`;
-  };
+  const anyPaidRailUnconfigured =
+    isAuthenticated && (!isRailConfiguredForTier('pro') || !isRailConfiguredForTier('operator'));
 
   return (
     <AnimatePresence>
@@ -331,7 +249,7 @@ export function ProBillingDialog({
           </div>
 
           {/* Sticky Full-Bleed Top Bar */}
-          <header className="sticky top-0 z-30 border-b border-rule bg-canvas/75 backdrop-blur-xl">
+          <header className="sticky top-0 z-30 border-b border-rule bg-canvas/80 backdrop-blur-xl">
             <div className="mx-auto max-w-6xl px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
               <div className="flex items-center gap-2.5 min-w-0">
                 <FormaMark className="w-5 h-5 text-accent shrink-0" />
@@ -339,7 +257,7 @@ export function ProBillingDialog({
                   FORMA
                 </span>
                 <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted hidden sm:inline whitespace-nowrap">
-                  Membership
+                  · Membership
                 </span>
               </div>
 
@@ -353,8 +271,12 @@ export function ProBillingDialog({
                     onClick={handlePortal}
                     className="whitespace-nowrap shrink-0"
                   >
+                    {busyTier === 'portal' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    )}
                     Billing Portal
-                    <ExternalLink className="w-3.5 h-3.5" />
                   </Button>
                 )}
                 <button
@@ -362,7 +284,7 @@ export function ProBillingDialog({
                   onClick={onClose}
                   disabled={busy}
                   aria-label="Close membership screen"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rule bg-surface/80 px-3 text-xs font-medium text-ink-secondary hover:text-ink hover:border-rule-strong transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rule bg-surface/85 px-3 text-xs font-medium text-ink-secondary hover:text-ink hover:border-rule-strong transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   <span className="hidden sm:inline font-mono text-[10px] text-ink-muted">Esc</span>
                   <X className="w-4 h-4" />
@@ -371,37 +293,41 @@ export function ProBillingDialog({
             </div>
           </header>
 
-          {/* Full-Width Editorial Stage */}
-          <div className="relative z-10 mx-auto max-w-6xl px-5 sm:px-8 py-8 sm:py-12 pb-20 space-y-8 sm:space-y-10">
-            {/* Hero Headline + Scarcity Meter */}
+          {/* Full-Width Executive Stage */}
+          <div className="relative z-10 mx-auto max-w-6xl px-5 sm:px-8 py-8 sm:py-11 pb-20 space-y-8">
+            {/* Hero Headline + Cohort Scarcity */}
             <motion.div
-              initial={{ opacity: 0, y: 16 }}
+              initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.38, ease: MOTION_EASE }}
-              className="flex flex-col items-center text-center space-y-4 max-w-2xl mx-auto"
+              transition={{ duration: 0.36, ease: MOTION_EASE }}
+              className="flex flex-col items-center text-center space-y-3.5 max-w-2xl mx-auto"
             >
-              <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-accent">
+              <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent tabular-nums">
                 {cohort.isOpen
-                  ? `${cohort.batchLabel} · ${cohort.remainingSeats}/${cohort.maxSeats} seats left`
+                  ? `${cohort.batchLabel} · ${cohort.remainingSeats}/${cohort.maxSeats} seats left · Locks forever`
                   : `${cohort.batchLabel} closed`}
               </p>
               <h2
                 id="forma-membership-title"
-                className="font-display text-4xl sm:text-5xl lg:text-[3.4rem] font-semibold tracking-[-0.04em] text-ink leading-[1.03] text-balance"
+                className="font-display text-3xl sm:text-5xl font-semibold tracking-[-0.04em] text-ink leading-[1.04] text-balance"
               >
-                Own your day.
+                Four apps replaced. One calm command center.
               </h2>
-              <p className="text-sm sm:text-base text-ink-secondary leading-relaxed max-w-[46ch]">
-                Replace four disconnected apps with one calm operating system. Lock your founding rate forever.
+              <p className="text-sm sm:text-base text-ink-secondary leading-relaxed max-w-[50ch]">
+                Replace Notion, Motion, TickTick, and your CRM for{' '}
+                <strong className="text-ink font-semibold tabular-nums">
+                  ${proMonthlyUsd}/mo
+                </strong>
+                . Keep every note free forever if you step down.
               </p>
 
               {/* Animated Cohort Scarcity Bar */}
-              <div className="w-full max-w-md pt-1 space-y-2">
-                <div className="h-2 w-full rounded-full bg-surface-muted overflow-hidden border border-rule">
+              <div className="w-full max-w-md pt-1 space-y-1.5">
+                <div className="h-1.5 w-full rounded-full bg-surface-muted overflow-hidden border border-rule">
                   <motion.div
                     initial={{ width: 0 }}
                     animate={{ width: `${Math.max(8, claimedPct)}%` }}
-                    transition={{ duration: 0.9, delay: 0.15, ease: MOTION_EASE }}
+                    transition={{ duration: 0.85, delay: 0.12, ease: MOTION_EASE }}
                     className="h-full rounded-full forma-bar-shimmer"
                     style={{
                       background:
@@ -419,21 +345,21 @@ export function ProBillingDialog({
                   <span style={{ color: 'var(--forma-chart-emerald)' }}>
                     {lifecycle.state === 'trial_active' || lifecycle.state === 'trial_expiring'
                       ? `${billingStatus.trialDaysRemaining}d trial left`
-                      : '7-day free trial'}
+                      : '7-day cardless Pro trial'}
                   </span>
                 </div>
               </div>
             </motion.div>
 
-            {/* Centered Interval Toggle + 3-Plan Animated Switcher */}
+            {/* Billing Interval + Checkout Rail Bar */}
             <motion.div
-              initial={{ opacity: 0, y: 14 }}
+              initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.36, delay: 0.08, ease: MOTION_EASE }}
-              className="flex flex-col items-center gap-4"
+              transition={{ duration: 0.34, delay: 0.06, ease: MOTION_EASE }}
+              className="flex flex-wrap items-center justify-center gap-3 sm:gap-4"
             >
               <div
-                className="relative inline-grid grid-cols-2 rounded-xl border border-rule bg-surface/85 backdrop-blur-md p-1"
+                className="relative inline-grid grid-cols-2 rounded-xl border border-rule bg-surface/90 backdrop-blur-md p-1"
                 role="tablist"
                 aria-label="Billing interval"
               >
@@ -447,7 +373,7 @@ export function ProBillingDialog({
                       aria-selected={active}
                       onClick={() => setInterval(opt)}
                       className={cn(
-                        'relative z-10 px-4 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer',
+                        'relative z-10 px-4 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums',
                         active ? 'text-accent-ink' : 'text-ink-muted hover:text-ink'
                       )}
                     >
@@ -465,302 +391,377 @@ export function ProBillingDialog({
               </div>
 
               <div
-                className="relative grid grid-cols-3 w-full max-w-xl rounded-2xl border border-rule bg-surface/75 backdrop-blur-md p-1.5 gap-1.5"
-                role="tablist"
-                aria-label="Choose plan"
+                className="inline-flex items-center gap-1 rounded-xl border border-rule bg-surface/90 backdrop-blur-md p-1"
+                role="group"
+                aria-label="Payment method"
               >
-                {FORMA_PLANS.map((plan) => {
-                  const selected = selectedPlanId === plan.id;
-                  const priceMini =
-                    plan.id === 'free'
-                      ? '$0'
-                      : plan.id === 'pro'
-                      ? interval === 'yearly'
-                        ? formatUsdAmount(proYearlyUsd)
-                        : formatUsdAmount(proMonthlyUsd)
-                      : interval === 'yearly'
-                      ? formatUsdAmount(plan.yearlyPriceUsd)
-                      : formatUsdAmount(plan.monthlyPriceUsd);
+                {(['stripe', 'paystack', 'flutterwave'] as const).map((rail) => {
+                  const active = paymentRail === rail;
+                  const label =
+                    rail === 'stripe'
+                      ? 'Card'
+                      : rail === 'paystack'
+                      ? 'Paystack'
+                      : 'Flutterwave';
                   return (
                     <button
-                      key={plan.id}
+                      key={rail}
                       type="button"
-                      role="tab"
-                      aria-selected={selected}
                       onClick={() => {
-                        setSelectedPlanId(plan.id);
+                        setPaymentRail(rail);
                         setErrorMsg(null);
                       }}
                       className={cn(
-                        'relative z-10 flex flex-col items-center justify-center rounded-xl px-3 py-3 transition-colors cursor-pointer',
-                        selected ? 'text-ink' : 'text-ink-muted hover:text-ink'
+                        'px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5',
+                        active
+                          ? 'bg-canvas text-ink border border-rule-strong'
+                          : 'text-ink-muted hover:text-ink'
                       )}
                     >
-                      {selected && (
-                        <motion.span
-                          layoutId="membership-plan-highlight"
-                          transition={{ type: 'spring', stiffness: 440, damping: 32 }}
-                          className="absolute inset-0 -z-10 rounded-xl border border-accent/50 bg-surface"
-                          style={{
-                            boxShadow: '0 0 24px -8px var(--forma-chart-cobalt-halo)',
-                          }}
-                        />
-                      )}
-                      <span className="text-xs sm:text-sm font-semibold whitespace-nowrap">
-                        {plan.name}
-                      </span>
-                      <span
-                        className="mt-0.5 font-mono text-[11px] tabular-nums whitespace-nowrap"
-                        style={
-                          selected && plan.id !== 'free'
-                            ? {
-                                color:
-                                  plan.id === 'operator'
-                                    ? 'var(--forma-chart-emerald)'
-                                    : 'var(--forma-chart-cobalt)',
-                              }
-                            : undefined
-                        }
-                      >
-                        {priceMini}
-                        {plan.id === 'free' ? '' : interval === 'yearly' ? '/yr' : '/mo'}
-                      </span>
+                      {rail === 'stripe' && <CreditCard className="w-3.5 h-3.5 shrink-0" />}
+                      {label}
                     </button>
                   );
                 })}
               </div>
             </motion.div>
 
-            {/* 2-Column Kinetic Stage */}
+            {/* Side-by-Side 3-Plan Comparison Grid */}
             <motion.div
-              initial={{ opacity: 0, y: 18 }}
+              initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.42, delay: 0.14, ease: MOTION_EASE }}
-              className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch"
+              transition={{ duration: 0.4, delay: 0.1, ease: MOTION_EASE }}
+              className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch"
             >
-              {/* Left 7 Cols: Animated Active Plan Card w/ 1px Panning Glow Border */}
-              <div
-                className={cn(
-                  'lg:col-span-7 rounded-[24px] p-[1px] transition-all duration-300',
-                  isPaidSelected ? 'forma-glow-border' : 'bg-rule'
-                )}
-              >
-                <div className="h-full rounded-[23px] bg-surface/95 backdrop-blur-xl p-6 sm:p-8 flex flex-col justify-between gap-6">
-                  <AnimatePresence mode="wait">
-                    <motion.div
-                      key={`${selectedPlanId}-${interval}`}
-                      initial={{ opacity: 0, y: 12 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -10 }}
-                      transition={{ duration: 0.24, ease: MOTION_EASE }}
-                      className="space-y-6 flex-1 flex flex-col justify-between"
-                    >
-                      <div className="space-y-6">
-                        <div className="flex flex-wrap items-end justify-between gap-4">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2.5">
-                              <h3 className="font-display text-2xl sm:text-[1.7rem] font-semibold tracking-[-0.03em] text-ink">
-                                FORMA {activePlan.name}
-                              </h3>
-                              {activePlan.badge && (
-                                <span
-                                  className="font-mono text-[10px] uppercase tracking-[0.1em] border rounded-md px-2 py-0.5 whitespace-nowrap"
-                                  style={{
-                                    borderColor:
-                                      selectedPlanId === 'operator'
-                                        ? 'var(--forma-emerald-border)'
-                                        : 'var(--forma-cobalt-border)',
-                                    color:
-                                      selectedPlanId === 'operator'
-                                        ? 'var(--forma-chart-emerald)'
-                                        : 'var(--forma-chart-cobalt)',
-                                  }}
-                                >
-                                  {activePlan.badge}
-                                </span>
-                              )}
-                            </div>
-                            <p className="mt-1.5 text-sm text-ink-secondary max-w-[40ch]">
-                              {activePlan.tagline}
-                            </p>
-                          </div>
+              {FORMA_PLANS.map((plan) => {
+                const isFree = plan.id === 'free';
+                const isPro = plan.id === 'pro';
+                const isOperator = plan.id === 'operator';
+                const monthlyUsd = isFree
+                  ? 0
+                  : isPro
+                  ? proMonthlyUsd
+                  : plan.monthlyPriceUsd;
+                const yearlyUsd = isFree
+                  ? 0
+                  : isPro
+                  ? proYearlyUsd
+                  : plan.yearlyPriceUsd;
+                const amountUsd = interval === 'yearly' ? yearlyUsd : monthlyUsd;
+                const effectiveMonthly =
+                  isFree ? 0 : interval === 'yearly' ? yearlyUsd / 12 : monthlyUsd;
+                const dailyCents = Math.max(1, Math.round((effectiveMonthly / 30) * 100));
+                const dailyLabel = `$${(dailyCents / 100).toFixed(2)}/day`;
+                const savingsPct = calculateYearlySavingsPercent(monthlyUsd, yearlyUsd);
+                const regionalHint = !isFree
+                  ? formatRegionalPriceHint(currencyCode, interval, isOperator ? 'operator' : 'pro')
+                  : null;
 
-                          <div className="text-right shrink-0">
-                            <div className="flex items-baseline justify-end gap-1">
-                              <span
-                                className="font-display text-5xl font-semibold tracking-[-0.045em] text-ink tabular-nums leading-none"
-                                style={
-                                  selectedPlanId === 'operator'
-                                    ? { color: 'var(--forma-chart-emerald)' }
-                                    : selectedPlanId === 'pro'
-                                    ? { color: 'var(--forma-chart-cobalt)' }
-                                    : undefined
-                                }
-                              >
-                                {displayAmount}
-                              </span>
-                              {isPaidSelected && (
-                                <span className="text-xs text-ink-muted">
-                                  /{interval === 'yearly' ? 'yr' : 'mo'}
-                                </span>
-                              )}
-                            </div>
-                            <p className="mt-1.5 text-xs text-ink-muted tabular-nums">
-                              {displayMonthlyEq}
-                              {isPaidSelected && interval === 'yearly' && activePlanSavingsPct > 0
-                                ? ` · −${activePlanSavingsPct}%`
-                                : ''}
-                            </p>
-                            {activeRegionalHint && (
-                              <p className="mt-0.5 font-mono text-[10px] text-ink-muted tabular-nums">
-                                {activeRegionalHint}
-                              </p>
-                            )}
-                          </div>
-                        </div>
+                const isCurrentActive =
+                  (isFree && !billingStatus.isPro) ||
+                  (billingStatus.isPro &&
+                    billingStatus.planTier === plan.id &&
+                    billingStatus.planInterval === interval);
 
-                        <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-rule">
-                          {activePlan.features.map((feat) => (
-                            <li
-                              key={feat.label}
-                              className="flex items-start gap-2.5 text-xs sm:text-[13px] text-ink-secondary leading-snug"
+                const railReady = isFree
+                  ? true
+                  : !isAuthenticated || isRailConfiguredForTier(isOperator ? 'operator' : 'pro');
+
+                const audienceLabel = isFree
+                  ? 'Personal OS · Calm organization'
+                  : isPro
+                  ? 'Builders & focused operators'
+                  : 'Founders, freelancers & agencies';
+
+                const buttonLabel = (() => {
+                  if (isFree) {
+                    return billingStatus.isPro ? 'Manage plan' : 'Continue on Free';
+                  }
+                  if (isCurrentActive) return 'Active plan';
+                  if (!isAuthenticated) {
+                    return isOperator ? 'Start Operator' : 'Start Pro';
+                  }
+                  return `Upgrade to ${plan.name} · ${formatUsdAmount(amountUsd)}`;
+                })();
+
+                const cardInner = (
+                  <div
+                    className={cn(
+                      'h-full rounded-[23px] p-6 sm:p-7 flex flex-col justify-between gap-6 backdrop-blur-xl',
+                      isPro ? 'bg-surface' : 'bg-surface/92'
+                    )}
+                    style={
+                      isPro
+                        ? {
+                            backgroundImage:
+                              'radial-gradient(85% 90% at 90% 0%, var(--forma-chart-cobalt-soft), transparent 65%)',
+                          }
+                        : isOperator
+                        ? {
+                            backgroundImage:
+                              'radial-gradient(85% 90% at 90% 0%, var(--forma-chart-emerald-soft), transparent 65%)',
+                          }
+                        : undefined
+                    }
+                  >
+                    <div className="space-y-5">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
+                            {audienceLabel}
+                          </span>
+                          {plan.badge && (
+                            <span
+                              className="font-mono text-[10px] uppercase tracking-[0.14em] font-semibold whitespace-nowrap shrink-0"
+                              style={{
+                                color: isOperator
+                                  ? 'var(--forma-chart-emerald)'
+                                  : 'var(--forma-chart-cobalt)',
+                              }}
                             >
-                              <Check
-                                className="w-4 h-4 mt-0.5 shrink-0"
-                                style={{
-                                  color: feat.highlight
-                                    ? 'var(--forma-chart-emerald)'
-                                    : 'var(--forma-chart-cobalt)',
-                                }}
-                              />
-                              <span className={feat.highlight ? 'text-ink font-medium' : undefined}>
-                                {feat.label}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-
-                      <div className="space-y-3 pt-4 border-t border-rule">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                          {isPaidSelected ? (
-                            <div
-                              className="inline-flex items-center gap-1 rounded-lg border border-rule bg-surface-muted/50 p-0.5 self-start"
-                              role="group"
-                              aria-label="Payment method"
-                            >
-                              {(['stripe', 'paystack', 'flutterwave'] as const).map((rail) => {
-                                const active = paymentRail === rail;
-                                const label =
-                                  rail === 'stripe'
-                                    ? 'Card'
-                                    : rail === 'paystack'
-                                    ? 'Paystack'
-                                    : 'Flutterwave';
-                                return (
-                                  <button
-                                    key={rail}
-                                    type="button"
-                                    onClick={() => setPaymentRail(rail)}
-                                    className={cn(
-                                      'px-2.5 py-1.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer',
-                                      active
-                                        ? 'bg-surface text-ink border border-rule-strong'
-                                        : 'text-ink-muted hover:text-ink'
-                                    )}
-                                  >
-                                    {rail === 'stripe' && (
-                                      <CreditCard className="w-3 h-3 inline mr-1 -mt-0.5" />
-                                    )}
-                                    {label}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          ) : (
-                            <span className="text-xs text-ink-muted">
-                              Zero lock-in · Export anytime
+                              {plan.badge}
                             </span>
                           )}
+                        </div>
+                        <h3 className="font-display text-2xl font-semibold tracking-[-0.03em] text-ink">
+                          FORMA {plan.name}
+                        </h3>
+                        <p className="text-xs sm:text-[13px] text-ink-secondary leading-snug">
+                          {plan.tagline}
+                        </p>
+                      </div>
 
-                          <Button
-                            type="button"
-                            variant={isPaidSelected ? 'default' : 'secondary'}
-                            size="lg"
-                            disabled={
-                              busy ||
-                              isCurrentActivePlan ||
-                              (isPaidSelected && isAuthenticated && !railConfigured)
-                            }
-                            onClick={() => {
-                              if (!isPaidSelected) {
-                                if (billingStatus.isPro) {
-                                  void handlePortal();
-                                } else {
-                                  onClose();
-                                }
-                                return;
+                      {/* Price Display with Daily Cost Anchor */}
+                      <div className="pt-4 border-t border-rule">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <div className="flex items-baseline gap-1.5">
+                            <span
+                              className="font-display text-4xl sm:text-[2.6rem] font-semibold tracking-[-0.045em] tabular-nums leading-none"
+                              style={
+                                isOperator
+                                  ? { color: 'var(--forma-chart-emerald)' }
+                                  : isPro
+                                  ? { color: 'var(--forma-chart-cobalt)' }
+                                  : undefined
                               }
-                              void handleCheckout(selectedPaidTier);
-                            }}
-                            className={cn(
-                              'whitespace-nowrap shrink-0',
-                              isPaidSelected && !isCurrentActivePlan && 'forma-cta-glow'
+                            >
+                              {isFree ? '$0' : formatUsdAmount(amountUsd)}
+                            </span>
+                            {!isFree && (
+                              <span className="text-xs text-ink-muted">
+                                /{interval === 'yearly' ? 'yr' : 'mo'}
+                              </span>
                             )}
-                          >
-                            {busy && <Loader2 className="w-4 h-4 animate-spin" />}
-                            {primaryCtaLabel()}
-                            {!busy && !isCurrentActivePlan && <ArrowRight className="w-4 h-4" />}
-                          </Button>
+                          </div>
+                          {!isFree ? (
+                            <span className="font-mono text-[11px] font-medium text-ink-secondary tabular-nums whitespace-nowrap">
+                              {dailyLabel}
+                            </span>
+                          ) : (
+                            <span className="font-mono text-[11px] text-ink-muted whitespace-nowrap">
+                              No card needed
+                            </span>
+                          )}
                         </div>
 
-                        {isPaidSelected && isAuthenticated && !railConfigured && (
-                          <p className="text-[11px] text-ink-muted">
-                            Selected checkout rail is not configured on this server yet. Switch rail or contact support.
+                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-ink-muted tabular-nums">
+                          <span>
+                            {isFree
+                              ? `${plan.monthlyAiRuns} AI runs/mo · Forever free`
+                              : interval === 'yearly'
+                              ? `$${effectiveMonthly.toFixed(2)}/mo · save ${savingsPct}%`
+                              : `${plan.monthlyAiRuns.toLocaleString()} AI runs/mo · cancel anytime`}
+                          </span>
+                          {isPro && cohort.isOpen && (
+                            <span className="line-through opacity-75">
+                              ${interval === 'yearly' ? '109/yr' : `${cohort.postCohortProMonthlyUsd}/mo`}
+                            </span>
+                          )}
+                        </div>
+
+                        {regionalHint && (
+                          <p className="mt-1 font-mono text-[10px] text-ink-muted tabular-nums">
+                            {regionalHint}
                           </p>
                         )}
-
-                        {errorMsg && (
-                          <div className="flex items-start gap-2 rounded-lg border border-danger/40 bg-surface-muted/60 px-3 py-2 text-xs text-ink">
-                            <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-danger" />
-                            <span>{errorMsg}</span>
-                          </div>
-                        )}
-
-                        {externalActionUrl && (
-                          <div className="flex items-center justify-between gap-2 rounded-lg border border-rule bg-surface-muted/40 px-3 py-2 text-xs">
-                            <span className="text-ink-secondary">Checkout opened in a new window.</span>
-                            <a
-                              href={externalActionUrl}
-                              target="_top"
-                              rel="noreferrer"
-                              className="font-medium text-accent underline underline-offset-2 whitespace-nowrap shrink-0"
-                            >
-                              Open link
-                            </a>
-                          </div>
-                        )}
                       </div>
-                    </motion.div>
-                  </AnimatePresence>
-                </div>
-              </div>
 
-              {/* Right 5 Cols: Live Interactive Stack Savings Visualizer */}
-              <div className="lg:col-span-5 rounded-[24px] border border-rule bg-surface/90 backdrop-blur-xl p-6 sm:p-8 flex flex-col justify-between gap-6">
-                <div className="space-y-2">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
-                    Stack Contrast
+                      {/* Concrete Feature List */}
+                      <ul className="space-y-2.5 pt-4 border-t border-rule">
+                        {plan.features.map((feat) => (
+                          <li
+                            key={feat.label}
+                            className="flex items-start gap-2.5 text-xs sm:text-[13px] text-ink-secondary leading-snug"
+                          >
+                            <Check
+                              className="w-4 h-4 mt-0.5 shrink-0"
+                              style={{
+                                color: isOperator
+                                  ? 'var(--forma-chart-emerald)'
+                                  : isPro
+                                  ? 'var(--forma-chart-cobalt)'
+                                  : 'var(--forma-ink-muted)',
+                              }}
+                            />
+                            <span className={feat.highlight ? 'text-ink font-medium' : undefined}>
+                              {feat.label}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    {/* Direct 1-Click Action Inside Card */}
+                    <div className="pt-4 border-t border-rule">
+                      <Button
+                        type="button"
+                        variant={isPro ? 'default' : isOperator ? 'outline' : 'secondary'}
+                        size="lg"
+                        disabled={busy || isCurrentActive || !railReady}
+                        onClick={() => {
+                          if (isFree) {
+                            if (billingStatus.isPro) {
+                              void handlePortal();
+                            } else {
+                              onClose();
+                            }
+                            return;
+                          }
+                          void handleCheckout(isOperator ? 'operator' : 'pro');
+                        }}
+                        className={cn(
+                          'w-full justify-center whitespace-nowrap',
+                          isPro && !isCurrentActive && 'forma-cta-glow',
+                          isOperator &&
+                            !isCurrentActive &&
+                            'border-[var(--forma-emerald-border)] text-ink hover:bg-[var(--forma-chart-emerald-soft)]'
+                        )}
+                      >
+                        {busyTier === plan.id && <Loader2 className="w-4 h-4 animate-spin" />}
+                        <span>{buttonLabel}</span>
+                        {busyTier !== plan.id && !isCurrentActive && (
+                          <ArrowRight className="w-4 h-4" />
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                );
+
+                if (isPro) {
+                  return (
+                    <div
+                      key={plan.id}
+                      className="rounded-[24px] p-[1.5px] forma-glow-border"
+                      style={{
+                        boxShadow: '0 22px 54px -26px var(--forma-chart-cobalt-halo)',
+                      }}
+                    >
+                      {cardInner}
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={plan.id}
+                    className={cn(
+                      'rounded-[24px] border overflow-hidden',
+                      isOperator
+                        ? 'border-[var(--forma-emerald-border)]'
+                        : 'border-rule'
+                    )}
+                    style={
+                      isOperator
+                        ? { boxShadow: '0 18px 46px -28px var(--forma-chart-emerald-halo)' }
+                        : undefined
+                    }
+                  >
+                    {cardInner}
+                  </div>
+                );
+              })}
+            </motion.div>
+
+            {/* Checkout Feedback Notices (only shown when relevant) */}
+            {(errorMsg || externalActionUrl || anyPaidRailUnconfigured) && (
+              <div className="space-y-2.5 max-w-3xl mx-auto">
+                {anyPaidRailUnconfigured && (
+                  <p className="text-center text-xs text-ink-muted">
+                    One or more tiers on this payment rail are not configured yet on this server. Try Card, Paystack, or Flutterwave above.
                   </p>
+                )}
+                {errorMsg && (
+                  <div className="flex items-start gap-2 rounded-xl border border-danger/40 bg-surface px-4 py-2.5 text-xs text-ink">
+                    <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-danger" />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
+                {externalActionUrl && (
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-rule bg-surface px-4 py-2.5 text-xs">
+                    <span className="text-ink-secondary">Checkout opened in a new window.</span>
+                    <a
+                      href={externalActionUrl}
+                      target="_top"
+                      rel="noreferrer"
+                      className="font-medium text-accent underline underline-offset-2 whitespace-nowrap shrink-0"
+                    >
+                      Open checkout link
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Zero-Risk Trust Strip */}
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 py-2 border-y border-rule text-[11px] font-mono text-ink-muted text-center">
+              <span className="inline-flex items-center gap-1.5 text-ink-secondary">
+                <ShieldCheck className="w-3.5 h-3.5 text-accent shrink-0" />
+                7-day cardless Pro trial
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>Founding rate locked forever</span>
+              <span aria-hidden="true">·</span>
+              <span>Cancel in 1 click</span>
+              <span aria-hidden="true">·</span>
+              <span>Full JSON, CSV &amp; Markdown export anytime</span>
+            </div>
+
+            {/* Bottom Executive Justification: Stack ROI Calculator + Concise Capability Matrix */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+              {/* Left 5 Cols: Interactive Stack Contrast & ROI */}
+              <div className="lg:col-span-5 rounded-2xl border border-rule bg-surface/92 backdrop-blur-xl p-6 flex flex-col justify-between gap-5">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
+                      Before vs. After FORMA
+                    </p>
+                    <div className="inline-flex items-center gap-1 text-[11px] font-mono">
+                      {(['pro', 'operator'] as const).map((tier) => (
+                        <button
+                          key={tier}
+                          type="button"
+                          onClick={() => setRoiPlanId(tier)}
+                          className={cn(
+                            'px-2 py-0.5 rounded-md border capitalize cursor-pointer transition-colors',
+                            roiPlanId === tier
+                              ? 'border-[var(--forma-cobalt-border)] bg-[var(--forma-chart-cobalt-soft)] text-ink'
+                              : 'border-transparent text-ink-muted hover:text-ink'
+                          )}
+                        >
+                          {tier}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <div className="flex items-baseline justify-between gap-3">
                     <h3 className="font-display text-lg font-semibold tracking-[-0.02em] text-ink">
-                      Replacing {stackSavings.replacedCount} of {OLD_STACK_COST_ITEMS.length} tools
+                      Replacing {stackSavings.replacedCount} of {OLD_STACK_COST_ITEMS.length} apps
                     </h3>
                     <motion.span
-                      key={`${stackSavings.yearlySavingsUsd}-${selectedPlanId}-${interval}`}
-                      initial={{ opacity: 0.4, y: 6 }}
+                      key={`${stackSavings.yearlySavingsUsd}-${roiPlanId}-${interval}`}
+                      initial={{ opacity: 0.4, y: 4 }}
                       animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.22 }}
+                      transition={{ duration: 0.2 }}
                       className="font-display text-2xl font-semibold tracking-[-0.03em] tabular-nums whitespace-nowrap"
                       style={{ color: 'var(--forma-chart-emerald)' }}
                     >
@@ -769,43 +770,43 @@ export function ProBillingDialog({
                   </div>
                 </div>
 
-                {/* Animated Comparison Bars */}
-                <div className="space-y-4">
-                  <div className="space-y-1.5">
+                <div className="space-y-3.5">
+                  <div className="space-y-1">
                     <div className="flex items-center justify-between text-xs tabular-nums">
-                      <span className="text-ink-muted">Fragmented stack</span>
+                      <span className="text-ink-muted">Legacy 4-app stack</span>
                       <span className="font-mono font-semibold text-ink-secondary">
                         ${stackSavings.legacyMonthlyUsd}/mo
                       </span>
                     </div>
-                    <div className="h-3 w-full rounded-full bg-surface-muted overflow-hidden">
-                      <motion.div
-                        animate={{ width: `${legacyBarWidthPct}%` }}
-                        transition={{ duration: 0.35, ease: MOTION_EASE }}
-                        className="h-full rounded-full"
+                    <div className="h-2.5 w-full rounded-full bg-surface-muted overflow-hidden">
+                      <div
+                        className="h-full w-full rounded-full"
                         style={{
-                          background: 'color-mix(in srgb, var(--forma-chart-rose) 62%, var(--forma-surface-muted))',
+                          background:
+                            'color-mix(in srgb, var(--forma-chart-rose) 62%, var(--forma-surface-muted))',
                         }}
                       />
                     </div>
                   </div>
 
-                  <div className="space-y-1.5">
+                  <div className="space-y-1">
                     <div className="flex items-center justify-between text-xs tabular-nums">
-                      <span className="font-medium text-ink">FORMA {activePlan.name}</span>
+                      <span className="font-medium text-ink">
+                        FORMA {roiPlanId === 'operator' ? 'Operator' : 'Pro'}
+                      </span>
                       <span
                         className="font-mono font-semibold"
                         style={{
                           color:
-                            selectedPlanId === 'operator'
+                            roiPlanId === 'operator'
                               ? 'var(--forma-chart-emerald)'
                               : 'var(--forma-chart-cobalt)',
                         }}
                       >
-                        ${effectiveMonthlyForSlider.toFixed(2).replace(/\.00$/, '')}/mo
+                        ${roiMonthlyEquivalent.toFixed(2)}/mo
                       </span>
                     </div>
-                    <div className="h-3 w-full rounded-full bg-surface-muted overflow-hidden">
+                    <div className="h-2.5 w-full rounded-full bg-surface-muted overflow-hidden">
                       <motion.div
                         animate={{ width: `${formaBarWidthPct}%` }}
                         transition={{ type: 'spring', stiffness: 260, damping: 28 }}
@@ -813,18 +814,19 @@ export function ProBillingDialog({
                         style={{
                           background:
                             'linear-gradient(90deg, var(--forma-chart-cobalt) 0%, var(--forma-chart-emerald) 100%)',
-                          boxShadow: '0 0 14px var(--forma-chart-cobalt-halo)',
+                          boxShadow: '0 0 12px var(--forma-chart-cobalt-halo)',
                         }}
                       />
                     </div>
                   </div>
                 </div>
 
-                {/* Live Tool Slider */}
-                <div className="space-y-3 pt-2 border-t border-rule">
+                <div className="space-y-2.5 pt-3 border-t border-rule">
                   <div className="flex items-center justify-between text-[11px] font-mono text-ink-muted tabular-nums">
-                    <span>Drag tools replaced</span>
-                    <span>{replacedToolsCount} / {OLD_STACK_COST_ITEMS.length}</span>
+                    <span>Tools replaced</span>
+                    <span>
+                      {replacedToolsCount} / {OLD_STACK_COST_ITEMS.length}
+                    </span>
                   </div>
                   <input
                     type="range"
@@ -836,17 +838,15 @@ export function ProBillingDialog({
                     aria-label="Number of productivity apps replaced by FORMA"
                     className="w-full accent-[var(--forma-chart-cobalt)] cursor-pointer h-2"
                   />
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums">
                     {OLD_STACK_COST_ITEMS.map((item, idx) => {
                       const included = idx < replacedToolsCount;
                       return (
                         <span
                           key={item.tool}
                           className={cn(
-                            'font-mono text-[10px] px-2 py-1 rounded-md border tabular-nums transition-all duration-200 whitespace-nowrap',
-                            included
-                              ? 'border-[var(--forma-cobalt-border)] bg-[var(--forma-chart-cobalt-soft)] text-ink'
-                              : 'border-rule bg-surface-muted/35 text-ink-muted opacity-55'
+                            'transition-opacity',
+                            included ? 'text-ink-secondary line-through' : 'text-ink-muted opacity-40'
                           )}
                         >
                           {item.tool} ${item.monthlyUsd}
@@ -856,157 +856,68 @@ export function ProBillingDialog({
                   </div>
                 </div>
               </div>
-            </motion.div>
 
-            {/* 4 Signature Feature Micro-Tiles */}
-            <motion.div
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.4, delay: 0.2, ease: MOTION_EASE }}
-              className="space-y-3"
-            >
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                {SIGNATURE_TILES.map((tile) => {
-                  const Icon = tile.icon;
-                  const active = tile.id === activeTileId;
-                  return (
-                    <button
-                      key={tile.id}
-                      type="button"
-                      onClick={() => setActiveTileId(tile.id)}
-                      className={cn(
-                        'relative flex flex-col items-start gap-2 rounded-2xl border p-4 text-left transition-colors cursor-pointer overflow-hidden',
-                        active
-                          ? 'border-[var(--forma-cobalt-border)] bg-surface text-ink'
-                          : 'border-rule bg-surface/65 text-ink-muted hover:text-ink hover:bg-surface'
-                      )}
-                      style={
-                        active
-                          ? { boxShadow: '0 0 22px -12px var(--forma-chart-cobalt-halo)' }
-                          : undefined
-                      }
+              {/* Right 7 Cols: Concise Always-Visible Capability Matrix */}
+              <div className="lg:col-span-7 rounded-2xl border border-rule bg-surface/92 backdrop-blur-xl p-6 flex flex-col justify-between gap-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
+                      Plan Matrix
+                    </p>
+                    <h3 className="mt-0.5 font-display text-lg font-semibold tracking-[-0.02em] text-ink">
+                      What unlocks at each tier
+                    </h3>
+                  </div>
+                  <span className="inline-flex items-center gap-1 font-mono text-[11px] text-accent">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    12 → 250 → 1,000 AI runs/mo
+                  </span>
+                </div>
+
+                <div className="divide-y divide-rule text-xs">
+                  <div className="grid grid-cols-[1fr_48px_48px_64px] pb-2 font-mono text-[10px] uppercase tracking-[0.08em] text-ink-muted">
+                    <span>Capability</span>
+                    <span className="text-center">Free</span>
+                    <span className="text-center">Pro</span>
+                    <span className="text-center">Operator</span>
+                  </div>
+                  {PLAN_COMPARISON_ROWS.map((row) => (
+                    <div
+                      key={row.label}
+                      className="grid grid-cols-[1fr_48px_48px_64px] items-center py-2.5 gap-2"
                     >
-                      {active && (
-                        <motion.span
-                          layoutId="membership-tile-glow"
-                          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                          aria-hidden="true"
-                          className="absolute inset-x-0 top-0 h-[2px]"
-                          style={{
-                            background:
-                              'linear-gradient(90deg, var(--forma-chart-cobalt), var(--forma-chart-emerald))',
-                          }}
-                        />
-                      )}
-                      <div className="flex w-full items-center justify-between gap-2">
-                        <Icon
-                          className="w-4 h-4 shrink-0"
-                          style={
-                            active
-                              ? {
-                                  color:
-                                    tile.tier === 'Operator'
-                                      ? 'var(--forma-chart-emerald)'
-                                      : 'var(--forma-chart-cobalt)',
-                                }
-                              : undefined
-                          }
-                        />
-                        <span className="font-mono text-[9px] uppercase tracking-[0.1em] opacity-80">
-                          {tile.tier}
-                        </span>
-                      </div>
-                      <span className="text-xs font-semibold leading-tight">{tile.title}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="rounded-xl border border-rule bg-surface/75 backdrop-blur-md px-4 py-3">
-                <AnimatePresence mode="wait">
-                  <motion.p
-                    key={activeTile.id}
-                    initial={{ opacity: 0, y: 5 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -5 }}
-                    transition={{ duration: 0.18 }}
-                    className="text-xs sm:text-sm text-ink-secondary text-center"
-                  >
-                    <span className="font-medium text-ink">{activeTile.title}:</span>{' '}
-                    {activeTile.preview}
-                  </motion.p>
-                </AnimatePresence>
-              </div>
-            </motion.div>
-
-            {/* Collapsed Full Feature Comparison Drawer */}
-            <div className="rounded-2xl border border-rule bg-surface/80 backdrop-blur-md px-5 sm:px-6 py-3">
-              <button
-                type="button"
-                onClick={() => setShowCompare((v) => !v)}
-                className="flex w-full items-center justify-between gap-2 text-xs sm:text-sm font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer py-1.5"
-              >
-                <span>Compare all features</span>
-                <ChevronDown
-                  className={cn('w-4 h-4 transition-transform duration-200', showCompare && 'rotate-180')}
-                />
-              </button>
-
-              <AnimatePresence initial={false}>
-                {showCompare && (
-                  <motion.div
-                    initial={{ opacity: 0, height: 0 }}
-                    animate={{ opacity: 1, height: 'auto' }}
-                    exit={{ opacity: 0, height: 0 }}
-                    transition={{ duration: 0.24, ease: MOTION_EASE }}
-                    className="overflow-hidden"
-                  >
-                    <div className="pt-3 pb-2 divide-y divide-rule text-xs sm:text-[13px]">
-                      <div className="grid grid-cols-[1fr_50px_50px_68px] pb-2 font-mono text-[10px] uppercase tracking-[0.08em] text-ink-muted">
-                        <span>Capability</span>
-                        <span className="text-center">Free</span>
-                        <span className="text-center">Pro</span>
-                        <span className="text-center">Operator</span>
-                      </div>
-                      {PLAN_COMPARISON_ROWS.map((row) => (
-                        <div
-                          key={row.label}
-                          className="grid grid-cols-[1fr_50px_50px_68px] items-center py-2.5 gap-2"
-                        >
-                          <span className="text-ink-secondary leading-snug">{row.label}</span>
-                          <span className="flex justify-center">
-                            {row.includedInFree ? (
-                              <Check className="w-3.5 h-3.5 text-ink" />
-                            ) : (
-                              <span className="text-ink-muted/40">—</span>
-                            )}
-                          </span>
-                          <span className="flex justify-center">
-                            {row.includedInPro ? (
-                              <Check
-                                className="w-3.5 h-3.5"
-                                style={{ color: 'var(--forma-chart-cobalt)' }}
-                              />
-                            ) : (
-                              <span className="text-ink-muted/40">—</span>
-                            )}
-                          </span>
-                          <span className="flex justify-center">
-                            {row.includedInOperator ? (
-                              <Check
-                                className="w-3.5 h-3.5"
-                                style={{ color: 'var(--forma-chart-emerald)' }}
-                              />
-                            ) : (
-                              <span className="text-ink-muted/40">—</span>
-                            )}
-                          </span>
-                        </div>
-                      ))}
+                      <span className="text-ink-secondary leading-snug">{row.label}</span>
+                      <span className="flex justify-center">
+                        {row.includedInFree ? (
+                          <Check className="w-3.5 h-3.5 text-ink" />
+                        ) : (
+                          <span className="text-ink-muted/40">—</span>
+                        )}
+                      </span>
+                      <span className="flex justify-center">
+                        {row.includedInPro ? (
+                          <Check
+                            className="w-3.5 h-3.5"
+                            style={{ color: 'var(--forma-chart-cobalt)' }}
+                          />
+                        ) : (
+                          <span className="text-ink-muted/40">—</span>
+                        )}
+                      </span>
+                      <span className="flex justify-center">
+                        {row.includedInOperator ? (
+                          <Check
+                            className="w-3.5 h-3.5"
+                            style={{ color: 'var(--forma-chart-emerald)' }}
+                          />
+                        ) : (
+                          <span className="text-ink-muted/40">—</span>
+                        )}
+                      </span>
                     </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
         </motion.div>

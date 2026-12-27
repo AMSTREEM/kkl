@@ -50,7 +50,7 @@ const TOOLTIP_STYLE = {
 };
 
 const SELECT_CLS =
-  'h-10 rounded-full border border-input bg-surface px-3.5 text-xs text-ink focus:outline-none focus:ring-2 focus:ring-ring';
+  'h-10 rounded-xl border border-input bg-surface px-3.5 text-xs text-ink focus:outline-none focus:ring-2 focus:ring-ring';
 
 const CHART_FILLS = ['var(--forma-chart-1)', 'var(--forma-chart-2)', 'var(--forma-chart-3)', 'var(--forma-chart-4)'];
 
@@ -189,7 +189,7 @@ export function AcademicsView({
               variant="outline"
               size="sm"
               onClick={() => setSimOpen((v) => !v)}
-              className="rounded-full"
+              className="rounded-xl"
             >
               {simOpen ? 'Hide simulator' : 'Simulate grade'}
               {simOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -289,9 +289,9 @@ export function AcademicsView({
                         gradePoints: Math.max(0, Math.min(maxGrade, Number(e.target.value) || 0)),
                       })
                     }
-                    className="w-16 h-8 rounded-full border border-rule bg-canvas px-2.5 text-center font-mono text-xs text-ink"
+                    className="w-16 h-8 rounded-lg border border-rule bg-canvas px-2 text-center font-mono text-xs text-ink tabular-nums"
                   />
-                  <span className="px-2.5 py-1 rounded-full bg-surface-muted font-mono text-xs font-medium text-ink">
+                  <span className="font-mono text-xs font-semibold text-ink px-1.5 tabular-nums">
                     {c.letterGrade}
                   </span>
                   <Button
@@ -399,7 +399,16 @@ export function AgencyView({
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
 
+  const todayIso = toLocalIsoDate();
   const metrics = useMemo(() => calculateAgencyMetrics(clients), [clients]);
+  const overdueFollowUps = useMemo(
+    () =>
+      clients.filter(
+        (c) => c.stage !== 'completed' && Boolean(c.nextActionDate) && c.nextActionDate <= todayIso
+      ).length,
+    [clients, todayIso]
+  );
+  const projectedQuarterlyRetainers = metrics.monthlyRecurringRevenue * 3;
   const stageChart = useMemo(
     () =>
       STAGES.map((st) => ({
@@ -456,22 +465,40 @@ export function AgencyView({
       />
 
       <div data-tour="module-agency" className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <SpotlightCard inverted className="p-6">
-          <p className="font-mono text-[10px] uppercase text-invert-muted">Monthly Recurring</p>
-          <p className="mt-2 font-display text-4xl font-semibold text-invert-ink tabular-nums">
+        <SpotlightCard
+          className="p-6 forma-sanctuary-hero border-[var(--forma-cobalt-border)] shadow-[0_14px_36px_-22px_var(--forma-chart-cobalt-halo)]"
+        >
+          <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+            Monthly Recurring
+          </p>
+          <p
+            className="mt-2 font-display text-4xl font-semibold tabular-nums"
+            style={{ color: 'var(--forma-chart-cobalt)' }}
+          >
             {formatCurrency(metrics.monthlyRecurringRevenue, currencyCode)}
           </p>
-          <p className="mt-1 text-xs text-invert-muted">{metrics.activeRetainers} active retainer(s)</p>
+          <p className="mt-1 text-xs text-ink-secondary tabular-nums">
+            {metrics.activeRetainers} active · 90d: {formatCurrency(projectedQuarterlyRetainers, currencyCode)}
+          </p>
         </SpotlightCard>
         <SpotlightCard className="p-6">
-          <p className="font-mono text-[10px] uppercase text-ink-muted">Weighted Pipeline</p>
-          <p className="mt-2 font-display text-4xl font-semibold text-ink tabular-nums">
+          <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+            Weighted Pipeline
+          </p>
+          <p
+            className="mt-2 font-display text-4xl font-semibold tabular-nums"
+            style={{ color: 'var(--forma-chart-emerald)' }}
+          >
             {formatCurrency(metrics.pipelineValue, currencyCode)}
           </p>
-          <p className="mt-1 text-xs text-ink-secondary">{metrics.leadsCount} open opportunities</p>
+          <p className="mt-1 text-xs text-ink-secondary tabular-nums">
+            {metrics.leadsCount} open{overdueFollowUps > 0 ? ` · ${overdueFollowUps} follow-up due` : ''}
+          </p>
         </SpotlightCard>
         <SpotlightCard className="p-6">
-          <p className="font-mono text-[10px] uppercase text-ink-muted">Total Clients</p>
+          <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+            Total Clients
+          </p>
           <p className="mt-2 font-display text-4xl font-semibold text-ink tabular-nums">
             <AnimatedCounter value={clients.length} />
           </p>
@@ -532,7 +559,7 @@ export function AgencyView({
                         type="button"
                         onClick={() => void onUpdateClient({ ...cl, stage: prevStage })}
                         aria-label={`Move ${cl.company} back to ${prevStage}`}
-                        className="w-7 h-7 rounded-full border border-rule bg-canvas flex items-center justify-center text-ink-secondary hover:text-ink cursor-pointer"
+                        className="w-7 h-7 rounded-lg border border-rule bg-canvas flex items-center justify-center text-ink-secondary hover:text-ink cursor-pointer"
                       >
                         <ArrowLeft className="w-3 h-3" />
                       </button>
@@ -541,7 +568,7 @@ export function AgencyView({
                       value={cl.stage}
                       aria-label={`Stage for ${cl.company}`}
                       onChange={(e) => void onUpdateClient({ ...cl, stage: e.target.value as ClientStage })}
-                      className="h-8 rounded-full border border-rule bg-canvas px-2.5 text-[11px] text-ink capitalize"
+                      className="h-8 rounded-lg border border-rule bg-canvas px-2.5 text-[11px] text-ink capitalize"
                     >
                       {STAGES.map((st) => (
                         <option key={st} value={st}>{st}</option>
@@ -552,7 +579,7 @@ export function AgencyView({
                         type="button"
                         onClick={() => void onUpdateClient({ ...cl, stage: nextStage })}
                         aria-label={`Advance ${cl.company} to ${nextStage}`}
-                        className="w-7 h-7 rounded-full border border-rule bg-canvas flex items-center justify-center text-ink-secondary hover:bg-accent hover:text-accent-ink hover:border-accent transition-colors cursor-pointer"
+                        className="w-7 h-7 rounded-lg border border-rule bg-canvas flex items-center justify-center text-ink-secondary hover:bg-accent hover:text-accent-ink hover:border-accent transition-colors cursor-pointer"
                       >
                         <ArrowRight className="w-3 h-3" />
                       </button>
@@ -652,13 +679,14 @@ export function FinanceView({
   const [deletingBusy, setDeletingBusy] = useState(false);
 
   const summary = useMemo(() => calculateFinanceSummary(entries, monthPrefix), [entries, monthPrefix]);
+  const monthlyNet = summary.monthlyIncome - summary.monthlyExpense;
   const cashflowSeries = useMemo(
     () => calculateMonthlyCashflowSeries(entries, todayIso, 6),
     [entries, todayIso]
   );
   const savingsRate =
     summary.monthlyIncome > 0
-      ? Math.round(((summary.monthlyIncome - summary.monthlyExpense) / summary.monthlyIncome) * 100)
+      ? Math.round((monthlyNet / summary.monthlyIncome) * 100)
       : 0;
 
   const categories = useMemo(
@@ -703,27 +731,52 @@ export function FinanceView({
       />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <SpotlightCard inverted className="p-4 sm:p-5 min-w-0">
-          <p className="font-mono text-[10px] uppercase text-invert-muted">Total Balance</p>
-          <p className="mt-1.5 font-display text-2xl sm:text-3xl font-semibold text-invert-ink tabular-nums truncate">
+        <SpotlightCard
+          className="p-4 sm:p-5 min-w-0 forma-sanctuary-hero border-[var(--forma-cobalt-border)] shadow-[0_14px_36px_-22px_var(--forma-chart-cobalt-halo)]"
+        >
+          <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+            Total Balance
+          </p>
+          <p
+            className="mt-1.5 font-display text-2xl sm:text-3xl font-semibold tabular-nums truncate"
+            style={{ color: 'var(--forma-chart-cobalt)' }}
+          >
             {formatCurrency(summary.totalBalance, currencyCode)}
           </p>
-          <p className="text-[11px] text-invert-muted mt-0.5">Savings rate: {savingsRate}%</p>
-        </SpotlightCard>
-        <SpotlightCard className="p-4 sm:p-5 min-w-0">
-          <p className="font-mono text-[10px] uppercase text-ink-muted">Month Income</p>
-          <p className="mt-1.5 font-display text-2xl sm:text-3xl font-semibold text-ink tabular-nums truncate">
-            {formatCurrency(summary.monthlyIncome, currencyCode)}
+          <p className="text-[11px] text-ink-secondary mt-0.5 tabular-nums">
+            Savings rate: {savingsRate}%
           </p>
         </SpotlightCard>
         <SpotlightCard className="p-4 sm:p-5 min-w-0">
-          <p className="font-mono text-[10px] uppercase text-ink-muted">Month Expense</p>
+          <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+            Net This Month
+          </p>
+          <p
+            className="mt-1.5 font-display text-2xl sm:text-3xl font-semibold tabular-nums truncate"
+            style={{
+              color:
+                monthlyNet >= 0 ? 'var(--forma-chart-emerald)' : 'var(--forma-chart-rose)',
+            }}
+          >
+            {monthlyNet >= 0 ? '+' : ''}
+            {formatCurrency(monthlyNet, currencyCode)}
+          </p>
+          <p className="text-[11px] text-ink-muted mt-0.5 tabular-nums">
+            In: {formatCurrency(summary.monthlyIncome, currencyCode)}
+          </p>
+        </SpotlightCard>
+        <SpotlightCard className="p-4 sm:p-5 min-w-0">
+          <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+            Month Expense
+          </p>
           <p className="mt-1.5 font-display text-2xl sm:text-3xl font-semibold text-ink tabular-nums truncate">
             {formatCurrency(summary.monthlyExpense, currencyCode)}
           </p>
         </SpotlightCard>
         <SpotlightCard className="p-4 sm:p-5 min-w-0">
-          <p className="font-mono text-[10px] uppercase text-ink-muted">Recurring / mo</p>
+          <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+            Recurring / mo
+          </p>
           <p className="mt-1.5 font-display text-2xl sm:text-3xl font-semibold text-ink tabular-nums truncate">
             {formatCurrency(summary.monthlySubscriptions, currencyCode)}
           </p>
@@ -832,7 +885,7 @@ export function FinanceView({
           <select
             value={catFilter}
             onChange={(e) => setCatFilter(e.target.value)}
-            className="h-9 rounded-full border border-rule bg-surface px-3.5 text-xs text-ink"
+            className="h-9 rounded-xl border border-rule bg-surface px-3.5 text-xs text-ink"
             aria-label="Filter by category"
           >
             <option value="all">All Categories</option>

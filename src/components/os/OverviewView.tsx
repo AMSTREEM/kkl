@@ -47,6 +47,7 @@ import {
 } from '../../core/gymTraining';
 import { resolveGreetingForRhythm } from '../../core/lifeProfile';
 import {
+  formatCurrency,
   formatTaskRecurrenceLabel,
   toLocalIsoDate,
 } from '../../core/osEngine';
@@ -907,6 +908,12 @@ export const OverviewView = memo(function OverviewView({
     [events, tasks, healthEnabled, todayWorkoutSchedule, todayIso]
   );
 
+  const focusTodayMinutes = focusHistoryMap[todayIso] ?? 0;
+  const dueTodayCount = useMemo(
+    () => sortedOpenTasks.filter((t) => t.dueDate === todayIso).length,
+    [sortedOpenTasks, todayIso]
+  );
+
   const wholeLifeCollisions = useMemo(
     () =>
       detectWholeLifeCollisions({
@@ -1272,20 +1279,35 @@ export const OverviewView = memo(function OverviewView({
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {onOpenAiEngine && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  onOpenAiEngine(
-                    'orchestration',
-                    'Orchestrate my day across top priorities, calendar blocks, habits, and projects.'
-                  )
-                }
-                className="whitespace-nowrap shrink-0"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                Orchestrate day
-              </Button>
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    onOpenAiEngine(
+                      'reflection',
+                      'Run my AI Chief of Staff weekly brief and execution audit: summarize shipped output, flag bottlenecks, and name next week’s single highest-leverage priority.'
+                    )
+                  }
+                  className="whitespace-nowrap shrink-0"
+                >
+                  Chief of Staff
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    onOpenAiEngine(
+                      'orchestration',
+                      'Orchestrate my day across top priorities, calendar blocks, habits, and projects.'
+                    )
+                  }
+                  className="whitespace-nowrap shrink-0"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Orchestrate day
+                </Button>
+              </>
             )}
             {onToggleLightDay && (
               <LightDaySwitch active={lightDayActive} onToggle={onToggleLightDay} />
@@ -1308,6 +1330,85 @@ export const OverviewView = memo(function OverviewView({
               percent={momentum.todayScore}
               subLabel={momentum.todayPillarNote}
             />
+          </div>
+        </div>
+
+        {/* Executive Posture KPI Strip */}
+        <div className="mt-5 pt-4 border-t border-rule grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3 sm:gap-y-0 sm:divide-x divide-rule">
+          <div className="sm:pr-4 min-w-0">
+            <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-ink-muted">
+              Deep Focus
+            </p>
+            <p className="mt-1 font-display text-lg font-semibold text-ink tabular-nums">
+              {focusTodayMinutes}m
+            </p>
+            <p className="text-[11px] text-ink-muted tabular-nums">
+              7d: {focusSchedulePulse.totalFocusMinutes7d}m
+            </p>
+          </div>
+
+          <div className="sm:px-4 min-w-0">
+            <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-ink-muted">
+              Priority Queue
+            </p>
+            <p className="mt-1 font-display text-lg font-semibold text-ink tabular-nums">
+              {dueTodayCount} due · {rolloverTasks.length} overdue
+            </p>
+            {rolloverTasks.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setRecalibrateOpen(true)}
+                className="text-[11px] font-medium hover:underline whitespace-nowrap cursor-pointer"
+                style={{ color: 'var(--forma-chart-cobalt)' }}
+              >
+                Auto-Recalibrate
+              </button>
+            ) : (
+              <p className="text-[11px] text-ink-muted">Queue clear</p>
+            )}
+          </div>
+
+          <div className="sm:px-4 min-w-0">
+            <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-ink-muted">
+              {showCommercialChart ? 'Pipeline' : 'Build Output'}
+            </p>
+            {showCommercialChart ? (
+              <>
+                <p className="mt-1 font-display text-lg font-semibold text-ink tabular-nums truncate">
+                  {formatCurrency(clientPipeline.monthlyRecurringRevenue, currencyCode)}/mo
+                </p>
+                <p className="text-[11px] text-ink-muted tabular-nums truncate">
+                  90d net: {formatCurrency(cashflowForecast.projected90dNet, currencyCode)}
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="mt-1 font-display text-lg font-semibold text-ink tabular-nums">
+                  {taskVelocity.totalCompleted14d} shipped
+                </p>
+                <p className="text-[11px] text-ink-muted tabular-nums">14-day task velocity</p>
+              </>
+            )}
+          </div>
+
+          <div className="sm:pl-4 min-w-0">
+            <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-ink-muted">
+              30d Ratio
+            </p>
+            <p
+              className="mt-1 font-display text-lg font-semibold tabular-nums"
+              style={{
+                color:
+                  identityLedger.consistencyPct >= 75
+                    ? 'var(--forma-chart-emerald)'
+                    : 'var(--forma-chart-cobalt)',
+              }}
+            >
+              {identityLedger.consistencyPct}%
+            </p>
+            <p className="text-[11px] text-ink-muted tabular-nums">
+              Active {identityLedger.activeDays30d}d
+            </p>
           </div>
         </div>
 
@@ -1608,6 +1709,19 @@ export const OverviewView = memo(function OverviewView({
                         className="min-h-[34px] px-2.5 rounded-lg text-xs font-medium text-ink-secondary hover:text-ink hover:bg-canvas transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         {pickerOpen ? 'Close' : 'Change'}
+                      </button>
+                    )}
+                    {!oneThingDoneState && oneThingTask && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFocusState({ open: true, signal: focusStartSignal });
+                          setQuickStartSignal((p) => ({ seq: p.seq + 1, minutes: 25 }));
+                        }}
+                        className="min-h-[34px] px-3 rounded-lg bg-accent text-accent-ink text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 forma-cta-glow hover:bg-accent-hover transition-colors cursor-pointer"
+                      >
+                        <Play className="w-3 h-3" />
+                        Start 25m
                       </button>
                     )}
                     <button

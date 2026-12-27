@@ -250,6 +250,7 @@ export function PublicLanding({
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [launchingCta, setLaunchingCta] = useState(false);
   const [plansOpen, setPlansOpen] = useState(false);
+  const [plansInterval, setPlansInterval] = useState<BillingInterval>('yearly');
   const [pendingAction, setPendingAction] = useState<'build' | 'preview' | null>(null);
   const { isInstalled } = usePWAInstall();
   const [pointerOffset, setPointerOffset] = useState({ x: 0, y: 0 });
@@ -1306,7 +1307,7 @@ export function PublicLanding({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-3xl max-h-[90svh] overflow-y-auto forma-scroll rounded-[28px] border border-rule-strong bg-surface text-ink p-5 sm:p-7 shadow-2xl"
+              className="w-full max-w-4xl max-h-[92svh] overflow-y-auto forma-scroll rounded-[28px] border border-rule-strong bg-surface text-ink p-5 sm:p-8 shadow-2xl"
               style={{ backgroundImage: 'var(--forma-hero-ambient)' }}
             >
               <div className="flex items-start justify-between gap-4">
@@ -1315,12 +1316,12 @@ export function PublicLanding({
                     {cohortStatusLine}
                   </p>
                   <h2 className="mt-1 font-display text-2xl sm:text-3xl font-semibold tracking-tight">
-                    One calm OS. $64/mo replaced.
+                    Four apps replaced. One calm command center.
                   </h2>
                   <p className={cn('mt-1.5 text-xs sm:text-sm leading-relaxed', bodyClass)}>
-                    Free forever · Pro ${cohort.activeProMonthlyUsd}/mo (${cohort.activeProYearlyUsd}/yr) · Operator $14.09/mo ($129/yr).
+                    Replace ${OLD_STACK_TOTAL_MONTHLY_USD}/mo of scattered apps for ${cohort.activeProMonthlyUsd}/mo on Pro (${cohort.activeProYearlyUsd}/yr).
                     {cohort.isOpen
-                      ? ` Pro locks forever in ${cohort.batchLabel} before shifting to $${cohort.postCohortProMonthlyUsd}/mo${cohortDeadlineLabel ? ` on ${cohortDeadlineLabel}` : ''}.`
+                      ? ` Founding rate locks forever before shifting to $${cohort.postCohortProMonthlyUsd}/mo${cohortDeadlineLabel ? ` on ${cohortDeadlineLabel}` : ''}.`
                       : ''}
                   </p>
                 </div>
@@ -1329,7 +1330,7 @@ export function PublicLanding({
                   onClick={() => setPlansOpen(false)}
                   aria-label="Close plans"
                   className={cn(
-                    'h-9 w-9 rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer',
+                    'h-9 w-9 rounded-lg border border-rule inline-flex items-center justify-center shrink-0 cursor-pointer',
                     isDark ? 'hover:bg-white/10 text-white/80' : 'hover:bg-black/8 text-black/80'
                   )}
                 >
@@ -1337,102 +1338,134 @@ export function PublicLanding({
                 </button>
               </div>
 
-              <div className="mt-4 rounded-2xl border border-rule bg-canvas/85 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
-                    Old stack:
-                  </span>
+              {/* Interval Switcher + Legacy Stack Contrast */}
+              <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-rule bg-canvas/85 px-4 py-3 text-xs">
+                <div className="inline-grid grid-cols-2 rounded-xl border border-rule bg-surface p-1 self-start sm:self-auto shrink-0">
+                  {(['monthly', 'yearly'] as const).map((opt) => {
+                    const active = plansInterval === opt;
+                    const proSave = calculateYearlySavingsPercent(
+                      cohort.activeProMonthlyUsd,
+                      cohort.activeProYearlyUsd
+                    );
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => {
+                          triggerClick();
+                          setPlansInterval(opt);
+                        }}
+                        className={cn(
+                          'px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer tabular-nums',
+                          active ? 'bg-accent text-accent-ink forma-cta-glow' : 'text-ink-muted hover:text-ink'
+                        )}
+                      >
+                        {opt === 'monthly' ? 'Monthly' : `Annual · Save ${proSave}%`}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                   {OLD_STACK_COST_ITEMS.map((item) => (
                     <span key={item.tool} className="font-mono text-[11px] line-through opacity-70 text-ink-secondary">
                       {item.tool} ${item.monthlyUsd}
                     </span>
                   ))}
+                  <span
+                    className="font-mono text-[11px] font-semibold tabular-nums"
+                    style={{ color: 'var(--forma-chart-emerald)' }}
+                  >
+                    ${OLD_STACK_TOTAL_MONTHLY_USD}/mo → ${cohort.activeProMonthlyUsd}/mo
+                  </span>
                 </div>
-                <span
-                  className="font-mono text-[11px] font-semibold tabular-nums"
-                  style={{ color: 'var(--forma-chart-emerald)' }}
-                >
-                  ${OLD_STACK_TOTAL_MONTHLY_USD}/mo → ${cohort.activeProMonthlyUsd}/mo on FORMA Pro
-                </span>
               </div>
 
-              <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3.5">
+              <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
                 {FORMA_PLANS.map((plan) => {
-                  const monthlyUsd =
-                    plan.id === 'pro' ? cohort.activeProMonthlyUsd : plan.monthlyPriceUsd;
-                  const yearlyUsd =
-                    plan.id === 'pro' ? cohort.activeProYearlyUsd : plan.yearlyPriceUsd;
+                  const isFree = plan.id === 'free';
+                  const isPro = plan.id === 'pro';
+                  const isOperator = plan.id === 'operator';
+                  const monthlyUsd = isFree
+                    ? 0
+                    : isPro
+                    ? cohort.activeProMonthlyUsd
+                    : plan.monthlyPriceUsd;
+                  const yearlyUsd = isFree
+                    ? 0
+                    : isPro
+                    ? cohort.activeProYearlyUsd
+                    : plan.yearlyPriceUsd;
+                  const activeUsd = plansInterval === 'yearly' ? yearlyUsd : monthlyUsd;
+                  const effectiveMonthly =
+                    isFree ? 0 : plansInterval === 'yearly' ? yearlyUsd / 12 : monthlyUsd;
+                  const dailyCents = Math.max(1, Math.round((effectiveMonthly / 30) * 100));
+                  const dailyLabel = `$${(dailyCents / 100).toFixed(2)}/day`;
                   return (
                     <div
                       key={plan.id}
                       className={cn(
-                        'rounded-[22px] border p-4 sm:p-5 flex flex-col justify-between gap-4 bg-canvas/70',
-                        plan.id === 'pro'
+                        'rounded-2xl border p-5 flex flex-col justify-between gap-4 bg-canvas/75',
+                        isPro
                           ? 'border-[var(--forma-cobalt-border)]'
-                          : plan.id === 'operator'
+                          : isOperator
                           ? 'border-[var(--forma-emerald-border)]'
                           : 'border-rule'
                       )}
                       style={
-                        plan.id === 'pro'
-                          ? { boxShadow: '0 0 24px -14px var(--forma-chart-cobalt-halo)' }
-                          : plan.id === 'operator'
-                          ? { boxShadow: '0 0 24px -14px var(--forma-chart-emerald-halo)' }
+                        isPro
+                          ? { boxShadow: '0 0 28px -14px var(--forma-chart-cobalt-halo)' }
+                          : isOperator
+                          ? { boxShadow: '0 0 28px -14px var(--forma-chart-emerald-halo)' }
                           : undefined
                       }
                     >
                       <div>
                         <div className="flex items-baseline justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <h3 className="font-display text-base font-semibold truncate">{plan.name}</h3>
-                            {plan.badge && (
-                              <span
-                                className="font-mono text-[9px] uppercase tracking-wider px-2 py-0.5 rounded-md border shrink-0"
-                                style={{
-                                  borderColor:
-                                    plan.id === 'operator'
-                                      ? 'var(--forma-emerald-border)'
-                                      : 'var(--forma-cobalt-border)',
-                                  color:
-                                    plan.id === 'operator'
-                                      ? 'var(--forma-chart-emerald)'
-                                      : 'var(--forma-chart-cobalt)',
-                                }}
-                              >
-                                {plan.badge}
-                              </span>
-                            )}
-                          </div>
+                          <h3 className="font-display text-lg font-semibold">{plan.name}</h3>
+                          {plan.badge && (
+                            <span
+                              className="font-mono text-[10px] uppercase tracking-[0.12em] font-semibold shrink-0"
+                              style={{
+                                color: isOperator
+                                  ? 'var(--forma-chart-emerald)'
+                                  : 'var(--forma-chart-cobalt)',
+                              }}
+                            >
+                              {plan.badge}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-2 flex items-baseline justify-between gap-2">
                           <span
-                            className="font-display text-lg font-semibold tabular-nums shrink-0"
+                            className="font-display text-3xl font-semibold tabular-nums leading-none"
                             style={
-                              plan.id === 'pro'
+                              isPro
                                 ? { color: 'var(--forma-chart-cobalt)' }
-                                : plan.id === 'operator'
+                                : isOperator
                                 ? { color: 'var(--forma-chart-emerald)' }
                                 : undefined
                             }
                           >
-                            {monthlyUsd === 0 ? '$0' : `$${monthlyUsd}/mo`}
+                            {isFree
+                              ? '$0'
+                              : `$${activeUsd}/${plansInterval === 'yearly' ? 'yr' : 'mo'}`}
                           </span>
+                          {!isFree && (
+                            <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                              {dailyLabel}
+                            </span>
+                          )}
                         </div>
-                        {yearlyUsd > 0 && (
-                          <p className="font-mono text-[11px] mt-0.5 tabular-nums text-ink-muted">
-                            or ${yearlyUsd}/year (save{' '}
-                            {calculateYearlySavingsPercent(monthlyUsd, yearlyUsd)}%)
-                          </p>
-                        )}
-                        <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">{plan.tagline}</p>
-                        <ul className="mt-3 space-y-1.5">
+                        <p className="mt-2 text-xs leading-relaxed text-ink-secondary">{plan.tagline}</p>
+                        <ul className="mt-3 space-y-1.5 pt-3 border-t border-rule">
                           {plan.features.map((feat) => (
                             <li key={feat.label} className="flex items-start gap-2 text-xs text-ink-secondary">
                               <Check
                                 className="w-3.5 h-3.5 mt-0.5 shrink-0"
                                 style={{
-                                  color:
-                                    plan.id === 'operator'
-                                      ? 'var(--forma-chart-emerald)'
-                                      : 'var(--forma-chart-cobalt)',
+                                  color: isOperator
+                                    ? 'var(--forma-chart-emerald)'
+                                    : 'var(--forma-chart-cobalt)',
                                 }}
                               />
                               <span>{feat.label}</span>
@@ -1441,8 +1474,8 @@ export function PublicLanding({
                         </ul>
                       </div>
 
-                      <div className="pt-2 space-y-1.5">
-                        {plan.id === 'free' ? (
+                      <div className="pt-2">
+                        {isFree ? (
                           <button
                             type="button"
                             onClick={() => {
@@ -1450,59 +1483,39 @@ export function PublicLanding({
                               handleBuildRhythm();
                             }}
                             className={cn(
-                              'w-full min-h-[38px] px-4 rounded-full border text-xs font-medium cursor-pointer transition-colors',
+                              'w-full min-h-[40px] px-4 rounded-xl border text-xs font-medium cursor-pointer transition-colors whitespace-nowrap',
                               secondaryBtnClass
                             )}
                           >
                             Start on Free ($0)
                           </button>
                         ) : (
-                          <>
-                            <button
-                              type="button"
-                              disabled={upgradingPlanId !== null && upgradingPlanId !== undefined}
-                              onClick={() => {
-                                triggerClick();
-                                if (onInstantUpgrade) {
-                                  onInstantUpgrade({
-                                    planId: plan.id === 'operator' ? 'operator' : 'pro',
-                                    interval: 'monthly',
-                                  });
-                                } else {
-                                  setPlansOpen(false);
-                                  onOpenAuth();
-                                }
-                              }}
-                              className={cn(
-                                'w-full min-h-[38px] px-4 rounded-full text-xs font-medium cursor-pointer transition-colors disabled:opacity-60',
-                                plan.id === 'pro' ? primaryBtnClass : secondaryBtnClass + ' border'
-                              )}
-                            >
-                              {upgradingPlanId === plan.id
-                                ? 'Opening checkout...'
-                                : `Instant ${plan.id === 'pro' ? 'Pro' : 'Operator'} · $${monthlyUsd}/mo`}
-                            </button>
-                            {onInstantUpgrade && (
-                              <button
-                                type="button"
-                                disabled={upgradingPlanId !== null && upgradingPlanId !== undefined}
-                                onClick={() => {
-                                  triggerClick();
-                                  onInstantUpgrade({
-                                    planId: plan.id === 'operator' ? 'operator' : 'pro',
-                                    interval: 'yearly',
-                                  });
-                                }}
-                                className={cn(
-                                  'w-full text-center font-mono text-[10px] underline underline-offset-4 cursor-pointer transition-colors disabled:opacity-60',
-                                  metaClass,
-                                  isDark ? 'hover:text-white' : 'hover:text-black'
-                                )}
-                              >
-                                or ${yearlyUsd}/year (annual)
-                              </button>
+                          <button
+                            type="button"
+                            disabled={upgradingPlanId !== null && upgradingPlanId !== undefined}
+                            onClick={() => {
+                              triggerClick();
+                              if (onInstantUpgrade) {
+                                onInstantUpgrade({
+                                  planId: isOperator ? 'operator' : 'pro',
+                                  interval: plansInterval,
+                                });
+                              } else {
+                                setPlansOpen(false);
+                                onOpenAuth();
+                              }
+                            }}
+                            className={cn(
+                              'w-full min-h-[40px] px-4 rounded-xl text-xs font-medium cursor-pointer transition-colors disabled:opacity-60 whitespace-nowrap',
+                              isPro
+                                ? 'bg-accent text-accent-ink forma-cta-glow hover:bg-accent-hover'
+                                : cn(secondaryBtnClass, 'border border-[var(--forma-emerald-border)]')
                             )}
-                          </>
+                          >
+                            {upgradingPlanId === plan.id
+                              ? 'Opening checkout...'
+                              : `Choose ${plan.name} · $${activeUsd}${plansInterval === 'yearly' ? '/yr' : '/mo'}`}
+                          </button>
                         )}
                       </div>
                     </div>
@@ -1510,12 +1523,7 @@ export function PublicLanding({
                 })}
               </div>
 
-              <div
-                className={cn(
-                  'mt-4 rounded-2xl border overflow-hidden',
-                  isDark ? 'border-white/10' : 'border-black/10'
-                )}
-              >
+              <div className="mt-4 rounded-2xl border border-rule overflow-hidden">
                 {PLAN_COMPARISON_ROWS.map((row, idx) => {
                   const tierLabel = row.includedInFree
                     ? 'Free · Pro · Operator'
@@ -1527,8 +1535,7 @@ export function PublicLanding({
                       key={row.label}
                       className={cn(
                         'flex items-center justify-between gap-3 px-4 py-2 text-xs',
-                        idx !== PLAN_COMPARISON_ROWS.length - 1 &&
-                          (isDark ? 'border-b border-white/10' : 'border-b border-black/10')
+                        idx !== PLAN_COMPARISON_ROWS.length - 1 && 'border-b border-rule'
                       )}
                     >
                       <span className={cn('truncate', bodyClass)}>{row.label}</span>
@@ -1542,14 +1549,14 @@ export function PublicLanding({
 
               <div className="mt-5 pb-1 flex flex-wrap items-center justify-between gap-2.5">
                 <p className={cn('font-mono text-[11px]', metaClass)}>
-                  7-Day Cardless Pro Trial · Zero Auto-Charges · 30-Day Money-Back Guarantee on Annual Plans · 1-click Markdown &amp; CSV exports forever
+                  7-day cardless Pro trial · Zero auto-charges · Cancel anytime · Full data export forever
                 </p>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => setPlansOpen(false)}
                     className={cn(
-                      'min-h-[40px] px-4 rounded-full border text-xs font-medium cursor-pointer transition-colors',
+                      'min-h-[40px] px-4 rounded-xl border text-xs font-medium cursor-pointer transition-colors whitespace-nowrap',
                       secondaryBtnClass
                     )}
                   >
@@ -1565,10 +1572,7 @@ export function PublicLanding({
                         onOpenAuth();
                       }
                     }}
-                    className={cn(
-                      'min-h-[40px] px-5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors',
-                      primaryBtnClass
-                    )}
+                    className="min-h-[40px] px-5 rounded-xl bg-accent text-accent-ink forma-cta-glow hover:bg-accent-hover text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
                   >
                     <span>{isAuthenticated ? 'Open Workspace' : 'Start 7-Day Free Trial'}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
