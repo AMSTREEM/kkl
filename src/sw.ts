@@ -84,7 +84,7 @@ try {
   const navHandler = createHandlerBoundToURL('/index.html');
   registerRoute(
     new NavigationRoute(navHandler, {
-      denylist: [/^\/api\//],
+      denylist: [/^\/api\//, /^\/guides\//],
     })
   );
 } catch {

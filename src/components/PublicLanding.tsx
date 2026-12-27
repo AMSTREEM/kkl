@@ -29,6 +29,7 @@ import type { BillingConfigResponse } from '../lib/billingClient';
 import { cn } from '../lib/utils';
 import { triggerPlaygroundStagger } from '../lib/landingChoreography';
 import { LandingStory } from './landing/LandingStory';
+import { ScopeReceipt } from './landing/ScopeReceipt';
 
 export interface PublicLandingProps {
   isAuthenticated: boolean;
@@ -289,6 +290,8 @@ export function PublicLanding({
             </div>
           }
         />
+
+        <ScopeReceipt />
 
         {/* POST-HARDWARE SECTIONS: MODULES, COMPARISON & PLANS */}
         <section className="relative z-30 border-t border-white/10 bg-[#0C0C0E] py-20 sm:py-28">
