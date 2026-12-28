@@ -1,34 +1,34 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { animate } from 'animejs';
-import { ChronoPose, createChronometer, INCLUDED_HOURS, MAX_HOURS } from './chronometer';
+import { createMonthMachine, INCLUDED_HOURS, MachinePose, MAX_HOURS } from './monthMachine';
 
-/** Scroll story: one instrument turns, fills, comes apart and becomes a drawing. */
+/** Scroll story: the month machine turns, fills, comes apart and becomes a drawing. */
 
-const CHAPTERS: { title: string; body: string; pose: ChronoPose }[] = [
-  { title: '', body: '', pose: { yaw: -0.62, pitch: 0.2, explode: 0, draft: 0, hours: 2 } },
+const CHAPTERS: { title: string; body: string; pose: MachinePose }[] = [
+  { title: '', body: '', pose: { tilt: 0, explode: 0, draft: 0, hours: 2, screen: 0 } },
   {
     title: 'Log it as you go.',
     body: 'Add half an hour or an hour to a client with one tap, and say what you did. The count starts fresh each month.',
-    pose: { yaw: 0, pitch: 0, explode: 0, draft: 0, hours: 9 },
+    pose: { tilt: 0, explode: 0, draft: 0, hours: 9, screen: 1 },
   },
   {
     title: 'See the limit coming.',
     body: 'From 80% the client card turns amber, while there is still time to talk about it.',
-    pose: { yaw: 0.45, pitch: -0.18, explode: 0, draft: 0, hours: 17 },
+    pose: { tilt: 0.45, explode: 0, draft: 0, hours: 17, screen: 2 },
   },
   {
     title: 'Proof, not arguments.',
     body: 'Ask before you carry on, and record the yes. With Pro, send a scope receipt with every entry, approval and total.',
-    pose: { yaw: 0, pitch: 0, explode: 0, draft: 0, hours: 23.5 },
+    pose: { tilt: 0, explode: 0, draft: 0, hours: 23.5, screen: 3 },
   },
   {
     title: 'Every part has a job.',
     body: 'Your work log, client approvals, pipeline and three moves for today sit together, so nothing gets reconstructed from memory.',
-    pose: { yaw: -1.12, pitch: 0.16, explode: 1, draft: 1, hours: 12 },
+    pose: { tilt: 0.85, explode: 1, draft: 1, hours: 14, screen: 4 },
   },
 ];
 
-const KEYS = ['yaw', 'pitch', 'explode', 'draft', 'hours'] as const;
+const KEYS = ['tilt', 'explode', 'draft', 'hours', 'screen'] as const;
 const smooth = (t: number) => t * t * (3 - 2 * t);
 
 export function LandingStory({ hero, reducedMotion }: { hero: ReactNode; reducedMotion: boolean }) {
@@ -44,21 +44,22 @@ export function LandingStory({ hero, reducedMotion }: { hero: ReactNode; reduced
     const canvas = canvasRef.current;
     const root = rootRef.current;
     if (!canvas || !root) return;
-    let chrono: ReturnType<typeof createChronometer>;
+    let machine: ReturnType<typeof createMonthMachine>;
     try {
-      chrono = createChronometer(canvas);
+      machine = createMonthMachine(canvas);
     } catch {
       queueMicrotask(() => setFailed(true));
       return;
     }
-    const observer = new ResizeObserver(chrono.resize);
+    const observer = new ResizeObserver(machine.resize);
     observer.observe(canvas);
-    chrono.resize();
+    machine.resize();
 
-    const intro = { explode: reducedMotion ? 0 : 1 };
-    const assembly = animate(intro, { explode: 0, duration: reducedMotion ? 0 : 1800, ease: 'outExpo' });
+    const intro = { reveal: reducedMotion ? 1 : 0 };
+    const assembly = animate(intro, { reveal: 1, duration: reducedMotion ? 0 : 1800, ease: 'outQuad' });
 
-    const current: ChronoPose = { ...CHAPTERS[0].pose };
+    let turn = 0;
+    const current: MachinePose = { ...CHAPTERS[0].pose };
     let shownHours = -1;
     let shownDraft = false;
     let lastChapter = 0;
@@ -91,7 +92,8 @@ export function LandingStory({ hero, reducedMotion }: { hero: ReactNode; reduced
         if (key === 'hours') target = Math.min(MAX_HOURS, target + extraRef.current);
         current[key] += (target - current[key]) * (reducedMotion ? 1 : 0.1);
       }
-      chrono.render({ ...current, explode: Math.max(current.explode, intro.explode) }, reducedMotion ? 0 : now / 1000);
+      if (!reducedMotion) turn += (window.scrollY / 420 - turn) * 0.1;
+      machine.render(current, turn, reducedMotion ? 0 : now / 1000, intro.reveal);
 
       const nextHours = Math.round(current.hours * 2) / 2;
       if (nextHours !== shownHours) setHours((shownHours = nextHours));
@@ -104,7 +106,6 @@ export function LandingStory({ hero, reducedMotion }: { hero: ReactNode; reduced
       cancelAnimationFrame(frame);
       assembly.pause();
       observer.disconnect();
-      chrono.dispose();
     };
   }, [reducedMotion]);
 
